@@ -1,2 +1,2 @@
-# dropout
+
 Hackathon team repository
