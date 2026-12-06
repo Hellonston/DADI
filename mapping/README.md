@@ -22,8 +22,10 @@ Options: `--decider auto|openai|jev|rules` (default `auto`: OpenAI if `OPENAI_AP
 
 What `explore.js` does (generic, it knows nothing about the site):
 - With `DADI_USER`/`DADI_PASS`, it finds the form with a password field and logs in.
-- It walks the site's links with a priority queue, up to `--max-pages`: pages with forms, tables or data words, and pages that match the `--task` words, go first; institutional pages (about us, news, careers, legal) go last. It never opens logout, delete, remove or void links, language switches (`update_language`, `?languageId=`, `/en/` links), and never downloads files.
-- On each page it lists the forms. Forms with nothing to type or pick (no visible fields, `action="#"`) are not actions and are skipped. It submits with test data only the safe ones (GET, search, query, calculate, convert). The ones that write stay in `forms.json` as detected actions, not submitted.
+- It walks the site's links with a priority queue, up to `--max-pages`: data and form links go first; institutional links go last. It skips logout and destructive links, language switches and files, and stops exploration on a detected CAPTCHA or a first-party HTTP 403/429 on a page or data request.
+- To explore multiple objectives, use a bulleted or comma-separated `Objectives`/`Objetivos` or `Business actions`/`Acciones de negocio` list in `--task-file`, or pass comma-separated `--actions` explicitly. The landing page is shared; then objectives take turns selecting links and safe forms by keyword. Each gets a share of the remaining pages, steps and time, and unused budget is pooled. Without a list, the task remains a single objective.
+- `--max-steps=N` counts page loads, return navigations and form attempts; `--max-seconds=N` budgets browsing time (not browser setup, optional login or artifact processing). Multi-objective runs default to four steps and 30 seconds per allowed page; single-objective runs retain the previous page-only default. A very small budget may not reach every objective.
+- On each page it records forms with fields a user can fill, even when it cannot submit them. It prioritizes safe search/filter forms and does not submit writes by default. In `forms.json`, forms with the same action URL (including query), HTTP method and field signature have one record. `page` remains the first page seen, and `pages` lists every observed page.
 - It records `network.har` and `actions.jsonl` (which page or form it was exploring at each moment) and hands them to `mapper.py`.
 
 Results in `runs/<site>_<time>/`:
