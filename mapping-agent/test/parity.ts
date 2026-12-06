@@ -216,6 +216,10 @@ function writeGeneralistResults(dir: string) {
     [48, "POST", "/records", 200, "text/xml",
       '<partial-response><error/></partial-response>',
       "javax.faces.partial.ajax=true&javax.faces.source=box%3AbtnUpdate&javax.faces.partial.render=result"],
+    [49, "GET", "/report?id=17", 302, html, "", undefined, undefined, "document", { Location: "/file" }],
+    [50, "GET", "/file", 200, "application/pdf", ""],
+    [51, "GET", "/report?id=22", 302, html, "", undefined, undefined, "document", { Location: "/file" }],
+    [52, "GET", "/file", 200, "application/pdf", ""],
   ];
   const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"],
     [16, "/directory"], [17, "/directory"], [18, "/directory"]]);
@@ -384,6 +388,7 @@ for (const c of CASES) {
         assert.equal(rows[3].trigger, undefined);
         assert.equal(rows[6].trigger.source, "submit_control");
         assert.deepEqual([11, 14, 15].map(i => rows[i].role), ["business_read", "business_read", "form_page"]);
+        assert.deepEqual([21, 23].map(i => rows[i].critical), [true, true]);
       }
     }
     if (c.name === "generalist-results" && f === "replay.json") {

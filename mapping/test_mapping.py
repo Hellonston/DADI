@@ -319,6 +319,16 @@ class MappingTests(unittest.TestCase):
         self.assertEqual((step["har_index"], step["response"]["mime"]), (0, "application/zip"))
         self.assertFalse(any(s["har_index"] == 3 for op in replay["operations"].values() for s in op["steps"]))
 
+    def test_distinct_report_redirects_keep_inputs_when_they_share_a_download(self):
+        sources = [("GET", f"/report?id={i}", None, 302, "text/html", "", {"Location": "/file"}, None)
+                   for i in (17, 22)]
+        dest = ("GET", "/file", None, 200, "application/pdf", "", {}, None)
+        replay, decisions = self.map_fixture([sources[0], dest, sources[1], dest])
+        self.assertEqual([decisions[i]["critical"] for i in (0, 2)], [True, True])
+        self.assertTrue(any("id" in op["inputs"] for op in replay["operations"].values()))
+        _, overlapped = self.map_fixture([*sources, dest, dest])
+        self.assertEqual([overlapped[i]["critical"] for i in (0, 1)], [False, False])
+
     def test_lookup_text_is_a_result_even_when_autocomplete_consumes_hidden_state(self):
         form = '<form><input name="search"><input type="hidden" name="csrf" value="nonce123">'
         requests = [

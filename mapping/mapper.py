@@ -729,6 +729,11 @@ def successful(c):
     return 200 <= (c["status"] or 0) < 300
 
 
+def redirected_method(c):
+    return ("GET" if c["status"] == 303 and c["method"] != "HEAD" or
+            c["status"] in (301, 302) and c["method"] == "POST" else c["method"])
+
+
 def redirect_chain(calls, start):
     chain = []
     i = start
@@ -738,23 +743,44 @@ def redirect_chain(calls, start):
         target = capture_url(source["res_hdr"].get("location"), source["url"])
         if not origin or not target or target[:3] != origin[:3]:
             return []
-        method = source["method"]
-        if (source["status"] == 303 and method != "HEAD") or (source["status"] in (301, 302) and method == "POST"):
-            method = "GET"
+        method = redirected_method(source)
+        scope = source["run"], source.get("capture_pass")
+
+        def same_scope(c):
+            return (c["run"], c.get("capture_pass")) == scope
+
+        def producer(c):
+            return (c["status"] in (301, 302, 303, 307, 308) and redirected_method(c) == method and
+                    capture_url(c["res_hdr"].get("location"), c["url"]) == target)
+
+        def destination(c, url):
+            return c["method"] == method and url == target
+
         candidates = []
+        boundary = len(calls)
         for j in range(i + 1, len(calls)):
             candidate = calls[j]
-            if (candidate["run"], candidate.get("capture_pass")) != (source["run"], source.get("capture_pass")):
+            if not same_scope(candidate):
                 continue
             url = capture_url(candidate["url"])
-            if candidate["method"] == method and url == target:
+            if producer(candidate):
+                boundary = min(boundary, j)
+            if destination(candidate, url):
                 candidates.append(j)
             elif candidate["method"] == source["method"] and url == origin:
                 break
         referred = [j for j in candidates if capture_url(calls[j].get("referer")) == origin]
-        matches = referred or candidates
+        matches = referred or [j for j in candidates if j < boundary]
         if len(matches) != 1:
             return []
+        if not referred:
+            for earlier in reversed(calls[:i]):
+                if not same_scope(earlier):
+                    continue
+                if destination(earlier, capture_url(earlier["url"])):
+                    break
+                if producer(earlier):
+                    return []
         i = matches[0]
         chain.append(i)
     return chain if successful(calls[i]) else []

@@ -685,6 +685,11 @@ function successful(c: Call) {
   return c.status >= 200 && c.status < 300;
 }
 
+function redirectedMethod(c: Call) {
+  return c.status === 303 && c.method !== "HEAD" ||
+    [301, 302].includes(c.status) && c.method === "POST" ? "GET" : c.method;
+}
+
 function redirectChain(calls: Call[], start: number) {
   const chain: number[] = [];
   let i = start;
@@ -693,19 +698,30 @@ function redirectChain(calls: Call[], start: number) {
     const origin = captureUrl(source.url);
     const target = captureUrl(source.res_hdr.location, source.url);
     if (!origin || !target || origin.origin !== target.origin) return [];
-    const method = source.status === 303 && source.method !== "HEAD" ||
-      [301, 302].includes(source.status) && source.method === "POST" ? "GET" : source.method;
+    const method = redirectedMethod(source);
+    const sameScope = (c: Call) => c.run === source.run && c.capture_pass === source.capture_pass;
+    const producer = (c: Call) => [301, 302, 303, 307, 308].includes(c.status) && redirectedMethod(c) === method &&
+      captureUrl(c.res_hdr.location, c.url)?.key === target.key;
+    const destination = (c: Call, url?: string) => c.method === method && url === target.key;
     const candidates: number[] = [];
+    let boundary = calls.length;
     for (let j = i + 1; j < calls.length; j++) {
       const candidate = calls[j];
-      if (candidate.run !== source.run || candidate.capture_pass !== source.capture_pass) continue;
+      if (!sameScope(candidate)) continue;
       const url = captureUrl(candidate.url)?.key;
-      if (candidate.method === method && url === target.key) candidates.push(j);
+      if (producer(candidate)) boundary = Math.min(boundary, j);
+      if (destination(candidate, url)) candidates.push(j);
       else if (candidate.method === source.method && url === origin.key) break;
     }
     const referred = candidates.filter(j => captureUrl(calls[j].referer)?.key === origin.key);
-    const matches = referred.length ? referred : candidates;
+    const matches = referred.length ? referred : candidates.filter(j => j < boundary);
     if (matches.length !== 1) return [];
+    if (!referred.length) for (let j = i - 1; j >= 0; j--) {
+      const earlier = calls[j];
+      if (!sameScope(earlier)) continue;
+      if (destination(earlier, captureUrl(earlier.url)?.key)) break;
+      if (producer(earlier)) return [];
+    }
     i = matches[0];
     chain.push(i);
   }
