@@ -148,7 +148,7 @@ python3 ../evaluate.py cap/decisions_per_request.json labels.json
 - `explore.js`: safe automatic explorer.
 - `capture.js`: Playwright; records the HAR + the click/submit/intent log while a person (or a flow script) works.
 - `instrument.js`: script injected in each page to log clicks, submits and intents.
-- `scrub.js`: removes the login credentials from the HAR and the action logs.
+- `scrub.js`: removes cookies, credential headers and the login credentials from the HAR and the action logs.
 - `mapper.py`: the pipeline (standard library only).
 - `deciders.py`: the OpenAI and Jev Decisions API backends (same questions); `envfile.py` loads `.env`.
 - `registry.py` + `action_registry.json`: stable `act_N` ids and revisions across runs.

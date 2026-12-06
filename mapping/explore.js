@@ -40,6 +40,7 @@ const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
 const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
 const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
+const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -72,9 +73,9 @@ async function describeForms(page) {
       return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
                placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : '', hidden: e.type === 'hidden' };
     });
-    const submits = [...f.querySelectorAll('button,input[type=submit],input[type=image]')].map(b => (b.innerText || b.value || b.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-    return { index: i, method: (f.getAttribute('method') || 'GET').toUpperCase(), action: f.action || location.href,
-             id: f.id || f.getAttribute('name') || '', fields, submits, hasPassword: fields.some(x => x.type === 'password') };
+    const submits = [...f.querySelectorAll('button,input[type=submit],input[type=image],input[type=button]')].map(b => (b.innerText || b.value || b.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return { index: i, method: (f.getAttribute('method') || 'GET').toUpperCase(), action: new URL(f.getAttribute('action') || '', location.href).href,
+             id: f.getAttribute('id') || f.getAttribute('name') || '', fields, submits, hasPassword: fields.some(x => x.type === 'password') };
   }));
 }
 
@@ -186,6 +187,15 @@ async function login(page) {
       await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
       const title = (await page.title()).trim() || new URL(url).pathname;
       console.log(`[${visited.size}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
+      // blocked or challenged: stop here, never retry or work around it
+      const status = resp ? resp.status() : 0;
+      const captcha = await page.$(CAPTCHA_SELECTOR).catch(() => null);
+      if (status === 403 || status === 429 || captcha) {
+        const why = captcha ? 'captcha' : `HTTP ${status}`;
+        log({ kind: 'blocked', t: Date.now(), page: url, reason: why });
+        console.log(`Blocked (${why}) on ${url}: stopping the exploration.`);
+        break;
+      }
 
       const forms = await describeForms(page);
       const editable = f => f.fields.filter(x => x.name && !x.hidden && !['submit', 'button', 'image', 'reset'].includes(x.type));
@@ -206,8 +216,11 @@ async function login(page) {
         formsDone.add(sig);
         const text = `${form.id} ${form.action} ${form.submits.join(' ')} ${form.fields.map(f => f.name + ' ' + f.label + ' ' + f.placeholder).join(' ')}`;
         const label = `${form.id} ${form.submits.join(' ')}`;
-        const safe = form.method === 'GET' || READ_ONLY_ACTION.test(form.action) ||
-          ((SAFE_FORM.test(`${label} ${form.action}`) || form.fields.some(f => !f.hidden && SEARCH_FIELD.test(f.name))) && !WRITE_LABEL.test(label));
+        // GET is not proof of a read (surveys and votes often use GET): a GET form whose button says it sends or saves
+        // something is submitted only when it also looks like a search
+        const looksSearch = SAFE_FORM.test(`${label} ${form.action}`) || form.fields.some(f => !f.hidden && SEARCH_FIELD.test(f.name));
+        const safe = READ_ONLY_ACTION.test(form.action) || (looksSearch && !WRITE_LABEL.test(label)) ||
+          (form.method === 'GET' && !WRITE_LABEL.test(label));
         const risky = DANGEROUS.test(text);
         const record = { page: url, page_title: title, method: form.method, action: form.action, id: form.id,
                          submits: form.submits, fields: form.fields.filter(f => !f.hidden).map(f => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),
@@ -224,6 +237,7 @@ async function login(page) {
     } catch (e) {
       console.log(`  error on ${url}: ${e.message.split('\n')[0]}`);
     }
+    await page.waitForTimeout(1000 + Math.random() * 2000);   // a person's pace between pages, never a burst
   }
   fs.writeFileSync(path.join(outDir, 'forms.json'), JSON.stringify(formsSeen, null, 1));
   await context.close();
