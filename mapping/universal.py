@@ -240,6 +240,7 @@ class _FormParser(HTMLParser):
             sel = next((o for o in opts if o["selected"]), opts[0] if opts else None)
             self._select["value"] = sel["value"] if sel else ""
             self._select = None
+            self._option = None   # an <option> left open ends with its <select>
         elif tag == "option":
             self._option = None
         elif tag == "textarea":

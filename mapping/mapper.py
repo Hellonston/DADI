@@ -553,6 +553,7 @@ def main():
         rh = [(h["name"], h["value"]) for h in res.get("headers", [])]
         sp = urlsplit(req["url"])
         qh = {h["name"].lower(): h["value"] for h in req.get("headers", []) if h["name"].lower() not in ("cookie", "user-agent")}
+        ev = correlate(t, e["_run"], actions, a.window_ms)
         calls.append({
             "t": t, "idx": e["_idx"], "run": e["_run"], "method": req["method"].upper(), "url": req["url"], "scheme": sp.scheme,
             "host": sp.netloc, "path": U.template_path(sp.path), "req_headers": qh, "referer": qh.get("referer"),
@@ -561,7 +562,7 @@ def main():
             "res_hdr": {k.lower(): v for k, v in rh}, "res_mime": (res.get("content") or {}).get("mimeType", ""),
             "res_json": rj, "res_text": rtxt, "res_size": len(rraw),
             "sends_secret": U.SECRET_MARK in json.dumps(b, ensure_ascii=False) if b else False,
-            "ui_action": action_label(correlate(t, e["_run"], actions, a.window_ms)),
+            "ui_action": action_label(ev), "ui_event": [e["_run"], ev["t"], ev["kind"]] if ev else None,
         })
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
@@ -787,7 +788,11 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
             continue
         named_by = "business_action" if c["decision"]["business_action"] else ("ui" if c["ui_action"] else "request")
         name = c["decision"]["business_action"] or c["ui_action"] or f"{c['decision']['verb']} {c['path']}"
-        if not instances or instances[-1]["action"] != name:
+        first = calls[instances[-1]["ids"][0]] if instances else None
+        # the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
+        # another) is a new occurrence of the action, not one more step of it
+        repeat = first is not None and c["ui_event"] is not None and c["ui_event"] != first["ui_event"] and sig(c) == sig(first)
+        if not instances or instances[-1]["action"] != name or repeat:
             instances.append({"action": name, "ids": [], "named_by": named_by})
         instances[-1]["ids"].append(i)
     total = len(instances) or 1

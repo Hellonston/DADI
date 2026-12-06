@@ -612,6 +612,14 @@ def text_of(out):
     return json.dumps({k: r.get(k) for k in ("json", "tables", "text", "messages", "file")}, ensure_ascii=False)
 
 
+def title_shape(title, values):
+    """A page title with the operation's input values taken out: "Order 10467" and "Order 10459" are the same page."""
+    t = norm(title)
+    for v in sorted({norm(x) for x in values if len(norm(x)) >= 3}, key=len, reverse=True):
+        t = t.replace(v, "{}")
+    return t
+
+
 def cmd_verify(a):
     replay, sdir = find_replay(a.site, a.replay)
     user, pwd = credentials(replay)
@@ -651,11 +659,15 @@ def cmd_verify(a):
             r = out["result"]
             last = (op.get("steps") or [{}])[-1].get("response") or {}
             if op.get("effect") == "read":
-                same = (last.get("title") and r.get("title") and norm(last["title"]) == norm(r["title"])) or \
-                       (last.get("mime") and (r.get("mime") or "").split(";")[0] == last["mime"].split(";")[0]) or "json" in r
+                vals = [str(v) for v in inp.values()] + [str(x) for i in op["inputs"].values()
+                                                         for x in (i.get("values") or []) + [i.get("sample")] if x not in (None, "")]
+                same = (last.get("title") and r.get("title") and title_shape(last["title"], vals) == title_shape(r["title"], vals)) or \
+                       (last.get("mime") and (r.get("mime") or "").split(";")[0] == last["mime"].split(";")[0]) or "json" in r or \
+                       not op.get("steps")   # the session probe: logging in (or reaching the site) is the evidence
                 ok = out["ok"] and (r.get("status") or 200) < 400 and bool(same)
                 results[k] = {"status": "verified" if ok else "failed", "via": out["via"], "ms": out["ms"], "input": inp,
-                              "evidence": (r.get("title") or r.get("file") or (str(r.get("json"))[:80] if "json" in r else ""))}
+                              "evidence": (r.get("title") or r.get("file") or (str(r.get("json"))[:80] if "json" in r else "") or
+                                           ("" if op.get("steps") else ("logged in" if replay.get("login") else "site reachable")))}
             else:
                 after = snapshot()
                 new_lines = [ln for ln in re.split(r"[\[\]{},]", after) if ln.strip() and ln not in before]

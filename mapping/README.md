@@ -1,5 +1,7 @@
 # Generalist mapping: from network requests to business actions
 
+> The TypeScript version on Mastra, with the mapping agent, is in [`../mapping-agent/`](../mapping-agent/README.md). It writes the same files and shares `action_registry.json`.
+
 The stage between CUA-GUI and Build/Catalog. Input: the HAR of a workday (plus, when there is one, the click log from `capture.js`) and the description of the person's task. Output: `mapping.json` (PoData) with the business actions, their real verb, the HTTP steps of each one, their dependencies and their usage % for prioritizing, plus the team's integration definition v2 and `replay.json` for the runner.
 
 ## Quick start: give it the link of a legacy site
