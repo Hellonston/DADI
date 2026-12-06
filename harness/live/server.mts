@@ -23,7 +23,7 @@ import { buildSession, openRealtimeSocket, type AgentConfig } from "../lib/realt
 import { readState, resetState } from "../lib/state.mts";
 import { HarnessError } from "../lib/util.mts";
 import { startTestEnv } from "../testenv/start.mts";
-import { LiveNormalizer, base64Bytes, toolResultEvent, type ClientMessage, type LiveEvent, type PendingCall, type Row, type WireEvent } from "./events.mts";
+import { LiveNormalizer, base64Bytes, toolDisplay, toolResultEvent, type ClientMessage, type LiveEvent, type PendingCall, type Row, type WireEvent } from "./events.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS = path.join(HERE, "..");
@@ -82,6 +82,7 @@ export async function startLive(opts: { port?: number; log?: (msg: string) => vo
     mcp = await connectMcp(env.mcpUrl, env.mcpToken);
     const tools = mcp;
     const session = buildSession(agent, tools.tools, { audio: true, interruptResponse: true });
+    const toolByName = new Map(tools.tools.map((t) => [t.name, t]));
 
     server = http.createServer(async (req, res) => {
       const { pathname } = new URL(req.url ?? "/", "http://localhost");
@@ -212,7 +213,8 @@ export async function startLive(opts: { port?: number; log?: (msg: string) => vo
               mine.gate.heard(ev.text);
               if (ev.itemId) mine.untranscribed.delete(ev.itemId);
             }
-            emit(ev);
+            // The normalizer knows nothing about the catalog; the title and effect are added here.
+            emit(ev.type === "tool.call" ? { ...ev, ...toolDisplay(toolByName.get(ev.name)) } : ev);
           }
           if (out.calls.length) toolQueue = toolQueue.then(() => runTools(mine, out.calls)).catch((err) => emit({ type: "error", source: "relay", message: errorText(err), fatal: false }));
         };

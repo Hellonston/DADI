@@ -100,7 +100,7 @@ Tool calls sent with `--level mcp` go straight to the server, without the gate: 
 
 ## Live call console
 
-The cases above replay scripted turns. The console is for the other question: what happens when a person talks to the agent. You speak into your own microphone and watch, as it happens, what the STT heard, what the agent says, every tool call with its arguments, the exact output the agent received from each tool, the latencies, and the test portal changing.
+The cases above replay scripted turns. The console is for the other question: what happens when a person talks to the agent. You speak into your own microphone and watch the call the way a customer would see it, with the technical detail one click away.
 
 ```bash
 npm run live          # test environment + console on http://localhost:5173 (LIVE_PORT=5180 to change)
@@ -117,6 +117,37 @@ browser  ⇄  ws://localhost:5173/call  ⇄  relay (live/server.mts)  ⇄  wss +
 
 The relay exists because a browser cannot set the `Authorization` header on a WebSocket, and so that the API key never reaches the page. It runs the tools itself and only answers the local machine.
 
+### What the page shows
+
+The page is an Apple-style call screen in dark mode (FaceTime/Siri): two panels of dark material over black, system fonts, iOS system colours. The approved mockup is `reports/ui/apple.html`. It has no build step and loads nothing from the network (`live/index.html` and `live/app.js`). At about 900 px and below the timeline goes under the call; it works down to a 390 px phone.
+
+**Left panel, the call.**
+
+- **Orb, name and status line.** The orb breathes when idle, swells and brightens with the agent's audio while it plays, and stirs with your microphone while you talk. Under «Agente de pedidos», the state and the call timer: `Conectando…`, `Escuchando · 0:12`, `Pensando · 0:15`, `Hablando · 0:52`, `Llamada terminada · 1:04`.
+- **Conversation**, bubbles only: yours in blue hold what the STT heard, the agent's in grey stream the reply. Under the first reply of a turn, `Respondió en 1,2 s`: the time from the end of your speech to the first agent audio. A reply you talked over dims and is marked "interrumpido".
+- **Call bar.** The round button starts the call (green) and hangs up (red). Next to it, the microphone level alone and the headphones advice.
+- **Two icon buttons, top right.** "Detalles técnicos" opens a drawer (to the side, or from the bottom on a narrow window; Esc closes it) with the path of the current call's log file, the portal tables (pedidos and clientes, changed rows flash green) and the normalized events as they arrive. "Reiniciar portal" puts the test portal back to its initial data; between calls it also clears the last conversation and its timeline.
+
+**Right panel, «Acciones»: one timeline step per tool call.** The title is the catalog title when it is written for people (`Crear pedido`); otherwise it is worded from the tool's effect and arguments (`Buscar «ACME»`, `Consultar el sistema`), never from its name, because the tools come from the connector's catalog. The node shows where the call stands:
+
+| Node | Meaning | Detail line |
+|---|---|---|
+| Blue spinner | running | Buscando en el sistema… / Consultando el sistema… / Guardando en el sistema… |
+| Blue check | done | Encontró 1 resultado: ACME LTDA (only when the output has an obvious list: `results`, `items`, `rows`, `data`, a top-level array, or the gate's `nombres_vs_usuario`), else Listo |
+| Orange ring, pulsing | a write the gate held back | Esperando tu confirmación, no se guardó nada todavía |
+| Green check | the write ran after your answer | Confirmado por ti (the held step turns into a blue check: Esperó tu confirmación antes de guardar) |
+| Red cross | the call failed, or a write reported success and the portal did not change | No pudo completarlo / Avisó que guardó, pero el portal no cambió |
+| Grey ring | never confirmed, replaced, or cut by the hang-up | No se confirmó, así que no se guardó nada |
+
+- **Technical detail of a call.** Click any step: tool name, catalog title and effect, the arguments as JSON, the requests the connector made against the portal (when the output lists them), and the exact output string the agent received (pretty-printed if it is JSON, "Ver texto exacto" for the literal string), with its size in bytes and the latency.
+- **Proof card**, at the bottom. After a write, a green card **Está en el sistema** shows the row that is new or changed in the portal (`Pedido 1 · 5 tornillos, ACME LTDA`). It is built from the difference between the `portal.state` before and after the call, not from what the tool answered. If a write reports success and the portal did not change, the card is red: **No está en el sistema**.
+
+**Errors** (microphone permission, the relay being down, ElevenLabs, a tool that was not run) appear in a red-edged notice at the top.
+
+Without headphones, the page keeps the agent from hearing itself: while the agent is audible the microphone sends silence unless you are clearly louder than the echo, background noise below the room level is sent as silence, and the agent is only cut off when your speech lasts 500 ms.
+
+### Log and events
+
 Every call is recorded to `reports/live/<timestamp>.jsonl`, one JSON object per line: the normalized events (`kind: "normalized"`), the raw Eleven Realtime events except the audio (`kind: "upstream"`), and what the relay sent back upstream, such as tool outputs (`kind: "sent"`). To see what each tool returned in a call:
 
 ```bash
@@ -132,7 +163,7 @@ The page and the log share one event stream, defined in `live/events.mts`. Every
 | `user.speech_stopped` | `itemId` | The VAD decided your turn was over. |
 | `user.transcript` | `itemId`, `text`, `sinceSpeechEndMs` | What the STT heard, and how long after you stopped talking it was ready. |
 | `agent.transcript` | `responseId`, `itemId`, `text`, `final`, `interrupted?` | The agent's words, with expressive tags like `[happy]` removed. `text` is always the whole reply so far. |
-| `tool.call` | `id`, `name`, `args` | A tool the agent decided to call. |
+| `tool.call` | `id`, `name`, `args`, `title?`, `effect?` | A tool the agent decided to call. `title` is the tool's human name in the catalog (MCP `annotations.title`, else `title`). `effect` is `write` for the tools the confirmation gate holds back (`readOnlyHint: false` or `destructiveHint: true`), `read` for `readOnlyHint: true`, and absent when the tool declares neither. The relay adds both from the MCP tool list. |
 | `tool.result` | `id`, `ok`, `latencyMs`, `output`, `bytes`, `status?` | `output` is byte for byte the string the agent received; `bytes` is its size in UTF-8. `status` is set by the confirmation gate: `needs_confirmation` means the write **did not run** and `output` is the gate's answer; `confirmed` means it ran after the user answered. Reads have no `status`. |
 | `portal.state` | `pedidos`, `clientes` | The portal's own records, read from `/admin/*.json` after every tool result, on connect and on reset. |
 | `latency` | `ms`, `responseId` | From the moment you stopped talking to the first agent audio: the silence a caller sits through, the VAD's wait included. |
@@ -140,7 +171,7 @@ The page and the log share one event stream, defined in `live/events.mts`. Every
 
 Agent audio travels beside this stream as `{ "type": "audio", "responseId", "audio" }` (base64 PCM16, 24 kHz, mono) and is never logged. The page sends `start`, `stop`, `reset` (portal back to its initial data) and the microphone as `input_audio_buffer.append`.
 
-A write waiting for the user's yes shows an amber **Esperando confirmación** pill in the tool timeline, with the answer the agent got; the portal tables do not change. When the agent repeats the call after your answer, that second call shows `ok` and **confirmado por ti**. To list the writes of a call and what happened to each:
+To list the writes of a call and what happened to each:
 
 ```bash
 jq -c 'select(.kind == "normalized" and .event.type == "tool.result" and .event.status) | .event | {t, status, output}' reports/live/<timestamp>.jsonl
