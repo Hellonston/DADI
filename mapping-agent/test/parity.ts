@@ -207,8 +207,18 @@ function writeGeneralistResults(dir: string) {
     [41, "GET", "/directory", 200, html, '<table><tr><td><a href="/record?id=12">A</a></td></tr></table>'],
     [42, "GET", "/record?id=12", 200, html, '<span id="record">12</span>'],
     [43, "GET", "/record?id=43", 200, html, '<span id="record">43</span>'],
+    [44, "GET", "/data?item=12", 200, json, '{"value":16}'],
+    [45, "GET", "/widget?item=12", 200, json, "{}"],
+    [46, "GET", "/file?item=12", 200, "application/pdf", ""],
+    [47, "POST", "/records", 200, "text/xml",
+      '<partial-response><changes><update id="result"><![CDATA[<span>42</span>]]></update></changes></partial-response>',
+      "javax.faces.partial.ajax=true&javax.faces.source=box%3AbtnUpdate&javax.faces.partial.render=result"],
+    [48, "POST", "/records", 200, "text/xml",
+      '<partial-response><error/></partial-response>',
+      "javax.faces.partial.ajax=true&javax.faces.source=box%3AbtnUpdate&javax.faces.partial.render=result"],
   ];
-  const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"]]);
+  const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"],
+    [16, "/directory"], [17, "/directory"], [18, "/directory"]]);
   const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers], i) => ({
     _dadiAction: action, _resourceType: resource, startedDateTime: new Date(start + seconds * 1000).toISOString(),
     request: { method, url: site + path, headers: referrers.has(i) ?
@@ -274,6 +284,8 @@ for (const c of CASES) {
     assert.deepEqual(state(9).response.redirect_lineage, [{ method: "GET", status: 302, direction: "from" }]);
     assert.equal(state(11).response.result_excerpt, "Record 217 Copy");
     assert.ok(!body.questions.some((q: any) => q.name === "r6_critical"));
+    for (const index of [16, 18, 19]) assert.ok(!body.questions.some((q: any) => q.name === `r${index}_critical`));
+    for (const index of [17, 20]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
     const parsed = readOpenaiTrace({ answers: [
       { name: "r3_role", type: "choice", choice: "business_read", confidence: 0.9 },
       { name: "r3_critical", type: "predicate", probability: false },

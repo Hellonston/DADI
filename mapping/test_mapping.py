@@ -72,6 +72,48 @@ class MappingTests(unittest.TestCase):
         self.assertEqual([d["role"] for d in out], ["business_read", "business_read", "business_read", "form_page"])
         self.assertEqual(out[3]["field_sources"]["role"]["reason"], "transport_error")
 
+    def test_trace_cannot_demote_observed_results_and_rendered_commands(self):
+        origin = "https://example.test"
+
+        def call(index, **overrides):
+            return dict(dict(idx=index, run=0, method="GET", url=origin + "/records?id=2", path="/records",
+                             status=200, referer=origin + "/start", resource_type="document", res_mime="text/html",
+                             res_text="", res_json=None, req_body=None, req_headers={}, res_hdr={}, polling=False,
+                             ui_action=None, prev=None, next=None, depends_on=[], sends_secret=False, html_evidence={}),
+                        **overrides)
+
+        command = dict(method="POST", res_mime="text/xml", command_effect="update", req_body={
+            "jakarta.faces.partial.ajax": "true", "jakarta.faces.partial.render": "result",
+        }, depends_on=[{"from_call": 0, "field": "body.state", "from_response_path": "html.input.state"}])
+        partial = '<partial-response><update id="result"><![CDATA[<span>42</span>]]></update></partial-response>'
+        calls = [
+            call(0, html_evidence={"task_result": True, "has_form": True}),
+            call(1, res_text=partial, **command),
+            call(2, res_mime="application/json", res_json={"value": 42}),
+            call(3, res_mime="application/pdf"),
+            call(4, res_mime="application/json", res_json={}),
+            call(5, res_text='<partial-response><error/></partial-response>', **command),
+            call(6, res_text=partial.replace('id="result"', 'id="unrelated"'), **command),
+        ]
+        actions = ["Inspect records"]
+        asked = set()
+
+        def answer(body, actions, roles, verbs, cache_dir):
+            asked.update(q["name"] for q in body["questions"])
+            fake = {"answers": [{"name": f"r{i}_critical", "type": "predicate", "probability": 0}
+                                for i in range(len(calls))]}
+            return deciders.read_openai_trace(fake, body, actions, roles, verbs)
+
+        mapper.response_context(calls)
+        with patch.object(deciders, "ask_openai_trace", side_effect=answer):
+            decisions, failures = mapper.trace_decisions(calls, "", actions, origin)
+        self.assertEqual(failures, 0)
+        self.assertEqual([d["critical"] for d in decisions], [0.7, 0.85, 0.7, 0.7, 0, 0, 0])
+        self.assertEqual([decisions[i]["field_sources"]["critical"]["reason"] for i in range(4)],
+                         ["observed_result", "observed_command", "observed_result", "observed_result"])
+        self.assertTrue(all(f"r{i}_business_action" in asked for i in range(len(calls))))
+        self.assertEqual({q for q in asked if q.endswith("_critical")}, {"r4_critical", "r5_critical", "r6_critical"})
+
     def test_openai_payload_contains_bounded_changed_content_and_capture_evidence(self):
         def table(value):
             return f"<table><tr><th>Item</th><th>Value</th></tr><tr><td>Sample</td><td>{value}</td></tr></table>"

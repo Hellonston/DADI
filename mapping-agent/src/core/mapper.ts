@@ -1058,10 +1058,41 @@ function mergeDecision(decider: D.Decider, c: Call, out: Record<string, any>, un
   return out;
 }
 
+function renderedCommand(c: Call) {
+  const body = c.req_body, text = c.res_text;
+  if (!c.command_effect || !successful(c) || !isDict(body) ||
+      !/<partial-response\b/.test(text) || /<(?:error|redirect)\b/.test(text)) return false;
+  const targets = new Set(["javax.faces.", "jakarta.faces."].flatMap(prefix =>
+    body[prefix + "partial.ajax"] === "true" ? String(body[prefix + "partial.render"] || "").split(/\s+/).filter(Boolean) : []));
+  return [...text.matchAll(/<update\b[^>]*\bid=(['"])([^'"]+)\1[^>]*>\s*<!\[CDATA\[(.*?)\]\]>\s*<\/update>/gs)]
+    .some(([, , key, fragment]) => targets.has(key) && /<[a-z][\w:-]*\b/i.test(fragment));
+}
+
+function observedResult(c: Call, role: string, verb: string, rendered: boolean, commandProviders: Set<number>) {
+  if (!successful(c) || !["business_read", "business_write"].includes(role)) return null;
+  if (rendered && c.command_effect === verb) return "observed_command";
+  if (role !== "business_read") return null;
+  const html = c.html_evidence;
+  if (c.record_links_from || c.linked_records_followed || c.selection_query || c.selection_default ||
+      html?.filter_result || html?.document_index) return "observed_result";
+  const url = captureUrl(c.url), referrer = captureUrl(c.referer);
+  if (c.method !== "GET" || !url || !parseQsl(url.query.slice(1)).length) return null;
+  if (commandProviders.has(c.idx) && html?.task_result) return "observed_result";
+  const mime = c.res_mime.split(";", 1)[0].trim().toLowerCase();
+  if (referrer?.origin === url.origin && (fileResponse(c) ||
+      mime === "application/json" && (isDict(c.res_json) || Array.isArray(c.res_json)) && Object.keys(c.res_json).length)) {
+    return "observed_result";
+  }
+  return null;
+}
+
 async function traceDecisions(calls: Call[], task: string, actions: string[], site: string, log: (message: string) => void,
     cacheDir?: string, dump?: (entry: any) => void, execute = true) {
   const decisions: Record<string, any>[] = [];
   let failures = 0, answered = false;
+  const rendered = new Set(calls.filter(renderedCommand).map(c => c.idx));
+  const commandProviders = new Set(calls.filter(c => rendered.has(c.idx)).flatMap(c => (c.depends_on || [])
+    .filter(d => d.from_response_path.startsWith("html.input.")).map(d => calls[d.from_call].idx)));
   for (let start = 0; start < calls.length; start += D.TRACE_WINDOW) {
     const window = calls.slice(start, start + D.TRACE_WINDOW);
     const trace: Record<string, any>[] = [], targets: [number, string[]][] = [];
@@ -1070,15 +1101,15 @@ async function traceDecisions(calls: Call[], task: string, actions: string[], si
       const index = c.idx, reason = decisionSkip(c), out = fallback(c, actions, reason || "rules_requested");
       decisions.push(out);
       const role = out.role;
-      const proved = role === "business_read" && (c.record_links_from || c.linked_records_followed ||
-        c.selection_query || c.selection_default || c.html_evidence?.filter_result || c.html_evidence?.document_index);
-      const fields = D.fieldNames(actions).filter(f => !reason && (!proved || f === "business_action"));
+      const observed = observedResult(c, role, out.verb, rendered.has(index), commandProviders);
+      const fields = D.fieldNames(actions).filter(f => !reason && (!observed || f === "business_action"));
       const summary: Record<string, any> = { index, run: c.run, method: c.method, route: c.path.slice(0, 160), status: c.status ?? null };
       if (c.record_links_from) summary.record_links_from = c.record_links_from.slice(-8);
       if (c.linked_records_followed) summary.linked_records_followed = c.linked_records_followed;
       if (c.depends_on?.length) summary.depends_on = [...new Set(c.depends_on.map(d => calls[d.from_call].idx))].sort((a, b) => a - b).slice(0, 8);
-      if (fields.length || proved) {
+      if (fields.length || observed) {
         const state = requestState(c, "openai", role);
+        if (observed) delete state.result_assessment;
         const pos = start + trace.length;
         const prep = c.method !== "GET" || Object.keys(state.request.query || {}).length ? pageFor(calls, pos) : null;
         const controls = prep != null && calls[prep].run === c.run ? {
@@ -1093,7 +1124,7 @@ async function traceDecisions(calls: Call[], task: string, actions: string[], si
         targets.push([index, fields]);
         states.set(index, [c, out, summary.evidence.result_assessment === "uncertain"]);
       }
-      if (proved) for (const field of ["role", "verb", "critical"]) out.field_sources[field].reason = "observed_result";
+      if (observed) for (const field of ["role", "verb", "critical"]) out.field_sources[field].reason = observed;
       trace.push(summary);
     }
     if (!targets.length) continue;

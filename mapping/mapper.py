@@ -1123,10 +1123,50 @@ def merge_decision(decider, c, out, uncertain, ans):
     return out
 
 
+def rendered_command(c):
+    body, text = c["req_body"], c["res_text"]
+    if (not c.get("command_effect") or not successful(c) or not isinstance(body, dict) or
+            not re.search(r"<partial-response\b", text) or re.search(r"<(?:error|redirect)\b", text)):
+        return False
+    targets = {target for prefix in ("javax.faces.", "jakarta.faces.")
+               if body.get(prefix + "partial.ajax") == "true"
+               for target in str(body.get(prefix + "partial.render") or "").split()}
+    return any(key in targets and re.search(r"<[a-z][\w:-]*\b", fragment, re.I)
+               for _, key, fragment in re.findall(
+                   r"""<update\b[^>]*\bid=(['"])([^"']+)\1[^>]*>\s*<!\[CDATA\[(.*?)\]\]>\s*</update>""",
+                   text, re.S))
+
+
+def observed_result(c, role, verb, rendered, command_providers):
+    if not successful(c) or role not in ("business_read", "business_write"):
+        return None
+    if rendered and c["command_effect"] == verb:
+        return "observed_command"
+    if role != "business_read":
+        return None
+    html = c["html_evidence"]
+    if (c.get("record_links_from") or c.get("linked_records_followed") or c.get("selection_query") or
+            c.get("selection_default") or html.get("filter_result") or html.get("document_index")):
+        return "observed_result"
+    url, referrer = capture_url(c["url"]), capture_url(c.get("referer"))
+    if c["method"] != "GET" or not url or not parse_qsl(url[-1]):
+        return None
+    if c["idx"] in command_providers and html.get("task_result"):
+        return "observed_result"
+    mime = c["res_mime"].partition(";")[0].strip().lower()
+    if referrer and referrer[:3] == url[:3] and (file_response(c) or
+            mime == "application/json" and isinstance(c["res_json"], (dict, list)) and c["res_json"]):
+        return "observed_result"
+    return None
+
+
 def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execute=True):
     decisions = []
     failures = 0
     answered = False
+    rendered = {c["idx"] for c in calls if rendered_command(c)}
+    command_providers = {calls[d["from_call"]]["idx"] for c in calls if c["idx"] in rendered
+                         for d in c["depends_on"] if d["from_response_path"].startswith("html.input.")}
     for start in range(0, len(calls), D.TRACE_WINDOW):
         window = calls[start:start + D.TRACE_WINDOW]
         trace, targets, states = [], [], {}
@@ -1136,10 +1176,8 @@ def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execu
             out = fallback(c, actions, reason or "rules_requested")
             decisions.append(out)
             role = out["role"]
-            proven_read = role == "business_read" and (c.get("record_links_from") or c.get("linked_records_followed") or
-                c.get("selection_query") or c.get("selection_default") or c["html_evidence"].get("filter_result") or
-                c["html_evidence"].get("document_index"))
-            fields = [f for f in D.field_names(actions) if not reason and (not proven_read or f == "business_action")]
+            observed = observed_result(c, role, out["verb"], index in rendered, command_providers)
+            fields = [f for f in D.field_names(actions) if not reason and (not observed or f == "business_action")]
             summary = {"index": index, "run": c["run"], "method": c["method"], "route": c["path"][:160], "status": c["status"]}
             if c.get("record_links_from"):
                 summary["record_links_from"] = c["record_links_from"][-8:]
@@ -1147,8 +1185,10 @@ def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execu
                 summary["linked_records_followed"] = c["linked_records_followed"]
             if c["depends_on"]:
                 summary["depends_on"] = sorted({calls[d["from_call"]]["idx"] for d in c["depends_on"]})[:8]
-            if fields or proven_read:
+            if fields or observed:
                 state = request_state(c, "openai", role)
+                if observed:
+                    state.pop("result_assessment", None)
                 pos = start + len(trace)
                 prep = page_for(calls, pos) if c["method"] != "GET" or state["request"]["query"] else None
                 if prep is not None and calls[prep]["run"] == c["run"]:
@@ -1159,9 +1199,9 @@ def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execu
             if fields:
                 targets.append((index, fields))
                 states[index] = (c, out, state)
-            if proven_read:
+            if observed:
                 for field in ("role", "verb", "critical"):
-                    out["field_sources"][field]["reason"] = "observed_result"
+                    out["field_sources"][field]["reason"] = observed
             trace.append(summary)
         if not targets:
             continue
