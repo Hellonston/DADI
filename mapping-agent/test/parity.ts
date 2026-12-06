@@ -235,6 +235,8 @@ function writeGeneralistResults(dir: string) {
       el: { tag: "button", type: "submit", form: "/records", name: "apply", text: "Afficher" } },
     { t: start + 34001, kind: "submit", page: site + "/records", el: { tag: "form" } },
     { t: start + 35000, kind: "click", page: site + "/records", el: { tag: "a", href: "/export?variant=complete" } },
+    { t: start + 33999, kind: "intent", intent: "Retrieve records", effect: "read",
+      form_action: site + "/records", form_method: "POST" },
   ];
   writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
   writeFileSync(join(dir, "actions.jsonl"), actions.map((action, i) => JSON.stringify({ ...action, i })).join("\n"));

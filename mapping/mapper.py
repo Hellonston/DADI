@@ -868,7 +868,7 @@ def mark_selection_queries(calls):
         name = control.get("name")
         body = c["req_body"]
         page = pages.get((c["run"], c["referer"]))
-        if (c["method"] != "POST" or trigger.get("source") != "submit_control"
+        if (c["method"] != "POST" or not c.get("ui_filter") or trigger.get("source") != "submit_control"
                 or not isinstance(body, dict) or not name or name not in body or not page):
             continue
         before = {x["name"]: x["value"] for x in U.parse_controls(page["res_text"]) if x["type"] == "select"}
