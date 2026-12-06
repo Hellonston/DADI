@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness.dev/schema/link-generation.catalog-result-v1.json",
+  "type": "object",
+  "required": [
+    "catalog"
+  ],
+  "properties": {
+    "catalog": {
+      "type": "object",
+      "required": [
+        "fetchedAt",
+        "fresh",
+        "models"
+      ],
+      "properties": {
+        "fetchedAt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fresh": {
+          "type": "boolean"
+        },
+        "sample": {
+          "const": true
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "params"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "kind": {
+                "enum": [
+                  "image",
+                  "video"
+                ]
+              },
+              "params": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "kind",
+                    "required"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!(?:client_ref|folder_id|api_key|access_token|refresh_token|password|credential|credentials|authorization|token|secret)$).+$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "maxLength": 32
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 256
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "default": true
+                  },
+                  "additionalProperties": false
+                },
+                "maxItems": 64
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

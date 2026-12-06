@@ -1,0 +1,262 @@
+{
+  "provenance": {
+    "image": "Synthetic fixture for the fake generation adapter.",
+    "video": "Synthetic fixture intended for a test using the real Magnific adapter; it is still sample data and does not claim a live generation.",
+    "legacyHistory": "This old record omits sample and estimate to exercise backward-compatible history decoding."
+  },
+  "capabilityPresentation": {
+    "missingGenerationSubmit": "Not available on this computer yet"
+  },
+  "catalog": {
+    "catalog": {
+      "fetchedAt": 1800000000000,
+      "fresh": true,
+      "sample": true,
+      "models": [
+        {
+          "id": "mystic",
+          "kind": "image",
+          "params": [
+            { "name": "aspect_ratio", "kind": "string", "values": ["1:1", "16:9"], "required": false, "default": "1:1" },
+            { "name": "steps", "kind": "integer", "required": false, "default": 30 }
+          ]
+        },
+        {
+          "id": "kling-2.5",
+          "kind": "video",
+          "params": [
+            { "name": "duration", "kind": "integer", "required": true }
+          ]
+        }
+      ]
+    }
+  },
+  "imageRequest": {
+    "projectId": "project-1",
+    "kind": "image",
+    "prompt": "Misty mountains at dawn",
+    "model": "mystic",
+    "referenceAssetIds": ["asset-1"],
+    "params": { "aspect_ratio": "16:9", "steps": 30 }
+  },
+  "videoRequest": {
+    "projectId": "project-1",
+    "kind": "video",
+    "prompt": "A paper lantern drifts across a quiet lake",
+    "model": "kling-2.5",
+    "params": { "duration": 5 }
+  },
+  "imagePreparation": {
+    "preparation": {
+      "id": "00000000000000000000000031",
+      "projectId": "project-1",
+      "requestHash": "d2ed627aed272d72dd6a4f4b3458b3f88db8faa5e05181978b60232e8c9ccfd0",
+      "estimate": { "credits": 12 },
+      "preparedAt": 1800000000000,
+      "expiresAt": 1800000300000,
+      "sample": true
+    }
+  },
+  "videoPreparation": {
+    "preparation": {
+      "id": "00000000000000000000000032",
+      "projectId": "project-1",
+      "requestHash": "b73e370a14a1064da13123a8341c035e3493c843152a3c9bea1704d675edeb43",
+      "estimate": { "credits": null },
+      "preparedAt": 1800000000000,
+      "expiresAt": 1800000600000,
+      "sample": true
+    }
+  },
+  "imageStart": {
+    "projectId": "project-1",
+    "kind": "image",
+    "prompt": "Misty mountains at dawn",
+    "model": "mystic",
+    "referenceAssetIds": ["asset-1"],
+    "params": { "aspect_ratio": "16:9", "steps": 30 },
+    "preparationId": "00000000000000000000000031"
+  },
+  "videoStart": {
+    "projectId": "project-1",
+    "kind": "video",
+    "prompt": "A paper lantern drifts across a quiet lake",
+    "model": "kling-2.5",
+    "params": { "duration": 5 },
+    "preparationId": "00000000000000000000000032"
+  },
+  "imageGeneration": {
+    "id": "00000000000000000000000041",
+    "projectId": "project-1",
+    "kind": "image",
+    "prompt": "Misty mountains at dawn",
+    "model": "mystic",
+    "status": "queued",
+    "takes": [],
+    "estimate": { "credits": 12 },
+    "sample": true,
+    "createdAt": 1800000000100,
+    "updatedAt": 1800000000100
+  },
+  "videoGeneration": {
+    "id": "00000000000000000000000042",
+    "projectId": "project-1",
+    "kind": "video",
+    "prompt": "A paper lantern drifts across a quiet lake",
+    "model": "kling-2.5",
+    "status": "queued",
+    "takes": [],
+    "sample": true,
+    "createdAt": 1800000000100,
+    "updatedAt": 1800000000100
+  },
+  "legacyGeneration": {
+    "id": "01JOB000000000000000000001",
+    "projectId": "project-1",
+    "kind": "image",
+    "prompt": "a fox in snow",
+    "model": "mystic",
+    "status": "done",
+    "takes": [{ "id": "out_1", "assetId": "asset-fox", "status": "done" }],
+    "createdAt": 1799999990000,
+    "updatedAt": 1799999995000
+  },
+  "legacyStartRequest": {
+    "v": 1,
+    "id": "00000000000000000000000078",
+    "type": "request",
+    "method": "generation.start",
+    "params": {
+      "projectId": "project-1",
+      "kind": "image",
+      "prompt": "Legacy request without a preparation",
+      "model": "mystic"
+    },
+    "idem": "00000000000000000000000079"
+  },
+  "errors": {
+    "desktopNotRunning": {
+      "v": 1,
+      "id": "00000000000000000000000051",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "unavailable", "message": "The desktop app is not running.", "data": { "reason": "desktop_not_running" } }
+    },
+    "connectorUnavailable": {
+      "v": 1,
+      "id": "00000000000000000000000052",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "unavailable", "message": "Generation is not available for this project yet.", "data": { "reason": "connector_unavailable" } }
+    },
+    "confirmationRequired": {
+      "v": 1,
+      "id": "00000000000000000000000078",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "unavailable", "message": "Prepare and confirm this request before starting it.", "data": { "reason": "confirmation_required" } }
+    },
+    "preparationExpired": {
+      "v": 1,
+      "id": "00000000000000000000000054",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "expired", "message": "This generation preparation expired. Prepare and confirm the request again.", "data": { "reason": "preparation_expired", "expiresAt": 1800000300000 } }
+    },
+    "accountChanged": {
+      "v": 1,
+      "id": "00000000000000000000000055",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "conflict", "message": "The connected generation account changed. Prepare and confirm again.", "data": { "reason": "account_changed" } }
+    },
+    "estimateChanged": {
+      "v": 1,
+      "id": "00000000000000000000000056",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "conflict", "message": "The generation estimate changed. Prepare and confirm again.", "data": { "reason": "estimate_changed", "preparedEstimate": { "credits": 12 }, "currentEstimate": { "credits": 14 } } }
+    },
+    "referenceRejected": {
+      "v": 1,
+      "id": "00000000000000000000000057",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "invalid_params", "message": "A reference is missing, outside this project, or unsupported by the selected model.", "data": { "reason": "reference_rejected", "assetId": "asset-1" } }
+    },
+    "referenceChanged": {
+      "v": 1,
+      "id": "00000000000000000000000058",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "conflict", "message": "A reference changed after preparation. Prepare and confirm again.", "data": { "reason": "reference_changed", "assetId": "asset-1" } }
+    },
+    "unknownEstimateWithAllowance": {
+      "v": 1,
+      "id": "00000000000000000000000059",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "unavailable", "message": "The configured credit allowance cannot be checked because the estimate is unknown.", "data": { "reason": "estimate_unknown" } }
+    },
+    "creditAllowanceExceeded": {
+      "v": 1,
+      "id": "00000000000000000000000063",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "conflict", "message": "The generation estimate exceeds the configured project allowance.", "data": { "reason": "credit_allowance_exceeded", "remaining": 5 } }
+    },
+    "modelUnavailable": {
+      "v": 1,
+      "id": "00000000000000000000000061",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "invalid_params", "message": "The selected model is not in the current discovered catalog.", "data": { "reason": "model_unavailable" } }
+    },
+    "preparationMismatch": {
+      "v": 1,
+      "id": "00000000000000000000000062",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "conflict", "message": "The request changed after preparation. Prepare and confirm again.", "data": { "reason": "preparation_mismatch" } }
+    },
+    "idempotencyMismatch": {
+      "v": 1,
+      "id": "00000000000000000000000060",
+      "type": "response",
+      "ok": false,
+      "error": { "code": "idempotency_mismatch", "message": "This idempotency key was used for a different request.", "data": { "reason": "idempotency_mismatch" } }
+    }
+  },
+  "retryContract": {
+    "identity": ["deviceId", "idem"],
+    "deviceId": "device-1",
+    "startIdem": "00000000000000000000000072",
+    "nativeJobKey": "link:246616a7046376ca5cc57a56ab6473d689087cc6894cd6e05664e7666687a654",
+    "replayAt": 1800000900000,
+    "expiresAt": 1800000300000,
+    "expectedGenerationId": "00000000000000000000000041",
+    "committedReplayAfterPreparationExpiry": "same_generation",
+    "sameKeyDifferentParams": "idempotencyMismatch",
+    "uncertainAcceptanceStates": ["reconciling", "acceptance_unknown"],
+    "uncertainAcceptanceSubmitsAgain": false
+  },
+  "controlInputs": {
+    "prepare": {
+      "deviceId": "device-1",
+      "idem": "00000000000000000000000071",
+      "projectId": "project-1",
+      "projectPath": "/fixture/project",
+      "request": {
+        "kind": "image",
+        "prompt": "Misty mountains at dawn",
+        "model": "mystic",
+        "referenceAssetIds": ["desktop-asset-1", "upload-asset-2"],
+        "params": { "aspect_ratio": "16:9", "steps": 30 }
+      },
+      "references": [
+        { "source": "desktop_asset", "assetId": "desktop-asset-1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+        { "source": "finalized_host_upload", "assetId": "upload-asset-2", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "path": "/fixture/host-uploads/finalized-2" }
+      ]
+    }
+  }
+}

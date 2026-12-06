@@ -1,0 +1,231 @@
+{
+  "agents": [
+    {
+      "id": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+      "userId": "local",
+      "fallbackTargets": [],
+      "role": "Engineer",
+      "mode": "normal",
+      "name": "Atlas",
+      "provider": "codex",
+      "accountId": "default",
+      "model": "gpt-6.1-sol",
+      "instructions": "Review releases",
+      "skills": [],
+      "integrations": [],
+      "filesystemMode": "full",
+      "createdAt": 1794128713929,
+      "paused": false
+    }
+  ],
+  "teams": [
+    {
+      "id": "af95cd3a-2884-4e09-9df4-500db0d4a3b5",
+      "name": "Release",
+      "memberIds": [
+        "c83a4e7e-bafc-41bb-955c-0b2396f16e84"
+      ],
+      "paused": false,
+      "createdAt": 1794128713929
+    }
+  ],
+  "agentView": {
+    "worker": {
+      "id": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+      "userId": "local",
+      "fallbackTargets": [],
+      "role": "Engineer",
+      "mode": "normal",
+      "name": "Atlas",
+      "provider": "codex",
+      "accountId": "default",
+      "model": "gpt-6.1-sol",
+      "instructions": "Review releases",
+      "skills": [],
+      "integrations": [],
+      "filesystemMode": "full",
+      "createdAt": 1794128713929,
+      "paused": false
+    },
+    "messages": [
+      {
+        "id": "a1c74db3-6b01-4ef9-9647-d68316110d23",
+        "workerId": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+        "role": "user",
+        "content": "Review the release",
+        "references": {
+          "conversationId": "af95cd3a-2884-4e09-9df4-500db0d4a3b5",
+          "taskId": "ec366719-1871-4b8c-b619-a434013e027e"
+        },
+        "createdAt": 1794128713930
+      },
+      {
+        "id": "b5991913-378c-4603-abfa-743ea8d98c11",
+        "workerId": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+        "role": "assistant",
+        "content": "Actual reply: Review the release",
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "createdAt": 1794128713931
+      }
+    ],
+    "runs": [
+      {
+        "id": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "workerId": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+        "messageId": "a1c74db3-6b01-4ef9-9647-d68316110d23",
+        "createdAt": 1794128713930,
+        "result": {
+          "content": "Actual reply: Review the release"
+        },
+        "state": "succeeded"
+      }
+    ],
+    "continuations": [],
+    "deliveries": [
+      {
+        "attemptId": "aa3f1da9-ac72-48c2-a608-6502e21113d9",
+        "target": {
+          "provider": "codex",
+          "accountId": "default",
+          "model": "gpt-6.1-sol"
+        },
+        "reservedAt": 1794128713930,
+        "settledAt": 1794128713930,
+        "sequence": 1,
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "state": "delivered"
+      }
+    ],
+    "attempts": [
+      {
+        "id": "aa3f1da9-ac72-48c2-a608-6502e21113d9",
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "startedAt": 1794128713930,
+        "finishedAt": 1794128713931,
+        "result": {
+          "content": "Actual reply: Review the release"
+        },
+        "state": "succeeded"
+      }
+    ],
+    "events": [
+      {
+        "sequence": 1,
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "type": "accepted",
+        "at": 1794128713930,
+        "messageId": "a1c74db3-6b01-4ef9-9647-d68316110d23"
+      },
+      {
+        "sequence": 2,
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "type": "started",
+        "at": 1794128713930,
+        "attemptId": "aa3f1da9-ac72-48c2-a608-6502e21113d9"
+      },
+      {
+        "sequence": 3,
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "type": "succeeded",
+        "at": 1794128713931,
+        "attemptId": "aa3f1da9-ac72-48c2-a608-6502e21113d9"
+      }
+    ]
+  },
+  "teamView": {
+    "team": {
+      "id": "af95cd3a-2884-4e09-9df4-500db0d4a3b5",
+      "name": "Release",
+      "memberIds": [
+        "c83a4e7e-bafc-41bb-955c-0b2396f16e84"
+      ],
+      "paused": false,
+      "createdAt": 1794128713929
+    },
+    "members": [
+      {
+        "id": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+        "userId": "local",
+        "fallbackTargets": [],
+        "role": "Engineer",
+        "mode": "normal",
+        "name": "Atlas",
+        "provider": "codex",
+        "accountId": "default",
+        "model": "gpt-6.1-sol",
+        "instructions": "Review releases",
+        "skills": [],
+        "integrations": [],
+        "filesystemMode": "full",
+        "createdAt": 1794128713929,
+        "paused": false
+      }
+    ],
+    "messages": [
+      {
+        "id": "ec366719-1871-4b8c-b619-a434013e027e",
+        "role": "user",
+        "content": "Review the release",
+        "createdAt": 1794128713929
+      },
+      {
+        "id": "b5991913-378c-4603-abfa-743ea8d98c11",
+        "workerId": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+        "role": "assistant",
+        "content": "Actual reply: Review the release",
+        "runId": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "createdAt": 1794128713931
+      }
+    ],
+    "runs": [
+      {
+        "id": "c2159970-831f-466f-b9f3-5672b3e271c2",
+        "workerId": "c83a4e7e-bafc-41bb-955c-0b2396f16e84",
+        "messageId": "a1c74db3-6b01-4ef9-9647-d68316110d23",
+        "createdAt": 1794128713930,
+        "result": {
+          "content": "Actual reply: Review the release"
+        },
+        "state": "succeeded",
+        "turnId": "ec366719-1871-4b8c-b619-a434013e027e"
+      }
+    ],
+    "turns": [
+      {
+        "id": "ec366719-1871-4b8c-b619-a434013e027e",
+        "createdAt": 1794128713929,
+        "state": "succeeded"
+      }
+    ]
+  },
+  "models": [
+    {
+      "provider": "codex",
+      "accountId": "default",
+      "model": "gpt-6.1-sol",
+      "name": "gpt-6.1-sol",
+      "isDefault": true
+    },
+    {
+      "provider": "codex",
+      "accountId": "default",
+      "model": "gpt-6.1-terra",
+      "name": "gpt-6.1-terra",
+      "isDefault": false
+    },
+    {
+      "provider": "codex",
+      "accountId": "default",
+      "model": "gpt-6-luna",
+      "name": "gpt-6-luna",
+      "isDefault": false
+    },
+    {
+      "provider": "codex",
+      "accountId": "default",
+      "model": "gpt-5.6-sol",
+      "name": "gpt-5.6-sol",
+      "isDefault": false
+    }
+  ]
+}
