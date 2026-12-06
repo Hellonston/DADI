@@ -39,7 +39,9 @@ export function encodings(raw: string): string[] {
   const u = encodeURIComponent(raw);
   out.add(u); out.add(u.replace(/%20/g, '+'));
   const l = latin1Encode(raw); out.add(l); out.add(l.replace(/%20/g, '+'));
-  out.add(jsonU(raw)); out.add(htmlNamed(raw)); out.add(htmlDec(raw)); out.add(htmlHex(raw));
+  out.add(jsonU(raw)); out.add(jsonU(raw).replace(/\\u([0-9a-f]{4})/g, (_m, h: string) => '\\u' + h.toUpperCase()));
+  out.add(htmlNamed(raw)); out.add(htmlDec(raw)); out.add(htmlHex(raw)); out.add(htmlHex(raw).replace(/&#x([0-9A-F]+);/g, (_m, h: string) => `&#x${h.toLowerCase()};`));
+  out.add(u.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())); out.add(l.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase()));
   out.add(raw.replace(/&/g, '&amp;'));
   return [...out].filter(Boolean);
 }

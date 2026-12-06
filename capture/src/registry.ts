@@ -25,6 +25,8 @@ function nationalPhone(v: string): string | null {
   return d.length >= 8 && d.length <= 10 ? d : null;
 }
 
+const PARTICLES = new Set('de del la las los el y e o u da do dos das van von der den di du le lo mc'.split(' '));
+
 const dotted = (d: string) => d.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 export type Kind = 'text' | 'script' | 'url';
@@ -80,7 +82,15 @@ export class Registry {
     this.originals.amount.add(d); return this.add('AMOUNT', d, d, src);
   }
   name(v: string, src?: string, pinned = false): void {
-    for (const t of nameTokens(v)) { const e = this.add('NAME', canon(t), t, src); if (pinned) e.pinned = true; }
+    if (pinned) {
+      // The person listed it: the whole term, and every word of it but particles (de, la, del...), with no other filter.
+      const whole = v.trim().replace(/\s+/g, ' ');
+      if (/\s/.test(whole)) this.add('NAME', canon(whole), whole, src).pinned = true;
+      for (const t of whole.split(/[^\p{L}'’-]+/u).map(x => x.replace(/^['’-]+|['’-]+$/g, '')))
+        if (t.length >= 2 && !PARTICLES.has(deaccent(t).toLowerCase())) this.add('NAME', canon(t), t, src).pinned = true;
+      return;
+    }
+    for (const t of nameTokens(v)) this.add('NAME', canon(t), t, src);
   }
   address(v: string, src?: string): void { const k = canon(v); if (k.length >= 5) this.add('ADDRESS', k, v.trim(), src); }
   typed(v: string, src?: string): void { const k = canon(v); if (k.length >= 3) this.add('TYPED', k, v.trim(), src); }
@@ -176,8 +186,11 @@ export class Registry {
         case 'PHONE': addText(e.original, { e }, false); addText('56' + e.original, { e }, false); break;
         case 'EMAIL': addText(e.original, { e }, true); break;
         default: {
-          addText(e.original, { e }, true);
-          const da = deaccent(e.original); if (da !== e.original) addText(da, { e }, true);
+          // Every case of the original, in every encoding: %C3%A1 and %C3%81, \u00e1 and \u00c1, &#225; and &#193; differ.
+          const title = (x: string) => x.toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu, (_m, a: string, b: string) => a + b.toUpperCase());
+          const forms = new Set<string>();
+          for (const f of [e.original, e.original.toLowerCase(), e.original.toUpperCase(), title(e.original)]) { forms.add(f); forms.add(deaccent(f)); }
+          for (const f of forms) addText(f, { e }, true);
         }
       }
     }

@@ -91,6 +91,24 @@ export class Anonymizer {
   private mode: Mode = 'collect';
   private fields = new Map<Category, Set<string>>();   // field names that held each category (names only, never values)
 
+  // Fields the page itself marks type=password (any name: TextBox2, pw, ctl00$Main$txt2): their values are passwords
+  // wherever they travel (form posts, JSON, multipart), even if the name says nothing.
+  private pwKeys = new Set<string>();
+  private ck(k: string, path?: string[], siblings?: string[], inList?: boolean): KeyClass | null {
+    return k && this.pwKeys.has(k) ? 'PASSWORD' : classifyKey(k, path, siblings, inList);
+  }
+  private prescan(input: AnonymizeInput) {
+    const add = (k?: string | null) => { if (k) this.pwKeys.add(k); };
+    for (const a of input.actions) if ((a.el?.type || '').toLowerCase() === 'password') { add(a.el!.name); add(a.el!.id); }
+    for (const sn of input.snapshots) for (const inp of sn.inputs) if ((inp.type || '').toLowerCase() === 'password') { add(inp.name); add(inp.id); }
+    const scan = (t?: string) => {
+      if (!t || !/password/i.test(t)) return;
+      for (const m of t.matchAll(/<input\b[^>]*>/gi)) { const a = parseAttrs(htmlDecode(m[0])); if ((a.type || '').toLowerCase() === 'password') { add(a.name); add(a.id); } }
+    };
+    for (const e of input.har.log.entries) if (e.response.content?.encoding !== 'base64') scan(e.response.content?.text);
+    for (const sn of input.snapshots) scan(sn.html);
+  }
+
   private note(cat: Category, field: string) { if (!field) return; const s = this.fields.get(cat) || new Set(); if (s.size < 40) s.add(field.slice(0, 80)); this.fields.set(cat, s); }
 
   // One classified value: register it (collect) or return its replacement (rewrite).
@@ -158,7 +176,7 @@ export class Anonymizer {
       if (i < 0) return { p };
       const kraw = p.slice(0, i), vraw = p.slice(i + 1), k = formDecode(kraw), v = formDecode(vraw);
       if (this.mode === 'collect') this.vocab(k);
-      return { p, kraw, vraw, k, v, cat: classifyValue(classifyKey(k), v) };
+      return { p, kraw, vraw, k, v, cat: classifyValue(this.ck(k), v) };
     });
     const bodies = parts.filter(x => x.cat === 'RUT').map(x => parseRut(x.v!)!.body);
     return parts.map(x => {
@@ -194,7 +212,7 @@ export class Anonymizer {
     if (this.mode === 'collect') this.vocab(name);
     const v = value.trim();
     if (!v || v.length <= 3 || TRIVIAL_COOKIE.test(v)) return value;
-    const cls = classifyKey(name);
+    const cls = this.ck(name);
     const cat: Category = cls === 'SESSION' || cls === 'CSRF' || cls === 'TOKEN' || cls === 'PASSWORD' || cls === 'VIEWSTATE' ? cls : 'COOKIE';
     return this.val(cat, value, loc, name);
   }
@@ -228,7 +246,7 @@ export class Anonymizer {
       else if (URL_HEADERS.has(n)) value = this.url(h.value, `${l}:${n}`);
       else if (FINGERPRINT_HEADERS.has(n)) value = this.val('TOKEN', h.value, `${l}:${n}`, n);
       else {
-        const cat = classifyValue(classifyKey(n), h.value);
+        const cat = classifyValue(this.ck(n), h.value);
         value = cat && cat !== 'RUT_DV' && SECRET.has(cat as Category) ? this.val(cat as Category, h.value, `${l}:${n}`, n) : this.text(h.value, 'text', l);
       }
       return value === h.value ? h : { name: h.name, value };
@@ -246,14 +264,14 @@ export class Anonymizer {
       const cats = new Map<string, ValueCat | null>();
       const keys = Object.keys(o);
       if (this.mode === 'collect') for (const k of keys) this.vocab(k);
-      for (const [k, v] of Object.entries(o)) if (typeof v === 'string' || typeof v === 'number') cats.set(k, classifyValue(classifyKey(k, path, keys, inList), String(v)));
+      for (const [k, v] of Object.entries(o)) if (typeof v === 'string' || typeof v === 'number') cats.set(k, classifyValue(this.ck(k, path, keys, inList), String(v)));
       const bodies = [...cats.entries()].filter(([, c]) => c === 'RUT').map(([k]) => parseRut(String(o[k]))!.body);
       for (const [k, v] of Object.entries(o)) {
         if (Array.isArray(v) && v.some(x => typeof x === 'string' || typeof x === 'number')) {
           // ["Daniel"] under "nombres": each item is classified by its parent key.
           out[k] = v.map(x => {
             if (typeof x !== 'string' && typeof x !== 'number') return walk(x, [...path, k]);
-            const c = classifyValue(classifyKey(k, path, keys, inList), String(x));
+            const c = classifyValue(this.ck(k, path, keys, inList), String(x));
             if (!c || c === 'RUT_DV') return x;
             const nx = this.val(c, String(x), loc + ' json', [...path, k].join('.'));
             if (nx !== String(x)) changed = true;
@@ -281,15 +299,15 @@ export class Anonymizer {
     const bodies: string[] = [];
     for (const a of tags) {
       const v = htmlDecode(a.value ?? '');
-      if (classifyValue(classifyKey(a.name || a.id || ''), v) === 'RUT') bodies.push(parseRut(v)!.body);
+      if (classifyValue(this.ck(a.name || a.id || ''), v) === 'RUT') bodies.push(parseRut(v)!.body);
     }
     let out = text.replace(/<input\b[^>]*>/gi, tag => {
       const a = parseAttrs(tag);
       if (this.mode === 'collect') { this.vocab(a.name || ''); this.vocab(a.id || ''); }
       if (!('value' in a)) return tag;
       const v = htmlDecode(a.value), type = (a.type || '').toLowerCase();
-      let cls: KeyClass | null = type === 'password' ? 'PASSWORD' : classifyKey(a.name || a.id || '');
-      if (!cls && a.name && a.id) cls = classifyKey(a.id);
+      let cls: KeyClass | null = type === 'password' ? 'PASSWORD' : this.ck(a.name || a.id || '');
+      if (!cls && a.name && a.id) cls = this.ck(a.id);
       const cat = classifyValue(cls, v);
       if (!cat) return tag;
       const nv = cat === 'RUT_DV' ? this.dv(v, bodies, loc + ' input') : this.val(cat, v, loc + ' input', a.name || a.id || '');
@@ -307,7 +325,7 @@ export class Anonymizer {
       return nv === v ? tag : setAttr(tag, 'content', nv);
     });
     out = out.replace(/(<textarea\b[^>]*>)([\s\S]*?)(<\/textarea>)/gi, (m, open: string, body: string, close: string) => {
-      const a = parseAttrs(open), v = htmlDecode(body), cat = classifyValue(classifyKey(a.name || a.id || ''), v);
+      const a = parseAttrs(open), v = htmlDecode(body), cat = classifyValue(this.ck(a.name || a.id || ''), v);
       if (!cat || cat === 'RUT_DV') return m;
       const nv = this.val(cat, v, loc + ' textarea', a.name || a.id || '');
       return nv === v ? m : open + htmlEncodeAttr(nv) + close;
@@ -317,7 +335,7 @@ export class Anonymizer {
 
   private xml(text: string, loc: string): string {
     const out = text.replace(/<([A-Za-z_][\w:.-]*)(\s[^>]*)?>([^<]{1,300})<\/\1>/g, (m, tag: string, attrs: string | undefined, body: string) => {
-      const cat = classifyValue(classifyKey(tag.split(':').pop()!), htmlDecode(body));
+      const cat = classifyValue(this.ck(tag.split(':').pop()!), htmlDecode(body));
       if (!cat || cat === 'RUT_DV') return m;
       const nv = this.val(cat, htmlDecode(body), loc + ' xml', tag);
       return nv === htmlDecode(body) ? m : `<${tag}${attrs ?? ''}>${htmlEncodeAttr(nv)}</${tag}>`;
@@ -330,7 +348,7 @@ export class Anonymizer {
       let content = s.content;
       if (s.type === 'updatePanel') content = this.html(s.content, loc + ' delta');
       else if (s.type === 'hiddenField') {
-        const cat = classifyValue(classifyKey(s.id), s.content);
+        const cat = classifyValue(this.ck(s.id), s.content);
         content = cat && cat !== 'RUT_DV' ? this.val(cat, s.content, loc + ' delta', s.id) : this.text(s.content, 'text', loc + ' delta');
       } else if (s.type === 'pageRedirect') content = this.url(s.content, loc + ' delta');
       else content = this.text(s.content, /script/i.test(s.type) ? 'script' : 'text', loc + ' delta');
@@ -351,13 +369,13 @@ export class Anonymizer {
       const name = /name="([^"]*)"/i.exec(head)?.[1] || '', file = /filename="([^"]*)"/i.test(head);
       return { part, head, body, name, file };
     });
-    const bodies = parsed.filter(p => p.name !== undefined && !p.file && classifyValue(classifyKey(p.name), (p.body || '').replace(/\r\n$/, '')) === 'RUT')
+    const bodies = parsed.filter(p => p.name !== undefined && !p.file && classifyValue(this.ck(p.name), (p.body || '').replace(/\r\n$/, '')) === 'RUT')
       .map(p => parseRut(p.body!.replace(/\r\n$/, ''))!.body);
     const out = parsed.map(p => {
       if (p.head === undefined) return p.part;
       const head = this.text(p.head, 'text', loc + ' multipart');
       if (p.file) return `${head}\r\n\r\n${this.mode === 'rewrite' ? '[file content omitted by dadi capture]\r\n' : p.body}`;
-      const v = p.body!.replace(/\r\n$/, ''), cat = classifyValue(classifyKey(p.name!), v);
+      const v = p.body!.replace(/\r\n$/, ''), cat = classifyValue(this.ck(p.name!), v);
       const nv = !cat ? v : cat === 'RUT_DV' ? this.dv(v, bodies, loc + ' multipart') : this.val(cat, v, loc + ' multipart', p.name);
       return `${head}\r\n\r\n${nv}\r\n`;
     }).join(boundary);
@@ -385,27 +403,41 @@ export class Anonymizer {
     let postData = req.postData;
     if (postData?.text !== undefined) {
       const text = this.body(postData.text, postData.mimeType || '', `${loc} request body`);
-      postData = { ...postData, text, params: postData.params ? paramsFrom(text, postData.mimeType) : undefined };
+      postData = { mimeType: postData.mimeType, text, params: postData.params ? paramsFrom(text, postData.mimeType) : undefined };
+    } else if (postData?.params) {
+      // HAR 1.2 allows params without text (exported by other tools): each value by its name, then a sweep.
+      const keys = postData.params.map(p => p.name);
+      postData = { mimeType: postData.mimeType, params: postData.params.map(p => {
+        const cat = p.value === undefined ? null : classifyValue(this.ck(p.name, [], keys), p.value);
+        const value = p.value === undefined ? undefined : cat && cat !== 'RUT_DV' ? this.val(cat, p.value, `${loc} request params`, p.name) : this.text(p.value, 'text', `${loc} request params`);
+        return { name: p.name, value, ...(p.fileName ? { fileName: this.text(p.fileName, 'text', `${loc} request params`) } : {}), ...(p.contentType ? { contentType: p.contentType } : {}) };
+      }) } as typeof postData;
     }
     const resHeaders = this.headers(res.headers, `${loc} response`);
     let content = res.content;
     if (content?.text !== undefined && content.encoding !== 'base64' && isText(content.mimeType || '')) {
       const text = this.body(content.text, content.mimeType || '', `${loc} response body`);
-      content = { ...content, text, size: Buffer.byteLength(text) };
+      content = { size: Buffer.byteLength(text), mimeType: content.mimeType, text };
     } else if (content?.text !== undefined && this.mode === 'rewrite') {
       content = { size: content.size, mimeType: content.mimeType, comment: 'binary body omitted by dadi capture (it cannot be anonymized)' };
       this.dropped.push({ entry: idx, url, reason: `binary body (${content.mimeType || 'unknown type'})` });
     }
     if (this.mode === 'collect') return e;
+    // Only the HAR fields we know and rewrote. Tool-specific extras (_initiator with ticketed URLs, _webSocketMessages,
+    // _securityDetails...) are not copied: nothing that was not anonymized reaches the output.
     const out: HarEntry = {
-      ...e,
-      request: { ...req, url, headers: reqHeaders, cookies: cookiesFrom(reqHeaders, 'cookie'), queryString: queryFrom(url), postData },
-      response: { ...res, headers: fixLength(resHeaders, content), cookies: cookiesFrom(resHeaders, 'set-cookie'), content,
-        redirectURL: res.redirectURL ? this.url(res.redirectURL, `${loc} redirect`) : res.redirectURL,
-        _failureText: res._failureText ? this.text(res._failureText, 'text', loc) : undefined },
-      serverIPAddress: undefined,
+      pageref: e.pageref, startedDateTime: e.startedDateTime, time: e.time,
+      request: { method: req.method, url, httpVersion: req.httpVersion, cookies: cookiesFrom(reqHeaders, 'cookie'), headers: reqHeaders,
+        queryString: queryFrom(url), postData, headersSize: req.headersSize, bodySize: req.bodySize },
+      response: { status: res.status, statusText: this.text(res.statusText || '', 'text', loc), httpVersion: res.httpVersion,
+        cookies: cookiesFrom(resHeaders, 'set-cookie'), headers: fixLength(resHeaders, content), content,
+        redirectURL: res.redirectURL ? this.url(res.redirectURL, `${loc} redirect`) : res.redirectURL, headersSize: res.headersSize, bodySize: res.bodySize,
+        ...(res._failureText ? { _failureText: this.text(res._failureText, 'text', loc) } : {}) },
+      cache: {}, timings: e.timings,
+      ...(e._resourceType ? { _resourceType: e._resourceType } : {}), ...(e._dadiPass ? { _dadiPass: e._dadiPass } : {}),
+      ...(e._dadiAction !== undefined ? { _dadiAction: e._dadiAction } : {}),
     };
-    if (!out.response._failureText) delete out.response._failureText;
+    if (!postData) delete out.request.postData;
     return out;
   }
 
@@ -418,7 +450,7 @@ export class Anonymizer {
     }
     if (a.value !== undefined && a.value !== '' && a.value !== '***') {
       const el = a.el || {};
-      const cls = el.type === 'password' ? 'PASSWORD' : [el.name, el.id, el.field_label, el.placeholder].map(k => classifyKey(k || '')).find(Boolean) ?? null;
+      const cls = el.type === 'password' ? 'PASSWORD' : [el.name, el.id, el.field_label, el.placeholder].map(k => this.ck(k || '')).find(Boolean) ?? null;
       let cat = classifyValue(cls, a.value);
       const choice = el.tag === 'select' || /^(checkbox|radio|date|datetime-local|month|week|time|color|range|file|submit|button)$/i.test(el.type || '');
       if (!cat && cls !== 'SEARCH' && !choice) {
@@ -438,7 +470,7 @@ export class Anonymizer {
     if (this.mode === 'collect') {
       for (const t of s.texts) this.text(t.t, 'text', 'snapshot text');
       for (const inp of s.inputs) {
-        const cls = inp.type === 'password' ? null : [inp.name, inp.id, inp.label, inp.ph].map(k => classifyKey(k || '')).find(Boolean) ?? null;
+        const cls = inp.type === 'password' ? null : [inp.name, inp.id, inp.label, inp.ph].map(k => this.ck(k || '')).find(Boolean) ?? null;
         const cat = classifyValue(cls, inp.v);
         if (cat && cat !== 'RUT_DV') this.val(cat, inp.v, 'snapshot input', inp.name || inp.id);
       }
@@ -449,7 +481,7 @@ export class Anonymizer {
     for (const inp of s.inputs) {
       if (inp.type === 'password') { rects.push(inp.r); continue; }
       if (!inp.v) continue;
-      const cls = [inp.name, inp.id, inp.label, inp.ph].map(k => classifyKey(k || '')).find(Boolean) ?? null;
+      const cls = [inp.name, inp.id, inp.label, inp.ph].map(k => this.ck(k || '')).find(Boolean) ?? null;
       const keep = (cls === 'SEARCH' || inp.type === 'select') && !this.reg.sensitive(inp.v);
       if (!keep) rects.push(inp.r);
     }
@@ -462,6 +494,7 @@ export class Anonymizer {
     const { har, actions, snapshots } = input;
     // Pass 1: learn.
     this.mode = 'collect';
+    this.prescan(input);
     for (const t of input.terms || []) this.term(t);
     har.log.entries.forEach((e, i) => this.entry(e, i));
     for (const p of har.log.pages || []) this.text(p.title, 'text', 'page title');
@@ -471,7 +504,7 @@ export class Anonymizer {
     // Pass 2: rewrite.
     this.mode = 'rewrite';
     let entries = har.log.entries.map((e, i) => this.entry(e, i));
-    const pages = (har.log.pages || []).map(p => ({ ...p, title: this.text(p.title, 'text', 'page title') }));
+    const pages = (har.log.pages || []).map(p => ({ id: p.id, startedDateTime: p.startedDateTime, title: this.text(p.title || '', 'text', 'page title'), pageTimings: p.pageTimings || {} }));
     let outActions = actions.map(a => this.action(a));
     let outSnaps = snapshots.map(s => this.snapshot(s));
     const task = input.task !== undefined ? this.text(input.task, 'text', 'task') : undefined;
@@ -503,7 +536,7 @@ export class Anonymizer {
       return { ...s, html: undefined, url: '(redacted)', title: '(redacted)' };
     });
 
-    const outHar: Har = { log: { ...har.log, pages, entries,
+    const outHar: Har = { log: { version: har.log.version || '1.2', creator: har.log.creator, ...(har.log.browser ? { browser: har.log.browser } : {}), pages, entries,
       comment: 'Anonymized by dadi capture: secrets are DADI<CATEGORY><n> placeholders, personal data are fakes (RUTs with valid check digit, user<n>@example.com, Name<n>). The same original always maps to the same placeholder.' } };
     const locations: Record<string, number> = {};
     for (const [k, v] of this.reg.locations) locations[k] = v;
@@ -523,6 +556,7 @@ export class Anonymizer {
   // Live views for the agent driving the browser: learn from what is known so far, then clean any text.
   learn(input: AnonymizeInput): void {
     this.mode = 'collect';
+    this.prescan(input);
     for (const t of input.terms || []) this.term(t);
     input.har.log.entries.forEach((e, i) => this.entry(e, i));
     input.actions.forEach(a => this.action(a));
@@ -548,7 +582,8 @@ export class Anonymizer {
 // Only the fields the anonymizer rewrites (timings and dates are not data and must not trip the leak check).
 function entryText(e: HarEntry): string {
   const r = e.request, s = e.response;
-  return [r.url, ...r.headers.map(h => h.value), r.postData?.text ?? '', ...s.headers.map(h => h.value), s.content.text ?? '', s.redirectURL ?? ''].join('\n');
+  return [r.url, ...r.headers.map(h => h.value), r.postData?.text ?? '', ...(r.postData?.params || []).map(p => `${p.name}=${p.value ?? ''} ${p.fileName ?? ''}`),
+    ...s.headers.map(h => h.value), s.content.text ?? '', s.redirectURL ?? '', s.statusText ?? '', s._failureText ?? ''].join('\n');
 }
 
 function paramsFrom(text: string, mime: string): { name: string; value: string }[] | undefined {

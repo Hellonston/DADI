@@ -137,7 +137,7 @@ test('terms from ~/.dadi/redact.txt hide free text the portal shows without a la
   const r = anonymize({ har, actions: [], snapshots: [], terms: ['Ignacio Valdés Soto'] });
   const t = r.har.log.entries[2].response.content.text!;
   assert.ok(!/Ignacio|Vald[eé]s|Soto/.test(t));
-  assert.match(t, /Cuenta de Name\d+ Name\d+ Name\d+/);
+  assert.match(t, /Cuenta de Name\d+/, 'the whole listed term becomes one placeholder');
 });
 
 test('deterministic: the same capture anonymizes to the same output', () => {
@@ -247,4 +247,57 @@ test('"Monto estimado" is a label, not a greeting', () => {
   const out = anonymize({ har: har as any, actions: [], snapshots: [] }).har.log.entries[0].response.content.text!;
   assert.ok(out.includes('Monto estimado Monto disponible'), out);
   assert.ok(!/Juan|Rojas/.test(out), out);
+});
+
+const one = (e: any[]) => ({ log: { version: '1.2', creator: { name: 't', version: '1' }, entries: e } }) as any;
+
+test('review: a password field with an unrecognised name (TextBox2) is a password wherever its value travels', () => {
+  const login = '<form method="post"><input name="TextBox1" id="TextBox1"><input name="TextBox2" id="TextBox2" type="password"><input type="submit"></form>';
+  const har = one([
+    entry(0, 'GET', 'https://x.example.cl/login.aspx', {}, undefined, 200, {}, { mimeType: 'text/html', text: login }),
+    entry(1, 'POST', 'https://x.example.cl/login.aspx', { 'content-type': 'application/x-www-form-urlencoded' },
+      { mimeType: 'application/x-www-form-urlencoded', text: 'TextBox1=12.345.678-5&TextBox2=MiClave2026' }, 200, {}, { mimeType: 'text/html', text: '<p>ok</p>' }),
+    entry(2, 'POST', 'https://x.example.cl/api/login', { 'content-type': 'application/json' },
+      { mimeType: 'application/json', text: '{"TextBox2":"MiClave2026"}' }, 200, {}, { mimeType: 'application/json', text: '{}' }),
+  ]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  const all = JSON.stringify(r.har);
+  assert.ok(!all.includes('MiClave2026'), all);
+  assert.match(r.har.log.entries[1].request.postData!.text!, /TextBox2=DADIPASSWORD\d+/);
+  assert.match(r.har.log.entries[1].request.postData!.text!, /TextBox1=\d{2}\.\d{3}\.\d{3}-[\dK]/);
+  // Also when only the action log knows the field is a password (no HTML in the capture).
+  const r2 = anonymize({ har: one([har.log.entries[1]]), actions: [{ kind: 'change', t: 1, el: { tag: 'input', type: 'password', name: 'TextBox2' }, value: '***' }], snapshots: [] });
+  assert.ok(!JSON.stringify(r2.har).includes('MiClave2026'));
+});
+
+test('review: spec-style HAR (params without text) and tool-specific extras never pass through raw', () => {
+  const e = entry(0, 'POST', 'https://x.example.cl/login', {}, undefined, 200, {}, { mimeType: 'text/html', text: '<p>ok</p>' }) as any;
+  e.request.postData = { mimeType: 'application/x-www-form-urlencoded', params: [{ name: 'clave', value: 'SuperSecreta123' }, { name: 'rut', value: '12.345.678-5' }] };
+  e._initiator = { type: 'script', url: 'https://x.example.cl/home?ticket=T1x9Kq2Lm8Zp4Wc7Vb3N' };
+  e._webSocketMessages = [{ type: 'receive', data: '{"rut":"12.345.678-5","nombre":"Daniela"}' }];
+  e.request._extra = 'Daniela'; e.response._extra = '12.345.678-5';
+  const r = anonymize({ har: one([e]), actions: [], snapshots: [] });
+  const all = JSON.stringify(r.har);
+  for (const o of ['SuperSecreta123', '12.345.678-5', 'T1x9Kq2Lm8Zp4Wc7Vb3N', 'Daniela', '_initiator', '_webSocketMessages']) assert.ok(!all.includes(o), `${o} survived`);
+  const ps = r.har.log.entries[0].request.postData!.params!;
+  assert.match(ps.find(p => p.name === 'clave')!.value!, /^DADIPASSWORD\d+$/);
+  assert.match(ps.find(p => p.name === 'rut')!.value!, /^\d{2}\.\d{3}\.\d{3}-[\dK]$/);
+});
+
+test('review: a name is replaced in any case, in every encoding (entities, %-encoding, JSON escapes)', () => {
+  const page = '<td>FERN&#193;NDEZ N&#218;&#209;EZ</td><td>fern&#xe1;ndez</td><a href="/buscar?filtro=FERN%C3%81NDEZ&x=fern%c3%a1ndez">x</a><script>var n="FERN\\u00c1NDEZ"</script>';
+  const har = one([
+    entry(0, 'GET', 'https://x.example.cl/api/me', {}, undefined, 200, {}, { mimeType: 'application/json', text: JSON.stringify({ usuario: { nombre: 'Fernández Núñez' } }) }),
+    entry(1, 'GET', 'https://x.example.cl/p', {}, undefined, 200, {}, { mimeType: 'text/html', text: page }),
+  ]);
+  const out = anonymize({ har, actions: [], snapshots: [] }).har.log.entries[1].response.content.text!;
+  for (const o of ['FERN&#193;NDEZ', 'N&#218;&#209;EZ', 'fern&#xe1;ndez', 'FERN%C3%81NDEZ', 'fern%c3%a1ndez', 'FERN\\u00c1NDEZ']) assert.ok(!out.includes(o), `${o} survived: ${out}`);
+});
+
+test('review: every word of a redact.txt term is hidden, stopwords and CamelCase included (but not particles)', () => {
+  const har = one([entry(0, 'GET', 'https://x.example.cl/p', {}, undefined, 200, {}, { mimeType: 'text/html',
+    text: '<p>Santiago Mercado</p><p>SANTIAGO</p><p>Leonardo DiCaprio</p><p>Ana de la Fuente</p><p>casa de piedra</p>' })]);
+  const out = anonymize({ har, actions: [], snapshots: [], terms: ['Santiago Mercado', 'Leonardo DiCaprio', 'Ana de la Fuente'] }).har.log.entries[0].response.content.text!;
+  for (const o of ['Santiago', 'SANTIAGO', 'Mercado', 'DiCaprio', 'Leonardo', 'Fuente']) assert.ok(!out.includes(o), `${o} survived: ${out}`);
+  assert.ok(out.includes('casa de piedra'), 'particles are not hidden on their own');
 });
