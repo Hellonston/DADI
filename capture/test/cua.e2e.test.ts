@@ -50,6 +50,12 @@ test('cua driver: anonymized AX views, typing and clicks through the driver, gua
   ({ r, view } = await send({ op: 'view', shot: true }));
   assert.ok(!view.includes('Pedro') && !view.includes('Pascal') && !view.includes('2.345.678'), view);
   assert.match(view, /Heading "Bienvenido Name\d Name\d Name\d"/);
+  // Public page text stays as it is: a link about passwords, a status sentence, a description that mentions an address word.
+  assert.match(view, /Link "¿Olvidaste tu contraseña\?"/);
+  assert.match(view, /StaticText "Publicada y disponible para ofertar"\n/, 'static text is never flagged as a final action');
+  assert.match(view, /StaticText "Departamento de Salud, dirección comunal: compra de computadores"/);
+  assert.ok(!/DADIPASSWORD|Address\d/.test(view), view);
+  assert.ok(view.endsWith('\n'));
   assert.ok(fs.statSync(path.join(dir, 'view.png')).size > 0);
   assert.equal((await send({ op: 'pass', kind: 'next' })).r.pass, 'pass1');
   ({ view } = await send({ op: 'view' }));

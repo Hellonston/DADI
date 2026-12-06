@@ -14,7 +14,10 @@ import { Anonymizer } from './anonymize.ts';
 import { COLLECT_SCRIPT, HIDE_TOOLBAR_CSS } from './instrument.ts';
 import { classifyKey } from './rules.ts';
 import { redactPngs } from './screens.ts';
-import { Cua, cuaKey, fieldValue, isSecret, elementLabel, type CuaElement } from './cua.ts';
+import { Cua, cuaKey, fieldValue, isSecret, isField, elementLabel, type CuaElement } from './cua.ts';
+
+// Roles a person presses. Only these can be a final action ("Publicada y disponible para ofertar" as text is not).
+const ACTIONABLE = /^AX(Button|Link|MenuItem|MenuButton|PopUpButton|RadioButton|CheckBox|Cell|Row|Image)$/;
 
 export const FINAL_RE = /\b(emitir|firmar|enviar|confirmar|pagar|ofertar|publicar|aceptar|presentar|declarar|transferir|submit|send|sign|pay|confirm)\b/i;
 
@@ -140,10 +143,14 @@ export function startControl(dir: string, d: ControlDeps): () => void {
     const { snapshot, elements, truncated } = await d.cua!.elements(t.pid, t.window, c.query);
     cuaLast = { snapshot, byIndex: new Map(elements.map(e => [e.element_index, e])), pid: t.pid, window: t.window };
     // Browser UI (address bar with OAuth state, tabs, menus) is left out unless asked: the page is what matters.
-    const shown = elements.filter(e => c.chrome || e.in_web_content);
+    const all = elements.filter(e => c.chrome || e.in_web_content);
+    // A static text that repeats its parent's label (a link's own text) adds nothing.
+    const byIdx = new Map(elements.map(e => [e.element_index, e]));
+    const shown = all.filter(e => !(e.role === 'AXStaticText' && e.parent_index !== undefined && elementLabel(byIdx.get(e.parent_index) || ({} as CuaElement)) === (e.value || elementLabel(e))));
+    // Only editable fields are fields: a static text or a link is page text, never "a value under a label".
     const snap: RawSnapshot = { i: 0, pass: d.pass(), trigger: 'view', url: page.url(), title: '', t: Date.now(), dpr: 1, opaque: [],
-      texts: shown.map(e => ({ t: [elementLabel(e), isSecret(e) ? '' : fieldValue(e)].filter(Boolean).join(' '), r: [] })),
-      inputs: shown.filter(e => fieldValue(e) && !isSecret(e)).map(e => ({ name: elementLabel(e), id: '', type: e.role, ph: e.placeholder || '', label: elementLabel(e), v: fieldValue(e), r: { x: 0, y: 0, w: 0, h: 0 } })) };
+      texts: shown.map(e => ({ t: [elementLabel(e), isField(e) ? '' : e.value || ''].filter(Boolean).join(' '), r: [] })),
+      inputs: shown.filter(e => isField(e) && fieldValue(e) && !isSecret(e)).map(e => ({ name: elementLabel(e), id: '', type: e.role, ph: e.placeholder || '', label: elementLabel(e), v: fieldValue(e), r: { x: 0, y: 0, w: 0, h: 0 } })) };
     const an = new Anonymizer();
     an.learn({ har: { log: { version: '1.2', creator: { name: '', version: '' }, pages: [], entries: [] } }, actions: d.actions().slice(), snapshots: [snap], terms: d.terms });
     const base = Math.min(...shown.map(e => e.depth ?? 0));
@@ -153,16 +160,17 @@ export function startControl(dir: string, d: ControlDeps): () => void {
     for (const e of shown) {
       const label = elementLabel(e), v = fieldValue(e);
       const bits = [`${'  '.repeat(Math.max(0, (e.depth ?? base) - base))}[${e.element_index}]`, e.role.replace(/^AX/, '')];
-      if (label) bits.push(`"${an.clean(label).slice(0, 120)}"`);
+      if (e.role === 'AXStaticText') bits.push(`"${an.clean(e.value || label).slice(0, 200)}"`);
+      else if (label) bits.push(`"${an.clean(label).slice(0, 120)}"`);
       if (e.role === 'AXCheckBox' || e.role === 'AXRadioButton') bits.push(e.value === '1' ? 'checked' : 'unchecked');
       else if (isSecret(e)) bits.push(`password${v ? ' (filled)' : ''}`);
-      else if (v) bits.push(`= "${an.clean(v).slice(0, 160)}"`);
+      else if (v && e.role !== 'AXStaticText' && e.role !== 'AXHeading' && v !== label) bits.push(`= "${an.clean(v).slice(0, 160)}"`);
       if (e.placeholder && e.placeholder !== label) bits.push(`placeholder="${an.clean(e.placeholder).slice(0, 80)}"`);
       if (e.enabled === false) bits.push('disabled');
-      if (FINAL_RE.test(label)) bits.push('FINAL?');
+      if (ACTIONABLE.test(e.role) && FINAL_RE.test(label)) bits.push('FINAL?');
       L.push(bits.join(' '));
     }
-    return L.join('\n');
+    return L.join('\n') + '\n';
   };
   const cuaEl = (ref?: string): CuaElement => {
     const e = cuaLast?.byIndex.get(Number(ref));

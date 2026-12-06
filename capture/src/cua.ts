@@ -93,5 +93,7 @@ export const cuaKey = (k: string): string => KEYS[k.toLowerCase()] ?? k.toLowerC
 
 // A text field shows its placeholder as its value when it is empty.
 export const fieldValue = (e: CuaElement): string => (e.value && e.value !== e.placeholder ? e.value : '');
+// Editable fields: their value is what was typed or chosen (a static text's value is just page text).
+export const isField = (e: CuaElement): boolean => /^AX(TextField|TextArea|ComboBox|SearchField|PopUpButton|DateField|Slider|Stepper)$/.test(e.role) || e.subrole === 'AXSecureTextField';
 export const isSecret = (e: CuaElement): boolean => e.subrole === 'AXSecureTextField' || /password|contrase/i.test(e.subrole || '');
 export const elementLabel = (e: CuaElement): string => (e.label || e.title || e.description || '').trim();

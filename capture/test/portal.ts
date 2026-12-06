@@ -17,6 +17,8 @@ export function portal(): http.Server {
         { 'set-cookie': 'SID=s3ss10n1d4bc9f8e7d6c5b4a; Path=/; HttpOnly' });
       if (req.url === '/login' && req.method === 'POST') { res.writeHead(302, { location: '/home?ticket=TkT0a9b8c7d6e5f4g3h2', 'set-cookie': 'AUTH=4u7h70k3n9z8y7x6w5v4u3t2; Path=/' }); return res.end(); }
       if (req.url?.startsWith('/home')) return html(`<html><body><h2>Bienvenido ${NAME}</h2><p>Saldo: $2.345.678</p>
+        <a href="/forgot">¿Olvidaste tu contraseña?</a><p>Publicada y disponible para ofertar</p>
+        <p>Departamento de Salud, dirección comunal: compra de computadores</p>
         <form method="post" action="/preview"><label for="r">RUT receptor</label><input id="r" name="rutReceptor">
         <label for="m">Monto bruto</label><input id="m" name="montoBruto"><label for="g">Descripción</label><input id="g" name="glosa">
         <button id="prev">Vista previa</button></form>

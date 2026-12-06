@@ -96,8 +96,8 @@ const FILE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'css', 'js
 export const EMAIL_RE = /(?<![\w.+%-])[A-Za-z0-9._+-]+(?:%2[Bb][A-Za-z0-9._-]+)?(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,24})(?![\w-])/g;
 export const isEmailMatch = (m: string, tld: string): boolean => !FILE_EXT.has(tld.toLowerCase()) && !/^\d+x?$/i.test(m.split(/@|%40/)[0]);
 
-// Chilean phones with country code: +56 9 1234 5678, +56 2 2345 6789, %2B56912345678
-export const PHONE_RE = /(?<![\w])(?:\+|%2[Bb])\s?56[\s.\-]{0,2}\(?(?:9|2|[3-7]\d)\)?[\s.\-]{0,2}\d{3,4}[\s.\-]{0,2}\d{4}(?!\d)/g;
+// Chilean phones with country code, any grouping: +56 9 1234 5678, +56 2 2345 6789, +56 4 4236 0646, +56 (41) 236 0646, %2B56912345678
+export const PHONE_RE = /(?<![\w])(?:\+|%2[Bb])\s?56(?:[\s.\-()]{0,3}\d){8,10}(?!\d)/g;
 // National mobile numbers (9 1234 5678): only replaced when the number is already known as a phone.
 export const MOBILE_RE = /(?<![\w+])9[\s.\-]?\d{4}[\s.\-]?\d{4}(?!\d)/g;
 // Amounts with a currency sign: $ 1.234.567, $1234567, $&nbsp;12.000
