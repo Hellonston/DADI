@@ -717,22 +717,41 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
   const byAction = new Map<string, typeof instances>();
   for (const inst of instances) (byAction.get(inst.action) || byAction.set(inst.action, []).get(inst.action)!).push(inst);
 
-  const actions: Record<string, any> = {};
+  // one business label can cover different routes (the decider gave two listings the same action): the most frequent
+  // sequence is the action, a sequence that reaches a route it does not carry is kept as its own action, never dropped
+  const routeOf = (i: number) => JSON.stringify([calls[i].method, calls[i].host, calls[i].path]);
+  const seqOf = (inst: (typeof instances)[number]) => JSON.stringify(inst.ids.map((i) => sigOf(calls[i])));
+  const variants: { name: string; insts: typeof instances; ids: number[]; variantOf: string | null }[] = [];
   for (const [name, insts] of byAction) {
     const seqs = new Map<string, number>();
-    for (const inst of insts) {
-      const k = JSON.stringify(inst.ids.map((i) => sigOf(calls[i])));
-      seqs.set(k, (seqs.get(k) || 0) + 1);
+    for (const inst of insts) seqs.set(seqOf(inst), (seqs.get(seqOf(inst)) || 0) + 1);
+    const ordered = [...seqs.entries()].sort((a, b) => b[1] - a[1] || JSON.parse(b[0]).length - JSON.parse(a[0]).length);
+    const groups: { insts: typeof instances; ids: number[]; routes: Set<string>; order: string[] }[] = [];
+    for (const [seq] of ordered) {
+      const members = insts.filter((inst) => seqOf(inst) === seq);
+      const routes = members[0].ids.map(routeOf);
+      const home = groups.find((g) => routes.every((r) => g.routes.has(r)));
+      if (home) home.insts.push(...members);
+      else groups.push({ insts: members, ids: members[0].ids, routes: new Set(routes), order: routes });
     }
-    let bestSeq = "", bestN = -1, bestLen = -1;
-    for (const [k, n] of seqs) {
-      const len = JSON.parse(k).length;
-      if (n > bestN || (n === bestN && len > bestLen)) { bestSeq = k; bestN = n; bestLen = len; }
-    }
-    const canon = insts.find((inst) => JSON.stringify(inst.ids.map((i) => sigOf(calls[i]))) === bestSeq)!;
+    groups.forEach((g, k) => {
+      let label = name;
+      if (k) {
+        const newPath: string = JSON.parse(g.order.find((r) => !groups[0].routes.has(r))!)[2];
+        const base = `${name} (${newPath.replace(/\/+$/, "").split("/").pop() || newPath})`;
+        label = base;
+        let n = 2;
+        while (byAction.has(label) || variants.some((v) => v.name === label)) label = `${base} ${n++}`;
+      }
+      variants.push({ name: label, insts: g.insts, ids: g.ids, variantOf: k ? name : null });
+    });
+  }
+
+  const actions: Record<string, any> = {};
+  for (const { name, insts, ids, variantOf } of variants) {
     // a GET that only follows the previous step's redirect is not a step: the runner does it
     const stepsIds: number[] = [];
-    for (const i of canon.ids) {
+    for (const i of ids) {
       const c = calls[i];
       if (stepsIds.length && c.method === "GET") {
         const p = calls[stepsIds[stepsIds.length - 1]];
@@ -777,6 +796,7 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
     actions[name] = { signature: uniqueSig(U.requestSignature(site, verb, ms.path_template, ms.fields)), named_by: insts[0].named_by,
       usage_pct: Math.round(1000 * insts.length / total) / 10, count: insts.length,
       passes: new Set(insts.flatMap((inst) => inst.ids.map((i) => calls[i].run))).size, verb, steps: stepsOut };
+    if (variantOf) actions[name].variant_of = variantOf;
   }
 
   let login: any = null;
