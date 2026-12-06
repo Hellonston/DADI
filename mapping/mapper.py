@@ -766,6 +766,44 @@ def mark_download_redirects(calls):
             dest["download_redirect_from"] = i
 
 
+def mark_record_lineage(calls):
+    redirect_results = set()
+    artifacts = defaultdict(list)
+    for i, c in enumerate(calls):
+        if c["method"] not in ("GET", "HEAD") and not c["sends_secret"] and c["status"] in (301, 302, 303, 307, 308):
+            chain = redirect_chain(calls, i)
+            if chain:
+                redirect_results.add(chain[-1])
+        if c["method"] == "GET" and successful(c) and file_response(c) and (page := capture_url(c["referer"])):
+            artifacts[c["run"], c.get("capture_pass"), page].append((i, c["url"]))
+
+    records = {}
+    for i, c in enumerate(calls):
+        if not successful(c) or "html" not in c["res_mime"]:
+            continue
+        scope = (c["run"], c.get("capture_pass"))
+        url = capture_url(c["url"])
+        evidence = c["html_evidence"]
+        text = re.sub(r"<(head|script|style|nav|footer|header)\b[^>]*>.*?</\1>", " ", c["res_text"], flags=re.I | re.S)
+        query = set(parse_qsl(urlsplit(c["url"]).query))
+        redirected = i in redirect_results
+        referrer = capture_url(c["referer"])
+        if c["method"] == "GET" and evidence and query and (redirected or url in records.get((*scope, referrer), ())):
+            fields = {U._unescape(re.sub(r"<[^>]+>", " ", value)).strip()
+                      for value in re.findall(r"<span\b[^>]*\bid\s*=[^>]*>(.*?)</span>", text, re.I | re.S)}
+            links = {capture_url(link) for link in c["target_links"]}
+            visible = U._unescape(re.sub(r"<[^>]+>", " ", text))
+            if (any(v in fields for _, v in query) or redirected and any(
+                    j > i and capture_url(link) in links and echoes_query(
+                        visible, (v for _, v in query.intersection(parse_qsl(urlsplit(link).query))))
+                    for j, link in artifacts[(*scope, url)])):
+                evidence["task_result"] = True
+        if url:
+            cells = " ".join(re.findall(r"<td\b[^>]*>(.*?)</td>", text, re.I | re.S))
+            records[(*scope, url)] = {target for link in target_links(dict(c, res_text=cells, res_hdr={}))
+                                      if (target := capture_url(link)) and target[:3] == url[:3]}
+
+
 def echoes_query(text, values):
     return any(v and re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text) for v in values)
 
@@ -833,7 +871,10 @@ def mark_selection_queries(calls):
         old_rows, new_rows = result_rows(page["res_text"]), result_rows(c["res_text"])
         if any(width in old_rows and old_rows[width] != rows for width, rows in new_rows.items()):
             c["selection_query"] = True
-            page["selection_default"] = True
+            default_trigger = page.get("trigger") or {}
+            page["selection_default"] = (default_trigger.get("source") == "target" and
+                                         default_trigger.get("kind") in ("click", "navigate"))
+            page["selection_preparation"] = not (page["selection_default"] or page.get("ui_filter"))
 
 
 def baseline(c, business_actions):
@@ -848,7 +889,7 @@ def baseline(c, business_actions):
         role, verb = "business_read", "read"
     elif c.get("login_bootstrap"):
         role, verb = "ui_support", "none"
-    elif read_redirect(c) or c.get("form_state_only"):
+    elif read_redirect(c) or c.get("form_state_only") or c.get("selection_preparation"):
         role, verb = "form_page", "read"
     elif m == "DELETE":
         role, verb = "business_write", "delete"
@@ -897,6 +938,7 @@ def request_state(c):
         "triggering_ui_action": c["ui_action"],
         "capture": {"resource_type": c.get("resource_type"), "pass": c.get("capture_pass"), "targeted_ui": c.get("targeted_ui", False)},
         "html_evidence": c.get("html_evidence", {}),
+        **({"selection_preparation": True} if c.get("selection_preparation") else {}),
         **({"partial_interaction": c["partial_interaction"]} if c.get("partial_interaction") else {}),
         **({"command_effect": c["command_effect"]} if c.get("command_effect") else {}),
         **({"opens_dialog": True} if c.get("opens_dialog") else {}),
@@ -1211,6 +1253,7 @@ def main():
         c["next"] = f"{calls[i+1]['method']} {calls[i+1]['path']}" if i + 1 < len(calls) and calls[i+1]["run"] == c["run"] else None
     find_dependencies(calls)
     mark_linked_records(calls)
+    mark_record_lineage(calls)
     mark_download_redirects(calls)
     mark_login_bootstrap(calls)
     mark_selection_queries(calls)

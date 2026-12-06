@@ -301,7 +301,7 @@ export type Call = {
   form_state_only?: boolean;
   download_redirect_to?: number; download_redirect_from?: number;
   login_bootstrap?: boolean;
-  selection_query?: boolean; selection_default?: boolean;
+  selection_query?: boolean; selection_default?: boolean; selection_preparation?: boolean;
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
@@ -710,6 +710,52 @@ function markDownloadRedirects(calls: Call[]) {
   }
 }
 
+function markRecordLineage(calls: Call[]) {
+  const redirectResults = new Set<number>();
+  const artifacts = new Map<string, [number, string][]>();
+  const key = (c: Call, url?: string) => JSON.stringify([c.run, c.capture_pass, url ?? null]);
+  for (const [i, c] of calls.entries()) {
+    if (!["GET", "HEAD"].includes(c.method) && !c.sends_secret && [301, 302, 303, 307, 308].includes(c.status)) {
+      const end = redirectChain(calls, i).at(-1);
+      if (end !== undefined) redirectResults.add(end);
+    }
+    const page = captureUrl(c.referer);
+    if (c.method === "GET" && successful(c) && fileResponse(c) && page) {
+      const scope = key(c, page.key);
+      if (!artifacts.has(scope)) artifacts.set(scope, []);
+      artifacts.get(scope)!.push([i, c.url]);
+    }
+  }
+
+  const records = new Map<string, Set<string>>();
+  for (const [i, c] of calls.entries()) {
+    if (!successful(c) || !c.res_mime.includes("html")) continue;
+    const url = captureUrl(c.url), referrer = captureUrl(c.referer);
+    const evidence = c.html_evidence;
+    const text = c.res_text.replace(/<(head|script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
+    const query = parseQsl(urlsplit(c.url).query);
+    const redirected = redirectResults.has(i);
+    if (url && c.method === "GET" && evidence?.title !== undefined && query.length &&
+        (redirected || records.get(key(c, referrer?.key))?.has(url.key))) {
+      const fields = new Set([...text.matchAll(/<span\b[^>]*\bid\s*=[^>]*>(.*?)<\/span>/gis)]
+        .map(([, value]) => decodeHTML(value.replace(/<[^>]+>/g, " ")).trim()));
+      const links = new Set([...(c.target_links || [])].map(link => captureUrl(link)?.key));
+      const visible = decodeHTML(text.replace(/<[^>]+>/g, " "));
+      if (query.some(([, v]) => fields.has(v)) || redirected && (artifacts.get(key(c, url.key)) || []).some(([j, link]) => {
+        const carried = new Set(parseQsl(urlsplit(link).query).map(pair => JSON.stringify(pair)));
+        return j > i && links.has(captureUrl(link)?.key) &&
+          echoesQuery(visible, query.filter(pair => carried.has(JSON.stringify(pair))).map(([, v]) => v));
+      })) evidence.task_result = true;
+    }
+    if (url) {
+      const cells = [...text.matchAll(/<td\b[^>]*>(.*?)<\/td>/gis)].map(([, cell]) => cell).join(" ");
+      const targets = [...cells.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)]
+        .map(([, , link]) => captureUrl(decodeHTML(link), c.url));
+      records.set(key(c, url.key), new Set(targets.flatMap(target => target?.origin === url.origin ? [target.key] : [])));
+    }
+  }
+}
+
 function echoesQuery(text: string, values: string[]) {
   return values.some((value) => {
     if (!value) return false;
@@ -774,7 +820,8 @@ function markSelectionQueries(calls: Call[]) {
     const oldRows = resultRows(page.res_text), newRows = resultRows(c.res_text);
     if ([...newRows].some(([width, rows]) => oldRows.has(width) && JSON.stringify(oldRows.get(width)) !== JSON.stringify(rows))) {
       c.selection_query = true;
-      page.selection_default = true;
+      page.selection_default = page.trigger?.source === "target" && ["click", "navigate"].includes(page.trigger.kind);
+      page.selection_preparation = !(page.selection_default || page.ui_filter);
     }
   }
 }
@@ -788,7 +835,7 @@ export function baseline(c: Call, businessActions: string[]) {
   else if (/login|logout|signin|signout|auth|session|token|ingreso|salir/.test(path) || c.sends_secret) [role, verb] = ["auth", "auth"];
   else if (c.download_redirect_to !== undefined) [role, verb] = ["business_read", "read"];
   else if (c.login_bootstrap) [role, verb] = ["ui_support", "none"];
-  else if (readRedirect(c) || c.form_state_only) [role, verb] = ["form_page", "read"];
+  else if (readRedirect(c) || c.form_state_only || c.selection_preparation) [role, verb] = ["form_page", "read"];
   else if (m === "DELETE") [role, verb] = ["business_write", "delete"];
   else if (m === "PUT" || m === "PATCH") [role, verb] = ["business_write", "update"];
   else if (c.partial_interaction || (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k))))) [role, verb] = ["ui_support", "none"];
@@ -827,6 +874,7 @@ export function requestState(c: Call) {
     triggering_ui_action: c.ui_action,
     capture: { resource_type: c.resource_type ?? null, pass: c.capture_pass ?? null, targeted_ui: !!c.targeted_ui },
     html_evidence: c.html_evidence || {},
+    ...(c.selection_preparation ? { selection_preparation: true } : {}),
     ...(c.partial_interaction ? { partial_interaction: c.partial_interaction } : {}),
     ...(c.command_effect ? { command_effect: c.command_effect } : {}),
     ...(c.opens_dialog ? { opens_dialog: true } : {}),
@@ -1471,6 +1519,7 @@ export async function mapCapture(o: MapOptions) {
   });
   findDependencies(calls);
   markLinkedRecords(calls);
+  markRecordLineage(calls);
   markDownloadRedirects(calls);
   markLoginBootstrap(calls);
   markSelectionQueries(calls);

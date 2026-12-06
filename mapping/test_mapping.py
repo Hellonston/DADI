@@ -41,7 +41,8 @@ class MappingTests(unittest.TestCase):
         returned = form.replace(' selected', '').replace('value="2025"', 'value="2025" selected')
         results = '<table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>42</td></tr></table>'
         page = {"run": 0, "capture_pass": "setup", "url": "https://example.com/rates", "method": "GET", "status": 200,
-                "res_mime": "text/html", "res_text": form + results, "ui_filter": False}
+                "res_mime": "text/html", "res_text": form + results, "ui_filter": False,
+                "trigger": {"source": "target", "kind": "click"}}
         for label, body, expected in (("Search", results.replace("42", "12"), True),
                                       ("Rechercher", results.replace("42", "12"), True),
                                       ("Search", results, False)):
@@ -57,6 +58,10 @@ class MappingTests(unittest.TestCase):
                     common = dict(polling=False, sends_secret=False, res_hdr={}, res_json=None, ui_action=None, req_body=None)
                     self.assertEqual(mapper.baseline(dict(common, **before), [])["role"], "business_read")
                     self.assertEqual(mapper.baseline(dict(common, **post), [])["role"], "business_read")
+                    for trigger in ({"source": "target", "kind": "start"}, {"source": "recorded", "kind": "click"}):
+                        incidental = dict(page, trigger=trigger, html_evidence={"task_result": True})
+                        mapper.mark_selection_queries([incidental, post])
+                        self.assertEqual(mapper.baseline(dict(common, **incidental), [])["role"], "form_page")
 
     def test_login_bootstrap_follows_the_landing_document_not_the_last_control(self):
         host = "example.com"
@@ -81,13 +86,15 @@ class MappingTests(unittest.TestCase):
         self.assertNotIn("login_bootstrap", provider)
         self.assertNotIn("login_bootstrap", after_navigation)
 
-    def map_fixture(self, requests, task="", actions=()):
+    def map_fixture(self, requests, task="", actions=(), referrers=None):
         import json, subprocess, sys
         from pathlib import Path
 
         entries = []
         for i, (method, url, post, status, mime, text, headers, event) in enumerate(requests):
             request = {"method": method, "url": "https://example.com" + url, "headers": []}
+            if referrers and i in referrers:
+                request["headers"].append({"name": "Referer", "value": "https://example.com" + referrers[i]})
             if post:
                 request["postData"] = {"mimeType": post[0], "text": post[1]}
             entry = {"startedDateTime": f"2026-01-01T00:00:0{i}.000Z", "request": request,
@@ -195,6 +202,24 @@ class MappingTests(unittest.TestCase):
         ]
         _, rows = self.map_fixture(requests)
         self.assertEqual([row["role"] for row in rows], ["form_page", "business_read", "form_page"])
+
+    def test_record_lineage_requires_a_rendered_identity_or_a_followed_artifact(self):
+        post = ("application/x-www-form-urlencoded", "sample=1")
+        requests = [
+            ("POST", "/submit", post, 303, "text/html", "", {"Location": "/confirm?item=217"}, None),
+            ("GET", "/confirm?item=217", None, 200, "text/html",
+             '<p>Record 217</p><a href="/document?item=217">Copy</a>', {}, None),
+            ("GET", "/document?item=217", None, 200, "application/pdf", "", {}, None),
+            ("POST", "/submit", post, 303, "text/html", "", {"Location": "/confirm?item=841"}, None),
+            ("GET", "/confirm?item=841", None, 200, "text/html", '<p>Unavailable: 841</p><a href="/">Return</a>', {}, None),
+            ("GET", "/directory", None, 200, "text/html",
+             '<table><tr><td><a href="/show?item=12">A</a></td></tr></table>', {}, None),
+            ("GET", "/show?item=12", None, 200, "text/html", '<span id="result">12</span>', {}, None),
+            ("GET", "/show?item=43", None, 200, "text/html", '<span id="result">43</span>', {}, None),
+        ]
+        _, rows = self.map_fixture(requests, referrers={2: "/confirm?item=217", 6: "/directory", 7: "/directory"})
+        self.assertEqual([rows[i]["role"] for i in (1, 4, 6, 7)],
+                         ["business_read", "form_page", "business_read", "form_page"])
 
     def test_sibling_routes_require_matching_action_schema_and_distinct_data(self):
         def call(path, body, action="list reports"):

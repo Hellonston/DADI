@@ -193,17 +193,24 @@ function writeGeneralistResults(dir: string) {
     [30, "GET", "/widget", 200, json, "{}", undefined, 0, "xhr"],
     [31, "GET", "/status?k=42", 200, html, '<p>Results for 42 unavailable</p><a href="/">Return</a>', undefined, 1, "document"],
     [32, "GET", "/failed?k=42", 500, html, "<output>42</output>", undefined, 1, "document"],
-    [33, "GET", "/records", 200, html, content("red", 30), undefined, 1, "document"],
-    [34, "POST", "/records", 200, html, content("blue", 17), "period=blue&apply=submit-variant", 3, "document"],
-    [35, "GET", "/export?variant=complete", 302, html, "", undefined, 4, "document", { Location: "/objects" }],
+    [33, "GET", "/records", 200, html, content("red", 30), undefined, 2, "document"],
+    [34, "POST", "/records", 200, html, content("blue", 17), "period=blue&apply=submit-variant", 4, "document"],
+    [35, "GET", "/export?variant=complete", 302, html, "", undefined, 5, "document", { Location: "/objects" }],
     [36, "GET", "/unrelated", 200, json, "{}"],
     [37, "GET", "/objects", 200, "application/zip", "", undefined, undefined, "document",
       { "Content-Type": "Application/ZIP; name=bundle" }],
+    [38, "POST", "/submit", 303, html, "", "sample=1", undefined, undefined, { Location: "/result?id=217" }],
+    [39, "GET", "/result?id=217", 200, html, '<p>Record 217</p><a href="/copy?id=217">Copy</a>'],
+    [40, "GET", "/copy?id=217", 200, "application/pdf", ""],
+    [41, "GET", "/directory", 200, html, '<table><tr><td><a href="/record?id=12">A</a></td></tr></table>'],
+    [42, "GET", "/record?id=12", 200, html, '<span id="record">12</span>'],
+    [43, "GET", "/record?id=43", 200, html, '<span id="record">43</span>'],
   ];
-  const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers]) => ({
+  const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"]]);
+  const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers], i) => ({
     _dadiAction: action, _resourceType: resource, startedDateTime: new Date(start + seconds * 1000).toISOString(),
-    request: { method, url: site + path, headers: (path === "/widget" || method === "POST" && path === "/records") ?
-      [{ name: "Referer", value: site + (path === "/widget" ? "/home" : "/records") }] : [],
+    request: { method, url: site + path, headers: referrers.has(i) ?
+      [{ name: "Referer", value: site + referrers.get(i) }] : [],
       ...(body ? { postData: { mimeType: form, text: body } } : {}) },
     response: { status, headers: Object.entries(headers || {}).map(([name, value]) => ({ name, value })),
       content: { mimeType, text } },
@@ -211,6 +218,7 @@ function writeGeneralistResults(dir: string) {
   const actions = [
     { t: start + 29000, kind: "click", page: site + "/home", el: { tag: "button", text: "Submit" } },
     { t: start + 31000, kind: "click", page: site + "/home", el: { tag: "a", href: "/other" } },
+    { t: start + 33000, kind: "click", page: site + "/home", el: { tag: "a", href: "/records" } },
     { t: start + 34000, kind: "click", page: site + "/records",
       el: { tag: "button", type: "submit", form: "/records", name: "apply", text: "Afficher" } },
     { t: start + 34001, kind: "submit", page: site + "/records", el: { tag: "form" } },
@@ -312,8 +320,8 @@ for (const c of CASES) {
     if (c.name === "selection-trigger" && f === "decisions_per_request.json") {
       for (const rows of [a, b]) {
         assert.deepEqual([0, 20, 40, 60].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
-          [["business_read", "read", true], ["business_read", "read", true],
-            ["business_read", "read", true], ["business_read", "read", true]]);
+          [["form_page", "read", false], ["business_read", "read", true],
+            ["form_page", "read", false], ["business_read", "read", true]]);
       }
     }
     if (c.name === "selection-trigger" && f === "handoff.json") {
@@ -331,6 +339,7 @@ for (const c of CASES) {
         assert.equal(rows[2].trigger.source, "recorded");
         assert.equal(rows[3].trigger, undefined);
         assert.equal(rows[6].trigger.source, "submit_control");
+        assert.deepEqual([11, 14, 15].map(i => rows[i].role), ["business_read", "business_read", "form_page"]);
       }
     }
     if (c.name === "generalist-results" && f === "replay.json") {
