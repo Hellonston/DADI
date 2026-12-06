@@ -1,0 +1,33 @@
+{
+  "har": "mapping/eval/captures/cmf/network.har",
+  "request_set_sha256": "31181a3d01d5854cc2347a4abd183bf4fbe4770588e9d3aef9ac52f5c3feade0",
+  "actions": {
+    "GET /institucional/sanciones/sanciones_cursadas_mes.php @757d64f5f825a0f2 #1": {
+      "verb": "read",
+      "action": "list recent sanctions"
+    },
+    "GET /institucional/resoluciones/resoluciones_cursadas.php @757d64f5f825a0f2 #1": {
+      "verb": "read",
+      "action": "list issued resolutions"
+    },
+    "GET /institucional/mercados/listado_actual_directorios.php @8b5aba953550853e #1": {
+      "verb": "read",
+      "action": "list supervised companies with current boards"
+    },
+    "GET /institucional/mercados/detalle_listado_directorios.php @0f329931cdcab77d #1": {
+      "verb": "read",
+      "action": "view entity board detail"
+    },
+    "GET /institucional/mercados/detalle_listado_directorios.php @e52ee041d55217f0 #1": {
+      "verb": "read",
+      "action": "view entity board detail"
+    },
+    "GET /institucional/mercados/detalle_listado_directorios.php @60704fc67d870f99 #1": {
+      "verb": "read",
+      "action": "view entity board detail"
+    }
+  },
+  "uncertain": {
+    "GET /portal/estadisticas/626/w4-propertyname-626.html @757d64f5f825a0f2 #1": "Publications landing page mixes navigation with a latest-content list; no publication or results query was opened."
+  }
+}

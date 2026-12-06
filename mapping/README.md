@@ -166,22 +166,41 @@ workflow replayability, catalog grouping, or action IDs. Verb accuracy is over
 matched actions only (`null` if there are no matches). Uncertain requests are
 excluded from all metrics.
 
-Rules baseline (250 requests, 3 uncertain):
+Rules baseline (635 requests, 4 uncertain):
 
 | Capture | TP / FP / FN | Precision | Recall | F1 | Verb accuracy |
 |---|---:|---:|---:|---:|---:|
 | Operator workday | 18 / 12 / 0 | 0.600 | 1.000 | 0.750 | 0.611 |
 | Admissions workday | 15 / 18 / 0 | 0.455 | 1.000 | 0.625 | 0.733 |
 | PHP portal | 4 / 0 / 1 | 1.000 | 0.800 | 0.889 | 1.000 |
-| Aggregate | 37 / 30 / 1 | 0.552 | 0.974 | 0.705 | 0.703 |
+| CMF public crawl | 4 / 0 / 2 | 1.000 | 0.667 | 0.800 | 1.000 |
+| Aggregate | 41 / 30 / 3 | 0.577 | 0.932 | 0.713 | 0.732 |
 
-The gold files cover the two synthetic workdays and the PHP portal HAR. The
-synthetic labels use the existing datasets' action annotations, checked against
-the captured requests/responses, with business verbs added. The PHP capture was
-labeled from its responses: customer list/search/detail are reads, the order
-form was never submitted, and the background balance lookups are uncertain.
-All other requests in a reviewed capture are negatives. No CMF HAR is checked
-in, so it is not included in this baseline.
+OpenAI Decisions API baseline (`gpt-6-luna`, same captures):
+
+| Capture | TP / FP / FN | Precision | Recall | F1 | Verb accuracy |
+|---|---:|---:|---:|---:|---:|
+| Operator workday | 16 / 2 / 2 | 0.889 | 0.889 | 0.889 | 0.938 |
+| Admissions workday | 15 / 0 / 0 | 1.000 | 1.000 | 1.000 | 1.000 |
+| PHP portal | 0 / 0 / 5 | 0.000 | 0.000 | 0.000 | — |
+| CMF public crawl | 2 / 1 / 4 | 0.667 | 0.333 | 0.444 | 1.000 |
+| Aggregate | 33 / 3 / 11 | 0.917 | 0.750 | 0.825 | 0.970 |
+
+The synthetic labels use the existing workdays' action annotations, checked
+against the captured requests/responses, with business verbs added. For the PHP
+capture, customer list/search/detail are reads, the order form was never
+submitted, and the background balance lookups are uncertain. All other
+requests in a reviewed capture are negatives.
+
+The CMF fixture is a privacy-minimized projection of the public crawl: it
+keeps all 385 requests in order and retains representative titles, headings,
+table headers and pseudonymized directory links instead of raw response bodies.
+Cookies, raw analytics parameters and personal information are not included.
+The directory list/detail, sanctions list and resolutions list are reads; the
+homepage news fragment is not a user action. The publications page is uncertain
+because it mixes navigation and a recent-content list. Neither write forms
+logged but not submitted nor search/filter requests absent from the HAR are
+labels. These scores measure the requests that were captured, not crawl coverage.
 
 Gold keys use HTTP method, normalized URL path, a signature of the host and
 canonical query/body, and an occurrence number for repeated signatures. The
