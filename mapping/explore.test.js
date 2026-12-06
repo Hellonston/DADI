@@ -16,6 +16,7 @@ test('contextual task links outrank global menu entries', () => {
   const score = (path, text, global, depth = 1) => linkScore(new URL(path, start), { text, global }, start, depth, task);
   assert.ok(score('/rates/2024', 'Daily exchange rates 2024', false) > score('/services', 'Online services', true));
   assert.ok(score('/rates/2024', '2024', false) > score('/rates/2024', '2024', false, 3));
+  assert.equal(score('/rates/one', 'Catalog', false), score('/rates/two', 'History', false));
 });
 
 test('selects a single safe control rather than treating GET as permission to submit', () => {
