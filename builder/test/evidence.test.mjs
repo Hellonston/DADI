@@ -1,11 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evidenceRegistry } from '../src/verification/evidence.mjs';
+import { referenceGap } from '../src/verification/reference-check.mjs';
 import { releaseSuite,alwaysPropose } from '../eval/release-suite.mjs';
 const profile={portalRef:'p',actionId:'a',revision:3,required:['effect'],records:[
   ['UI shows saved',{effect:'saved'}],['audit agrees',{effect:'saved'}],['audit shows pending',{effect:'pending'}],
   ['200 OK',{delivery:'received'}]]};
 const review=evidenceRegistry([profile]);
+test('read input verification varies one wire-bound field at a time and preserves the result schema',()=>{
+  const request = {input:{range:'string',region:'string'},output:{count:{type:'number'}},
+    steps:[{query:{r:{input:'range'},s:{input:'region'}}}]};
+  const item = (range,region,count) => ({args:{range,region},expected:{count},
+    observation:{path:'/state',before:{},after:{}}});
+  const a = item('weekly','north',4), b = item('monthly','south',10), c = item('monthly','north',8);
+  const gap = cases => referenceGap({effect:'read',cases},request,'read');
+  assert.match(gap([a,b]),/range, region/);
+  assert.equal(gap([a,b,c]),null);
+  assert.match(gap([a,b,item('monthly','north','8')]),/same declared input and result schemas/);
+});
 test('source ledger checks scope, material evidence and disagreements',()=>{
   const mapping={portalRef:'p',actionId:'a',revision:3,evidence:{outcome:'UI shows saved',audit:'audit agrees'}};
   assert.equal(review(mapping),null);
