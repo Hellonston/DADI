@@ -233,7 +233,10 @@ export type Call = {
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
+  route_sibling?: RouteSibling;
 };
+
+type RouteSibling = { position: number; path_prefix: string; path_suffix: string; sample: string; values: string[] };
 
 function requestValues(c: Call): [string, string][] {
   const sp = urlsplit(c.url);
@@ -713,7 +716,9 @@ export function classifyFields(c: Call, ctrls: U.Control[], sigValues: SigValues
 
   const segs = urlsplit(c.url).path.split("/"), route = c.path.split("/");
   segs.forEach((s, i) => {
-    if (route[i] === "{id}") {
+    if (c.route_sibling?.position === i) {
+      out[`path.${i}`] = { field: "route_value", location: "path", kind: "parameter", label: "", ...c.route_sibling };
+    } else if (route[i] === "{id}") {
       const dk = depKind(`path.${i}`);
       const prev = i ? segs[i - 1].replace(/s$/, "") : "id";
       const info: Record<string, any> = { field: `${prev || "id"}_id`, location: "path", position: i, sample: s,
@@ -811,7 +816,66 @@ const sigOf = (c: Call) => {
 };
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
+export function inferSiblingRoutes(calls: Call[]) {
+  const consumed = new Set(calls.flatMap(c => (c.depends_on || []).map(d => d.from_call)));
+  const groups = new Map<string, { pos: number; shape: string; contract: string; responseType: string; variants: Map<string, [number, string][]> }>();
+  calls.forEach((c, i) => {
+    const action = c.decision.business_action, url = urlsplit(c.url);
+    if (!action || !c.critical || c.decision.role !== "business_read" || c.decision.verb !== "read" ||
+        c.method !== "GET" || c.status !== 200 || c.path !== url.path || url.query ||
+        !/^\/[A-Za-z0-9._~/-]+$/.test(url.path) || c.depends_on?.length || consumed.has(i)) return;
+    const mime = c.res_mime.split(";")[0].trim().toLowerCase();
+    let body = c.res_json, schema: unknown;
+    if (isDict(body) && Object.keys(body).length &&
+        Object.values(body).every(v => ["string", "number", "boolean"].includes(typeof v))) {
+      body = Object.fromEntries(Object.keys(body).sort().map(k => [k, body[k]]));
+      schema = Object.entries(body).map(([k, v]) => [k, typeof v]);
+    } else if (mime.includes("html") && c.html_evidence?.task_result) {
+      body = U.htmlTables(c.res_text, 200).filter(table => Object.keys(table[0]).length > 1);
+      if (!body.length || U.antibotChallenge(c.res_text)) return;
+      schema = body.map((table: Record<string, string>[]) => Object.keys(table[0]).sort());
+    } else return;
+    const segments = url.path.split("/"), content = JSON.stringify(body);
+    segments.forEach((segment, pos) => {
+      const file = /^([a-zA-Z][a-zA-Z_-]*?)(\d{1,12}|\d{4}-\d{2}-\d{2})(\.[a-zA-Z][a-zA-Z0-9]{0,9})$/.exec(segment);
+      if (!file && (!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(segment) || /^v\d+$/i.test(segment))) return;
+      const [prefix, value, suffix] = file?.slice(1) || ["", segment, ""];
+      const kind = /^\d+$/.test(value) ? "integer" : file ? "date" : "slug";
+      const shape = [...segments.slice(0, pos), prefix + "{route_value}" + suffix, ...segments.slice(pos + 1)].join("/");
+      const contract = JSON.stringify([url.scheme, url.netloc, action, shape]);
+      const responseType = JSON.stringify([mime, schema, kind]);
+      const key = JSON.stringify([c.run, c.capture_pass, contract, responseType, pos]);
+      const { variants } = groups.get(key) || groups.set(key, { pos, shape, contract, responseType, variants: new Map() }).get(key)!;
+      const entries = variants.get(value) || variants.set(value, []).get(value)!;
+      entries.push([i, content]);
+    });
+  });
+  const matches = new Map<number, { contract: string; shape: string; field: RouteSibling }[]>();
+  const schemas = new Map<string, Set<string>>();
+  for (const { pos, shape, contract, responseType, variants } of groups.values()) {
+    const fingerprints = [...variants.values()].map(rows => new Set(rows.map(([, content]) => content)));
+    if (variants.size < 2 || fingerprints.some(ds => ds.size !== 1) ||
+        new Set(fingerprints.flatMap(ds => [...ds])).size !== variants.size) continue;
+    const types = schemas.get(contract) || schemas.set(contract, new Set()).get(contract)!;
+    types.add(responseType);
+    const [prefix, suffix] = shape.split("/")[pos].split("{route_value}");
+    const values = [...variants.keys()].sort();
+    for (const [sample, entries] of variants) for (const [i] of entries) {
+      const options = matches.get(i) || matches.set(i, []).get(i)!;
+      options.push({ contract, shape, field: { position: pos, path_prefix: prefix, path_suffix: suffix, sample, values } });
+    }
+  }
+  const ambiguous = new Set([...matches.values()].filter(options => options.length > 1).flatMap(options => options.map(o => o.contract)));
+  for (const [i, [{ contract, shape, field }]] of matches) {
+    if (!ambiguous.has(contract) && schemas.get(contract)!.size === 1) {
+      calls[i].path = shape;
+      calls[i].route_sibling = field;
+    }
+  }
+}
+
 export function buildMapping(calls: Call[], site: string, dropped: Record<string, number>, entries: Entry[], kept: Entry[], decider: string) {
+  inferSiblingRoutes(calls);
   // login: the request that sends the password (universal)
   const loginIds = new Set<number>();
   calls.forEach((c, i) => c.sends_secret && loginIds.add(i));
@@ -850,7 +914,8 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
     const previous = previousIds.length ? calls[previousIds[previousIds.length - 1]] : null;
     const separate = previous && preparation(previous) !== preparation(c) &&
       !c.depends_on?.some((d) => previousIds.includes(d.from_call));
-    if (!instances.length || instances[instances.length - 1].action !== name || repeat || separate) instances.push({ action: name, ids: [], named_by: namedBy });
+    if (!instances.length || instances[instances.length - 1].action !== name || repeat || separate || c.route_sibling || previous?.route_sibling)
+      instances.push({ action: name, ids: [], named_by: namedBy });
     instances[instances.length - 1].ids.push(i);
   });
   const total = instances.length || 1;
@@ -1096,10 +1161,8 @@ export async function mapCapture(o: MapOptions) {
       ui_filter: observedFilter(ev, req.url, String(req.method).toUpperCase(), e._resourceType, t, windowMs),
     });
   }
-  const scope = (c: Call) => JSON.stringify([c.method, c.host]);
-  const templates = U.observedPathTemplates(calls.map((c) => [scope(c), c.path, titleOf(c.res_text)]));
   for (const c of calls) {
-    c.path = templates.get(U.pathKey(scope(c), c.path))!;
+    c.path = U.templatePath(c.path);
     c.html_evidence = htmlEvidence(c, task, biz);
     c.partial_interaction = partialInteraction(c);
     c.command_effect = commandEffect(c);

@@ -69,6 +69,8 @@ The verifier supplies `loadReference(key) → { ...key, effect, cases, open }` a
 
 For a parameterized read, the reference owner must provide two cases per public input (cases may be reused): only that input changes, both results match the declared projection, and their content differs. The builder then replays both through HTTP and MCP in fresh loopback sandboxes. A binding without this evidence holds the entire revision as insufficient evidence; it is not silently fixed to the captured value. This adds no write probes and does not replay against public sites. Capture samples can help select scenarios but do not replace independent expectations.
 
+For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators. HTML responses and unsupported sessions still require a compatible projection and recipe.
+
 | Decision | Outcome |
 | --- | --- |
 | `verified` | The catalog can serve the entry. |

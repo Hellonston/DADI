@@ -52,7 +52,8 @@ export function proposalFromRunAction(store: MappingStore, portalRef: string, a:
     const where = m[2], field = m[3];
     const t = tpls[si];
     const rstep = source(a.requests[si].template);
-    const sample = rstep?.fields?.[`${where}.${field}`]?.sample;
+    const replayField = rstep?.fields?.[`${where}.${field}`];
+    const sample = replayField?.sample;
     let value: string;
     let v: Variable | null = null;
     if (b.source === "caller") {
@@ -98,7 +99,8 @@ export function proposalFromRunAction(store: MappingStore, portalRef: string, a:
       const pos = Number(field);
       // the run's position indexes path.split("/") (0 = the empty string before the first slash); "scheme:", "", "host" come first in a URL
       const off = t.url.indexOf("://") >= 0 ? 2 : 0;
-      if (Number.isInteger(pos) && segs[off + pos] !== undefined) segs[off + pos] = value;
+      if (Number.isInteger(pos) && segs[off + pos] !== undefined)
+        segs[off + pos] = (replayField?.path_prefix ?? "") + value + (replayField?.path_suffix ?? "");
       t.url = segs.join("/");
     }
   }

@@ -8,6 +8,31 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_sibling_routes_require_matching_action_schema_and_distinct_data(self):
+        def call(path, body, action="list reports"):
+            return dict(url="https://example.com" + path, path=path, run=0, method="GET", status=200,
+                        critical=True, decision=dict(business_action=action, role="business_read", verb="read"),
+                        res_mime="application/json", res_json=body, depends_on=[])
+        first = call("/periods/report2025.html", {"count": 10})
+        for second in (
+            call("/periods/report2026.html", {"count": "11"}),
+            call("/archive/report2026.html", {"count": 11}),
+            call("/periods/report2026.html", {"count": 10}),
+            call("/periods/report2026.html", {"count": 11}, "find archive"),
+        ):
+            with self.subTest(second=second["url"], body=second["res_json"]):
+                mapper.infer_sibling_routes([first, second])
+                self.assertNotIn("route_sibling", first)
+                self.assertNotIn("route_sibling", second)
+        second = call("/periods/report2026.html", {"count": 11})
+        conflicting = [first, second, call("/periods/report2027.html", {"other": 12}), call("/periods/report2028.html", {"other": 13})]
+        mapper.infer_sibling_routes(conflicting)
+        self.assertTrue(all("route_sibling" not in c for c in conflicting))
+        mapper.infer_sibling_routes([first, second])
+        self.assertEqual(first["path"], "/periods/report{route_value}.html")
+        self.assertEqual(first["route_sibling"]["values"], ["2025", "2026"])
+        self.assertEqual(second["route_sibling"]["sample"], "2026")
+
     def test_grounded_filter_uses_result_rows_not_layout_or_form_controls(self):
         event = dict(kind="intent", effect="read", t=1000, form_method="POST", form_action="https://example.com/results")
         self.assertFalse(mapper.observed_filter(event, "https://example.com/other", "POST", "document", 1100, 500))

@@ -21,8 +21,9 @@ async function observe(origin, path) {
   return response.json();
 }
 
-function variesIndependently(cases, fields, field) {
+function variesIndependently(cases, fields, field, observations) {
   return cases.some((left, index) => cases.slice(index + 1).some(right =>
+    observations.every(values => values.includes(left.args[field]) && values.includes(right.args[field])) &&
     !isDeepStrictEqual(left.args[field], right.args[field]) &&
     fields.every(other => other === field || isDeepStrictEqual(left.args[other], right.args[other])) &&
     !isDeepStrictEqual(left.expected, right.expected)));
@@ -57,9 +58,12 @@ export function referenceGap(reference, request, mappedEffect) {
       Object.keys(expected).length !== outputs.length ||
       outputs.some(([field, {type}]) => !Object.hasOwn(expected, field) || typeof expected[field] !== type)))
       return 'Which two-input references use the same declared input and result schemas?';
-    const unverified = fields.filter(field =>
-      !request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
-        .some(source => source.input === field)) || !variesIndependently(cases, fields, field));
+    const unverified = fields.filter(field => {
+      const paths = request.steps.filter(step => step.pathInput?.input === field).map(step => step.pathInput.observed);
+      const bound = paths.length || request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
+        .some(source => source.input === field));
+      return !bound || !variesIndependently(cases, fields, field, paths);
+    });
     if (unverified.length)
       return 'Which independent read cases vary each unverified input and change the result: ' + unverified.join(', ') + '?';
   }

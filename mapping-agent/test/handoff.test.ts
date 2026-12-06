@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { after, afterEach, describe as suite, test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { InfraError, type TestEnvironment } from "../src/handoff/env.js";
+import { proposalFromRunAction } from "../src/handoff/from-run.js";
 import { SCHEMA_DIR } from "../src/handoff/schemas.js";
 import { SCHEMAS } from "../src/handoff/schema-defs.js";
 import { MappingStore } from "../src/handoff/store.js";
@@ -57,6 +58,16 @@ async function submitAndVerify(store: MappingStore, p: Proposal, env: TestEnviro
 }
 
 suite("mapping handoff: mandatory regression suite", () => {
+  test("converts an observed filename slot without dropping the literal prefix or suffix", async () => {
+    const { store, portal } = await setup();
+    const pointer = "replay.json#/operations/act_1/steps/0";
+    const action = { action_id: "act_1", revision: 1, meaning: { name: "Read reports", effect: "read" },
+      requests: [{ ref: "req.1", method: "GET", url: portal.baseUrl + "/reports/annual{route_value}.html", template: pointer }],
+      bindings: [{ target: "req.1.path.2", source: "caller", input: "route_value", required: true }] };
+    const replay = { operations: { act_1: { steps: [{ fields: { "path.2": { path_prefix: "annual", path_suffix: ".html", sample: "2025" } } }] } } };
+    const { proposal } = proposalFromRunAction(store, FIXTURE_ID, action, replay, { dir: "", site: "example.com", decidedBy: "rules" }, {});
+    assert.equal(store.template(FIXTURE_ID, proposal.binding.steps[0].template)?.url, portal.baseUrl + "/reports/annual{{route_value}}.html");
+  });
   test("1. correct binding: Submit creates a receipt for A, B stays unchanged, the mapping qualifies as complete", async () => {
     const { store, env, correct } = await setup();
     const { h, rec } = await submitAndVerify(store, correct(), env);

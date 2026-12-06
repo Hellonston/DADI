@@ -20,6 +20,7 @@ const CASES = [
   { name: "portal_php", files: [[join(REPO, "connector", "catalog", "portal_php", "network.har"), "network.har"],
     [join(REPO, "connector", "catalog", "portal_php", "forms.json"), "forms.json"]] },
   { name: "literal-pages", files: [], task: "Consult the supervised institution directory" },
+  { name: "sibling-routes", files: [], task: "Read rate records", actions: "Read rate records" },
   { name: "acronym-focus", files: [], task: "Consult values without entering personal data", actions: "consult annual XY table" },
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
   { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
@@ -104,6 +105,23 @@ function writeSharedLabel(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), JSON.stringify({ i: 0, t: Date.UTC(2026, 0, 1), pass: "pass1", kind: "start", page: "https://portal.example.com/" }));
 }
 
+function writeSiblingRoutes(dir: string) {
+  const pages = [
+    ["/rates/rate2025.html", "Annual rate", "42"],
+    ["/rates/rate2026.html", "Annual rate", "43"],
+    ["/rates/rate2027.html", "Other schema", "44"],
+    ["/archive/rate2028.html", "Annual rate", "45"],
+    ["/article-1234.html", "Annual rate", "46"],
+  ];
+  const site = "https://example.com";
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries: pages.map(([path, header, value], i) => ({
+    _resourceType: "document", startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    request: { method: "GET", url: site + path, headers: [] },
+    response: { status: 200, headers: [], content: { mimeType: "text/html",
+      text: `<h1>Rate records</h1><table><tr><th>Period</th><th>${header}</th></tr><tr><td>January</td><td>${value}</td></tr></table>` } },
+  })) } }));
+}
+
 function writeFilterResult(dir: string) {
   const start = Date.UTC(2026, 0, 5);
   const site = "https://portal.example.com";
@@ -140,6 +158,7 @@ for (const c of CASES) {
     if (c.name === "literal-pages" || c.name === "acronym-focus") writeLiteralPages(dir);
     if (c.name === "shared-label") writeSharedLabel(dir);
     if (c.name === "filter-result") writeFilterResult(dir);
+    if (c.name === "sibling-routes") writeSiblingRoutes(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
@@ -160,8 +179,8 @@ for (const c of CASES) {
       assert.deepEqual(a.map((r: any) => [r.path_template ?? "", r.critical, r.role]), [
         ["/article-1234.html", false, "form_page"],
         ["/entidad.php", true, "business_read"],
-        ["/records/{id}", true, "business_read"],
-        ["/records/{id}", true, "business_read"],
+        ["/records/company-1234.html", true, "business_read"],
+        ["/records/company-5678.html", true, "business_read"],
         ["/article-5678.html", false, "form_page"],
         ["", false, "filtered"],
         ["/fees", false, "form_page"],
@@ -172,6 +191,16 @@ for (const c of CASES) {
         ["/annual-report", false, "form_page"],
       ]);
       assert.equal(a[5].reason, "static");
+    }
+    if (c.name === "sibling-routes" && f === "decisions_per_request.json")
+      assert.deepEqual(a.map((r: any) => r.path_template), [
+        "/rates/rate{route_value}.html", "/rates/rate{route_value}.html", "/rates/rate2027.html",
+        "/archive/rate2028.html", "/article-1234.html",
+      ]);
+    if (c.name === "sibling-routes" && f === "replay.json") {
+      const operation: any = Object.values(a.operations).find((op: any) => op.inputs.route_value);
+      assert.deepEqual(operation.inputs.route_value.values, ["2025", "2026"]);
+      assert.equal(operation.steps.filter((s: any) => s.fields["path.2"]).length, 1);
     }
     if (c.name === "acronym-focus" && f === "decisions_per_request.json") {
       assert.deepEqual(a.slice(-2).map((r: any) => [r.path_template, r.critical]), [

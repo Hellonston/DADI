@@ -806,7 +806,11 @@ def classify_fields(c, ctrls, sig_values, op_call_ids, login_ids):
 
     segs = urlsplit(c["url"]).path.split("/")
     for i, s in enumerate(segs):
-        if c["path"].split("/")[i] == "{id}":
+        sibling = c.get("route_sibling")
+        if sibling and sibling["position"] == i:
+            out[f"path.{i}"] = {"field": "route_value", "location": "path", "kind": "parameter", "label": "",
+                                 **sibling}
+        elif c["path"].split("/")[i] == "{id}":
             dk = dep_kind(f"path.{i}")
             prev = re.sub(r"s$", "", segs[i - 1]) if i else "id"
             info = {"field": f"{prev or 'id'}_id", "location": "path", "position": i, "sample": s,
@@ -910,9 +914,8 @@ def main():
             "ui_effect": "read" if ev and ev["kind"] == "intent" and ev.get("effect") == "read" else None,
             "ui_filter": observed_filter(ev, req["url"], req["method"].upper(), e.get("_resourceType"), t, a.window_ms),
         })
-    templates = U.observed_path_templates(((c["method"], c["host"]), c["request_path"], title_of(c["res_text"])) for c in calls)
     for c in calls:
-        c["path"] = templates[((c["method"], c["host"]), c["request_path"])]
+        c["path"] = U.template_path(c["request_path"])
         c["html_evidence"] = html_evidence(c, task, biz)
         c["partial_interaction"] = partial_interaction(c)
         c["command_effect"] = command_effect(c)
@@ -1120,7 +1123,62 @@ def session_info(entries, site):
     return {"cookies": sorted(names - waf), "anti_bot": sorted(waf)}
 
 
+def infer_sibling_routes(calls):
+    consumed = {d["from_call"] for c in calls for d in c["depends_on"]}
+    groups = defaultdict(dict)
+    for i, c in enumerate(calls):
+        action = c["decision"]["business_action"]
+        url = urlsplit(c["url"])
+        if (not action or not c["critical"] or c["decision"]["role"] != "business_read" or
+                c["decision"]["verb"] != "read" or c["method"] != "GET" or c["status"] != 200 or
+                c["path"] != url.path or url.query or not re.fullmatch(r"/[A-Za-z0-9._~/-]+", url.path) or
+                c["depends_on"] or i in consumed):
+            continue
+        mime = c["res_mime"].split(";")[0].strip().lower()
+        body = c["res_json"]
+        if isinstance(body, dict) and body and all(type(v) in (str, int, float, bool) for v in body.values()):
+            schema = sorted((k, "number" if type(v) in (int, float) else type(v).__name__) for k, v in body.items())
+            body = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in body.items()}
+        elif "html" in mime and c["html_evidence"].get("task_result"):
+            body = [table for table in U.html_tables(c["res_text"], max_rows=200) if len(table[0]) > 1]
+            if not body or U.antibot_challenge(c["res_text"]):
+                continue
+            schema = [sorted(table[0]) for table in body]
+        else:
+            continue
+        segments = url.path.split("/")
+        for pos, segment in enumerate(segments):
+            file = re.fullmatch(r"([a-zA-Z][a-zA-Z_-]*?)(\d{1,12}|\d{4}-\d{2}-\d{2})(\.[a-zA-Z][a-zA-Z0-9]{0,9})", segment)
+            if file:
+                prefix, value, suffix = file.groups()
+            elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", segment) and not re.fullmatch(r"v\d+", segment, re.I):
+                prefix, value, suffix = "", segment, ""
+            else:
+                continue
+            kind = "integer" if value.isdigit() else "date" if file else "slug"
+            shape = "/".join([*segments[:pos], prefix + "{route_value}" + suffix, *segments[pos + 1:]])
+            key = (c["run"], c.get("capture_pass"), url.scheme, url.netloc, action, mime, json.dumps(schema), pos, kind, shape)
+            groups[key].setdefault(value, []).append((i, json.dumps(body, sort_keys=True)))
+    matches, schemas = defaultdict(list), defaultdict(set)
+    for (_, _, scheme, host, action, mime, schema, pos, kind, shape), variants in groups.items():
+        fingerprints = [set(digest for _, digest in entries) for entries in variants.values()]
+        if len(variants) < 2 or any(len(ds) != 1 for ds in fingerprints) or len(set.union(*fingerprints)) != len(variants):
+            continue
+        contract = (scheme, host, action, shape)
+        schemas[contract].add((mime, schema, kind))
+        prefix, suffix = shape.split("/")[pos].split("{route_value}")
+        for sample, entries in variants.items():
+            for i, _ in entries:
+                matches[i].append((contract, {"position": pos, "path_prefix": prefix, "path_suffix": suffix,
+                    "sample": sample, "values": sorted(variants)}))
+    ambiguous = {contract for options in matches.values() if len(options) > 1 for contract, _ in options}
+    for i, [(contract, field), *other] in matches.items():
+        if contract not in ambiguous and len(schemas[contract]) == 1:
+            calls[i]["path"], calls[i]["route_sibling"] = contract[-1], field
+
+
 def build_mapping(calls, site, dropped, entries, kept, decider):
+    infer_sibling_routes(calls)
     # login: the request that sends the password (universal)
     login_ids = {i for i, c in enumerate(calls) if c["sends_secret"]}
     used_sigs = set()
@@ -1163,7 +1221,7 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
         previous = calls[previous_ids[-1]] if previous_ids else None
         separate = (previous is not None and preparation(previous) != preparation(c) and
                     not any(d["from_call"] in previous_ids for d in c["depends_on"]))
-        if not instances or instances[-1]["action"] != name or repeat or separate:
+        if not instances or instances[-1]["action"] != name or repeat or separate or c.get("route_sibling") or (previous and previous.get("route_sibling")):
             instances.append({"action": name, "ids": [], "named_by": named_by})
         instances[-1]["ids"].append(i)
     total = len(instances) or 1
