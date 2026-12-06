@@ -256,7 +256,7 @@ test('probe holds publication on blocks, challenge, schema or type mismatch, no 
 });
 
 test('paces repeated requests, stops on blocks and challenges, and does not follow redirects', async () => {
-  for (const status of [403,429,200,302]) {
+  for (const status of [403,429,200,503,302]) {
     const app = express(), starts = [];
     app.get('/first',(_req,res) => {
       starts.push(Date.now());
@@ -272,7 +272,7 @@ test('paces repeated requests, stops on blocks and challenges, and does not foll
       const first = () => readPublic(new URL('/first',server.url),'html');
       const second = readPublic.bind(null,new URL('/second',server.url),'html');
       await first();
-      await assert.rejects(second,status === 200 ? /challenge/ : new RegExp('HTTP ' + status));
+      await assert.rejects(second,[200,503].includes(status) ? /challenge/ : new RegExp('HTTP ' + status));
       assert.ok(starts[1] - starts[0] >= 980);
       if (status !== 302) await assert.rejects(first,/stopped/);
       assert.equal(starts.length,2);

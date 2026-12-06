@@ -30,9 +30,12 @@ export async function readPublic(url, format) {
       if ([401,403,429].includes(response.status)) state.stopped = 'Public GET stopped at HTTP ' + response.status;
       if (response.headers.get('cf-mitigated') === 'challenge') state.stopped = 'Public GET stopped at a challenge page';
       const mime = response.headers.get('content-type') ?? '';
-      if (state.stopped || !response.ok || (!mimePattern[format].test(mime) && !mimePattern.html.test(mime))) {
+      const html = mimePattern.html.test(mime);
+      const invalid = () => Error('Public GET requires a successful ' + format + ' response (HTTP ' + response.status + ')');
+      if (state.stopped || (response.status >= 300 && response.status < 400) ||
+          (!html && (!response.ok || !mimePattern[format].test(mime)))) {
         await response.body?.cancel();
-        throw Error(state.stopped ?? ('Public GET requires a successful ' + format + ' response (HTTP ' + response.status + ')'));
+        throw state.stopped ? Error(state.stopped) : invalid();
       }
       const chunks = [];
       let size = 0;
@@ -44,10 +47,11 @@ export async function readPublic(url, format) {
       const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(response.headers.get('content-type'))?.[1] ?? 'utf-8';
       const bytes = Buffer.concat(chunks);
       const text = new TextDecoder(charset).decode(bytes);
-      if (mimePattern.html.test(mime) && challengePage(text)) {
+      if (html && challengePage(text)) {
         state.stopped = 'Public GET stopped at a challenge page';
         throw Error(state.stopped);
       }
+      if (!response.ok) throw invalid();
       if (!mimePattern[format].test(mime)) throw Error('Public GET returned an unexpected response format');
       const headers = Object.fromEntries(['content-type','date','etag','last-modified','cache-control']
         .filter(name => response.headers.has(name)).map(name => [name,response.headers.get(name)]));
