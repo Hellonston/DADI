@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# DADI capture.
+#   ./dadi capture <url> --task "..." [--portal name] [--out dir]   record a session, write only the anonymized copy
+#   ./dadi anonymize <file.har> [--delete-input]                     anonymize a HAR exported elsewhere
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${1:-}" = "capture" ] || [ "${1:-}" = "anonymize" ]; then
+  if [ ! -d "$DIR/node_modules/playwright" ]; then
+    echo "First run: installing dependencies (one time)..."
+    (cd "$DIR" && npm install --no-audit --no-fund --omit=dev)
+  fi
+  # Idempotent: downloads Chromium only if this Playwright version does not have it yet.
+  (cd "$DIR" && npx --no-install playwright install chromium) || { echo "Could not install Chromium (npx playwright install chromium)"; exit 1; }
+fi
+# Node 22.18+ and 23.6+ run TypeScript directly; older versions go through tsx.
+if node -e 'process.exit(process.features && process.features.typescript ? 0 : 1)' 2>/dev/null; then
+  exec node --no-warnings "$DIR/src/cli.ts" "$@"
+else
+  exec npx --yes tsx "$DIR/src/cli.ts" "$@"
+fi

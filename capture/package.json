@@ -1,0 +1,21 @@
+{
+  "name": "dadi-capture",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DADI capture: records a real session on a legacy portal (HAR with bodies, UI action log, HTML and screenshots per step) and writes only an anonymized copy.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "playwright": "^1.57.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "5.9"
+  }
+}
