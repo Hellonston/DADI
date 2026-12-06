@@ -562,7 +562,7 @@ await test("live: audio clock and session config", () => {
   assert.deepEqual(scripted.audio.input.turn_detection, { type: "semantic_vad", create_response: true });
   assert.equal(scripted.audio.input.pacing, "realtime");
   const liveSession = buildSession(agent, tools, { audio: true, interruptResponse: true }) as typeof scripted & { tools: unknown[]; output_modalities: string[] };
-  assert.deepEqual(liveSession.audio.input.turn_detection, { type: "semantic_vad", create_response: true, interrupt_response: true });
+  assert.deepEqual(liveSession.audio.input.turn_detection, { type: "semantic_vad", create_response: true, interrupt_response: true, threshold: 0.7, prefix_padding_ms: 400 });
   assert.deepEqual(liveSession.output_modalities, ["audio"]);
   assert.deepEqual(liveSession.tools, [{ type: "function", name: "crear_pedido", description: "Crea un pedido", parameters: { type: "object" } }]);
   assert.equal((buildSession(agent, tools, { audio: false }) as { audio?: unknown }).audio, undefined);

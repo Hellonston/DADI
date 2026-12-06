@@ -114,13 +114,16 @@
   const NOISE_HANGOVER_CHUNKS = 5; // 500 ms
   let noiseFloor = 0.004;
   let hangover = 0;
-  let preRoll = null;
+  // 300 ms of pre-roll: with only 100 ms the first syllable was often lost before the gate
+  // opened, and the STT heard "roma" for "es broma".
+  const PRE_ROLL_CHUNKS = 3;
+  let preRoll = [];
   function noiseGate(pcm, lvl) {
     const open = lvl > Math.max(NOISE_MIN, noiseFloor * 2);
     if (open) {
-      const out = hangover === 0 && preRoll ? [preRoll, pcm] : [pcm];
+      const out = hangover === 0 ? [...preRoll, pcm] : [pcm];
       hangover = NOISE_HANGOVER_CHUNKS;
-      preRoll = null;
+      preRoll = [];
       return out;
     }
     if (hangover > 0) {
@@ -130,7 +133,8 @@
     // Learned only from quiet chunks, so speech never raises the floor.
     noiseFloor = lvl < noiseFloor ? noiseFloor * 0.7 + lvl * 0.3 : noiseFloor * 0.995 + lvl * 0.005;
     noiseFloor = Math.min(NOISE_MAX_FLOOR, Math.max(0.002, noiseFloor));
-    preRoll = pcm;
+    preRoll.push(pcm);
+    if (preRoll.length > PRE_ROLL_CHUNKS) preRoll.shift();
     return [new ArrayBuffer(pcm.byteLength)];
   }
 
@@ -417,8 +421,18 @@
   async function openMic() {
     if (!navigator.mediaDevices || !window.AudioWorkletNode) throw Object.assign(new Error("unsupported"), { name: "Unsupported" });
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      // voiceIsolation asks the OS (macOS Voice Isolation) to keep only the voice in front of the
+      // mic: on a laptop in a room, other people's voices were transcribed as the caller.
+      // Browsers that do not support it ignore the constraint.
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceIsolation: true, channelCount: 1 },
     });
+    try {
+      const s = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
+      const supported = !!navigator.mediaDevices.getSupportedConstraints?.().voiceIsolation;
+      console.info(`[dadi] voiceIsolation: supported=${supported}, active=${s.voiceIsolation ?? "unknown"}`);
+    } catch {
+      /* diagnostics only */
+    }
     try {
       // One 24 kHz context for capture and playback: no resampling on either path in Chrome.
       mic = await buildCapture(stream, { sampleRate: RATE, latencyHint: "interactive" });

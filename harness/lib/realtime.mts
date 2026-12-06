@@ -91,7 +91,11 @@ export function buildSession(agent: AgentConfig, tools: McpTool[], mode: Session
                 // "low" eagerness was tried so mid-sentence pauses would not end the turn, but on a
                 // laptop mic in a noisy room it never ended it at all (one turn lasted 68 s). The
                 // page's noise gate and its 500 ms barge-in confirmation handle pauses instead.
-                ...(mode.interruptResponse ? { interrupt_response: true } : {}),
+                // Live calls only. In a laptop test the default threshold let background
+                // conversation become a 60 s "user turn", and word starts were clipped ("es broma"
+                // heard as "roma"). A higher threshold ignores distant voices; the padding keeps
+                // the audio just before speech is detected. Both verified as accepted on 2026-12-06.
+                ...(mode.interruptResponse ? { interrupt_response: true, threshold: 0.7, prefix_padding_ms: 400 } : {}),
               },
         // "bursty" hung a response in testing on 2026-12-06; "realtime" did not.
         pacing: "realtime",
