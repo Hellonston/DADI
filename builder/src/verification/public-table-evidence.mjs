@@ -14,6 +14,16 @@ const escapeHtml = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;')
 const tableFixture = ({columns,rows}) => '<table><thead><tr>' + columns.map(x => '<th>' + escapeHtml(x) + '</th>').join('') +
   '</tr></thead><tbody>' + rows.map(row => '<tr>' + columns.map(x => '<td>' + escapeHtml(row[x]) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
 
+const cellType = value => /^(?:true|false)$/i.test(value) ? 'boolean' :
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value)) ? 'number' : 'text';
+function hasTableSchema(table, columns) {
+  return isDeepStrictEqual(table?.columns,columns) && Array.isArray(table.rows) && table.rows.length > 0 &&
+    table.rows.every(row => row && typeof row === 'object' && !Array.isArray(row) &&
+      Object.keys(row).length === columns.length && columns.every(column => Object.hasOwn(row,column) && typeof row[column] === 'string'));
+}
+const rowValues = ({columns,rows}) => rows.map(row => JSON.stringify(columns.map(column => row[column]))).sort();
+const columnTypes = ({columns,rows}) => columns.map(column => new Set(rows.map(row => row[column]).filter(Boolean).map(cellType)));
+
 export async function verifyPublicTable({handoff,replay,action,archive,captureEntries,origin,name,inputName,
   nameMode = 'auto', task = '', previousReceipt, probePublic = false}) {
   const key = {portalRef:handoff.site,actionId:action.action_id,revision:action.revision};
@@ -58,11 +68,18 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
     return failed('Which archived result distinguishes the two inputs?');
 
   const baseline = archived.map(({value,url,expected}) => ({input:value,url:url.href,projection:expected}));
+  const columns = step.htmlTable.columns;
+  const archivedTypes = probePublic ? columnTypes(archived[0].expected) : null;
+  const matchesTypes = table => isDeepStrictEqual(columnTypes(table),archivedTypes);
+  if (probePublic && !matchesTypes(archived[1].expected))
+    return failed('Which archived results share the same column types?');
   const live = [];
   let mismatch;
+  const priorAnchor = previousReceipt?.snapshot?.archiveAnchor;
   if (previousReceipt) {
     const s = previousReceipt.snapshot, receipts = previousReceipt.live;
     const pinned = evidenceSnapshot({...packet,evidence:{...packet.evidence,live:documentDigest(receipts ?? null),archive:documentDigest(baseline),
+      ...(priorAnchor ? {archiveAnchor:documentDigest(priorAnchor)} : {}),
       ...(previousReceipt.naming ? {naming:documentDigest(previousReceipt.naming)} : {})}});
     if (s?.portalRef !== key.portalRef || s.actionId !== key.actionId || s.revision !== key.revision ||
         !isDeepStrictEqual(s.digests,pinned.digests) || !isDeepStrictEqual(previousReceipt.archive,baseline) ||
@@ -71,7 +88,8 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
           return item?.input !== value || item.url !== url.href || item.method !== 'GET' ||
             !Number.isInteger(item.status) || item.status < 200 || item.status >= 300 ||
             !Number.isFinite(Date.parse(item.startedAt)) || !/^[0-9a-f]{64}$/.test(item.sha256 ?? '') ||
-            !isDeepStrictEqual(item.projection,expected);
+            !hasTableSchema(item.projection,columns) ||
+            (!(probePublic && priorAnchor) && !isDeepStrictEqual(item.projection,expected));
         })) return failed('Which trusted observation receipt matches this exact public revision and archive?');
     live.push(...receipts.map(item => ({...item,html:tableFixture(item.projection)})));
   } else for (const {value,url,expected} of archived) {
@@ -93,19 +111,32 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
       mismatch ??= question;
       continue;
     }
-    if (!isDeepStrictEqual(projected,expected)) {
-      record('content_mismatch');
-      const question = 'Which archived reference agrees with the live projected rows?';
-      if (!probePublic) return failed(question);
-      mismatch ??= question;
+    const matchesArchive = isDeepStrictEqual(projected,expected);
+    if (probePublic && !matchesTypes(projected)) {
+      record('type_mismatch');
+      mismatch ??= 'Which live result matches the archived column types?';
       continue;
     }
-    record('matched_archive');
+    if (!probePublic && !matchesArchive)
+      return failed('Which archived reference agrees with the live projected rows?');
+    record(matchesArchive ? 'matched_archive' : 'content_mismatch');
     live.push({input:value,url:url.href,method:'GET',status:response.status,startedAt:response.startedAt,
       headers:response.headers,sha256:response.sha256,projection:projected,html:response.text,
       ...(probePublic ? {probe:true} : {})});
   }
   if (mismatch) return failed(mismatch);
+  let archiveAnchor;
+  if (probePublic) {
+    if (previousReceipt && live.some(item => !matchesTypes(item.projection)))
+      return failed('Which live result matches the archived column types?');
+    if (isDeepStrictEqual(rowValues(live[0].projection),rowValues(live[1].projection)))
+      return failed('Which live results have distinct content across inputs?');
+    const anchor = live.find((item,i) => isDeepStrictEqual(item.projection,archived[i].expected));
+    if (!anchor) return failed('Which live result matches its archived reference exactly?');
+    archiveAnchor = {input:anchor.input,url:anchor.url};
+    if (priorAnchor && !isDeepStrictEqual(priorAnchor,archiveAnchor))
+      return failed('Which trusted observation receipt pins the matching archived input?');
+  }
   let naming;
   if (name === undefined && inputName === undefined) {
     const labels = Object.values(action.fields ?? {}).flatMap(group => Array.isArray(group) ? group.map(field => field?.label) : []);
@@ -129,11 +160,13 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
   const receipts = live.map(({html,...receipt}) => receipt);
   packet.evidence.live = documentDigest(receipts);
   packet.evidence.archive = documentDigest(baseline);
+  if (archiveAnchor) packet.evidence.archiveAnchor = documentDigest(archiveAnchor);
   const names = naming && {tool:naming.tool,parameter:naming.parameter,model:naming.model ?? null};
   if (names) packet.evidence.naming = documentDigest(names);
-  const snapshot = evidenceSnapshot(packet);
+  const snapshot = {...evidenceSnapshot(packet),...(archiveAnchor ? {archiveAnchor} : {})};
   const state = {responses:receipts.map(({url,sha256}) => ({url,sha256}))};
-  const cases = archived.map(({value,expected}) => ({args:{[inputName]:value},expected:{rows:expected.rows},
+  const cases = archived.map(({value,expected},i) => ({args:{[inputName]:value},
+    expected:{rows:archiveAnchor && value !== archiveAnchor.input ? live[i].projection.rows : expected.rows},
     observation:{path:'/_dadi_reference_state',before:state,after:state}}));
   if (live.some(item => new URL(item.url).pathname === cases[0].observation.path))
     return failed('Which readback path does not collide with the captured results?');
@@ -141,6 +174,7 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
     loadMapping:() => packet,
     sourceSnapshot:() => snapshot,
     reviewEvidence:mapping => mapping.evidence.live === documentDigest(receipts) && mapping.evidence.archive === documentDigest(baseline) &&
+      (!archiveAnchor || mapping.evidence.archiveAnchor === documentDigest(archiveAnchor)) &&
       (!names || mapping.evidence.naming === documentDigest(names)) ?
       null : 'Which reviewed live and archived observations match this revision?',
     designer:mapping => ({decision:'candidate',name,description:mapping.intent,requestRef:mapping.requestRef,question:''}),
@@ -156,6 +190,6 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
       return listen(app);
     }})
   });
-  return {result:{...result,key,...probeReport(),...(naming ? {naming} : {})},
+  return {result:{...result,key,...probeReport(),...(archiveAnchor ? {archiveAnchor} : {}),...(naming ? {naming} : {})},
     receipt:{snapshot,live:receipts,archive:baseline,...(names ? {naming:names} : {})}};
 }

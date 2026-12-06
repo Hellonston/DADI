@@ -106,16 +106,22 @@ Add `--probe-public` when an exact observed GET was captured with cookies or
 other browser context. This option uses the original archive to select and
 validate the two URLs before sending any requests. The verifier sends at most
 one paced, cookieless GET to each exact URL, follows no redirects, and stops
-on HTTP 401/403/429 or a challenge. Successful probes must match the archived
-table schema and rows; their receipts are pinned to the snapshot and reused
-in the loopback HTTP/MCP checks without another request to the portal. Ordinary
-reviews and verification without this option retain the original capture gate.
+on HTTP 401/403/429 or a challenge. Both results must match their archived
+column names and observed cell types and differ in content between inputs.
+At least one must match its archived rows exactly. The snapshot pins that input
+as the archive anchor; its expected rows still come from the archive. If the
+other result has changed, its cookieless observation supplies the pinned
+expectation for the loopback HTTP/MCP checks, without additional portal requests.
+Cells remain strings in the contract; the type check distinguishes numeric,
+boolean and text values among nonempty cells. Ordinary reviews and verification
+without this option retain the original gate, including exact matching for both
+inputs.
 
-Missing, conflicting or mismatched archive results hold the revision. The
+Missing, conflicting or otherwise unverified archive results hold the revision. The
 local receipt ties the request mapping to each successful public response's
 URL, status, request time, safe response headers, decoded-body byte hash and
 projected rows. The HTTP/MCP verification uses fresh loopback fixtures serving
-the live responses and compares them with the archived expectations; it does
+the live responses and compares them with the pinned expectations; it does
 not issue extra public requests or claim a public state readback. Keep the
 receipt and captures local. Use `review` instead of `serve` to omit the catalog.
 Use `--name-decider rules` for deterministic naming and `--task-file path`

@@ -170,7 +170,7 @@ test('verifies two exact public query URLs and exposes only the observed caller 
   assert.deepEqual(called,cases.map(queryUrl));
 });
 
-test('probes observed query URLs once without forwarding state and pins successful probes', async t => {
+test('probes observed query URLs once without forwarding state and pins the matching archive anchor', async t => {
   const queryUrl = value => origin + '/reports?' + new URLSearchParams({q:value});
   const queryAction = {...action,requests:[{...action.requests[0],url:origin+'/reports',query:['q']}],bindings:[
     {target:'req.1.query.q',source:'caller',input:'q',type:'string'},action.bindings[1]]};
@@ -187,42 +187,52 @@ test('probes observed query URLs once without forwarding state and pins successf
   t.mock.method(globalThis,'fetch',(url,init) => {
     if (new URL(url?.url ?? url).origin !== origin) return previousFetch(url,init);
     sent.push([String(url),init,Date.now()]);
-    const entry = archive.find(item => item.request.url === String(url));
-    return Promise.resolve(new Response(entry.response.content.text,{headers:{'content-type':'text/html','set-cookie':'ignore=1'}}));
+    const body = String(url) === queryUrl('2025') ? html(30) : archive[1].response.content.text;
+    return Promise.resolve(new Response(body,{headers:{'content-type':'text/html','set-cookie':'ignore=1'}}));
   });
   const run = (override = {}) => verifyPublicTable({handoff,replay:queryReplay,action:queryAction,archive,captureEntries:archive,
     origin,name:'read_reports',inputName:'year',probePublic:true,...override});
   assert.match((await run({probePublic:false})).result.question,/supported runtime session/);
   assert.match((await run({archive:[archive[0]]})).result.question,/second captured public GET/);
+  const inconsistent = structuredClone(archive);
+  inconsistent[1].response.content.text = html('unknown');
+  assert.match((await run({archive:inconsistent})).result.question,/archived results share the same column types/);
   assert.match((await run({action:{...queryAction,meaning:{...queryAction.meaning,changes_data:true}}})).result.question,/without data changes/);
   assert.equal(sent.length,0);
   const {result,receipt} = await run();
   assert.equal(result.decision,'verified',JSON.stringify(result));
   assert.deepEqual(result.checks.map(({surface}) => surface),['http','mcp','http','mcp']);
-  assert.deepEqual(result.probes.map(({outcome}) => outcome),['matched_archive','matched_archive']);
+  assert.deepEqual(result.probes.map(({outcome}) => outcome),['content_mismatch','matched_archive']);
+  assert.deepEqual(receipt.snapshot.archiveAnchor,{input:'2026',url:queryUrl('2026')});
+  assert.deepEqual(result.archiveAnchor,receipt.snapshot.archiveAnchor);
   assert.deepEqual(receipt.live.map(({url,probe}) => [url,probe]),[[queryUrl('2025'),true],[queryUrl('2026'),true]]);
   assert.deepEqual(sent.map(([url,{method,credentials,redirect,headers}]) => [url,method,credentials,redirect,headers]),
     ['2025','2026'].map(year => [queryUrl(year),'GET','omit','manual',{accept:'text/html'}]));
   assert.ok(sent[1][2] - sent[0][2] >= 980);
   assert.equal((await run({previousReceipt:receipt})).result.decision,'verified');
+  const tampered = structuredClone(receipt);
+  tampered.snapshot.archiveAnchor = {input:'2025',url:queryUrl('2025')};
+  assert.match((await run({previousReceipt:tampered})).result.question,/trusted observation receipt/);
   assert.equal(sent.length,2);
 });
 
-test('probe holds publication on login-required, rate limits, challenge, schema and content mismatch', async t => {
+test('probe holds publication on blocks, challenge, schema or type mismatch, no anchor or identical live content', async t => {
   const cases = [
     {status:401,body:'Login required',question:/HTTP 401/,stopped:true},
     {status:403,body:'Forbidden',question:/HTTP 403/,stopped:true},
     {status:429,body:'Too many requests',question:/HTTP 429/,stopped:true},
     {status:200,body:'<h1>Verify you are human</h1>',question:/challenge/,stopped:true},
     {status:200,body:html(10).replace('Value','Other'),question:/output schema/,outcome:'schema_mismatch'},
-    {status:200,body:html(11),question:/agrees with the live projected rows/,outcome:'content_mismatch'}
+    {status:200,body:html('unknown'),question:/archived column types/,outcome:'type_mismatch'},
+    {status:200,body:html(11),secondBody:html(21),question:/matches its archived reference exactly/,outcome:'content_mismatch'},
+    {status:200,body:html(20),question:/distinct content across inputs/,outcome:'content_mismatch'}
   ];
   const oldFetch = globalThis.fetch, sent = [];
   let current;
   t.mock.method(globalThis,'fetch',(url,init) => {
     if (new URL(url?.url ?? url).origin !== current.origin) return oldFetch(url,init);
     sent.push(String(url));
-    const body = String(url) === current.second ? html(20) : current.body;
+    const body = String(url) === current.second ? current.secondBody ?? html(20) : current.body;
     return Promise.resolve(new Response(body,{status:current.status,headers:{'content-type':'text/html'}}));
   });
   for (const [i,example] of cases.entries()) {
