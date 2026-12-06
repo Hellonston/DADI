@@ -267,6 +267,11 @@ def build(mapping, replay):
                   "the decider did not match it to any of the person's business actions (is it in --actions?)"
             gaps.insert(0, "business action not identified: named from the " + ("UI click" if named_by == "ui" else "request path") +
                         "; " + who)
+        if act.get("variant_of"):
+            main = (mapping.get("actions") or {}).get(act["variant_of"]) or {}
+            gaps.append(f"labeled with the same business action as {main.get('action_id') or act['variant_of']} "
+                        f"(\"{act['variant_of']}\") but reaches routes that action does not carry: kept apart so no critical "
+                        "route is lost; confirm whether it is its own business action or another way to do that one")
         kinds = [r["purpose"] for r in requests]
         actions_out.append({
             "action_id": aid, "revision": act.get("revision"), "status": "partial" if gaps else "complete", "gaps": gaps,
