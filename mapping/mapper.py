@@ -327,8 +327,11 @@ def task_terms(text):
         "mostr", "resul", "cargo", "datos", "using", "sobre", "duran",
     }
 
+def acronyms(text):
+    return {w.lower() for w in re.findall(r"(?<!\w)[A-Z]{2,3}(?!\w)", U._unescape(text))}
 
-def html_evidence(c, task):
+
+def html_evidence(c, task, actions=()):
     if c["method"] != "GET" or "html" not in c["res_mime"].lower() or not 200 <= (c["status"] or 0) < 300:
         return {}
     html = re.sub(r"<(script|style|nav|footer|header)\b[^>]*>.*?</\1>", " ", c["res_text"], flags=re.I | re.S)
@@ -354,9 +357,12 @@ def html_evidence(c, task):
         if len(items) >= 2 and (prose or len(documents) >= 2 or any(len(values) >= 2 for values in linked.values())):
             lists.append(m[0])
     sp = urlsplit(c["url"])
-    terms = task_terms(task)
+    subjects = [acronyms(action) for action in actions]
+    focus = set().union(*subjects) if subjects and all(subjects) else set()
+    terms = focus or task_terms(" ".join([task, *actions]))
     def matching(text):
-        return sorted(terms & task_terms(re.sub(r"<[^>]+>", " ", text)))
+        plain = re.sub(r"<[^>]+>", " ", text)
+        return sorted(terms & (acronyms(plain) if focus else task_terms(plain)))
     headings = [h for h in re.findall(r"<h[1-6]\b[^>]*>(.*?)</h[1-6]>", html, re.I | re.S)
                 if U._unescape(re.sub(r"<[^>]+>", "", h)).strip().lower() != title.lower()]
     context = " ".join((*headings, sp.path, " ".join(k for k, _ in parse_qsl(sp.query))))
@@ -375,7 +381,7 @@ def html_evidence(c, task):
     # A standalone document with records (or an explicitly targeted relevant page) can carry the business result.
     result = bool((structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
                   (targeted and matched and not (has_form and not structured)) or
-                  (not task.strip() and document and ((structured and title) or record_selector)) or document_index)
+                  (not task.strip() and not actions and document and ((structured and title) or record_selector)) or document_index)
     return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
             "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
             "document_index": document_index, "task_result": result}
@@ -859,7 +865,7 @@ def main():
     templates = U.observed_path_templates(((c["method"], c["host"]), c["request_path"], title_of(c["res_text"])) for c in calls)
     for c in calls:
         c["path"] = templates[((c["method"], c["host"]), c["request_path"])]
-        c["html_evidence"] = html_evidence(c, " ".join([task, *biz]))
+        c["html_evidence"] = html_evidence(c, task, biz)
         c["partial_interaction"] = partial_interaction(c)
         c["command_effect"] = command_effect(c)
         c["opens_dialog"] = opens_dialog(c)
