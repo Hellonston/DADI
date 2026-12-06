@@ -706,7 +706,8 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
             if needs_page:
                 page_url = calls[pj]["url"] if pj is not None else (c["referer"] or c["url"])
             pasos.append({
-                "har_index": c["idx"], "method": c["method"], "url": c["url"], "path_template": c["path"],
+                "har_index": c["idx"], "method": c["method"], "url": f"{c['scheme']}://{c['host']}{c['path']}", "url_grabada": c["url"],
+                "query": [k for k, _ in parse_qsl(urlsplit(c["url"]).query)], "path_template": c["path"],
                 "content_type": c["content_type"] if c["method"] != "GET" else None, "body_kind": c["req_kind"],
                 "headers": {k: v for k, v in c["req_headers"].items()
                             if k in ("x-requested-with", "faces-request", "x-microsoftajax", "accept") or TOKEN_HEADER.search(k)},
@@ -737,6 +738,13 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
         login = {"har_index": c["idx"], "pagina": calls[pj]["url"] if pj is not None else c["referer"], "method": c["method"], "url": c["url"],
                  "content_type": c["content_type"], "body_kind": c["req_kind"], "campos": campos,
                  "headers": {k: v for k, v in c["req_headers"].items() if k in ("x-requested-with", "accept", "content-type")}}
+        # compatibilidad con el conector MCP (connector/src/catalog.ts): el login también va como acción de rol auth
+        acciones["iniciar sesión (login)"] = {"uso_pct": 0, "veces": 1, "pasadas": 1, "verbo": "auth", "pasos": [{
+            "har_index": c["idx"], "method": c["method"], "url": c["url"], "url_grabada": c["url"], "query": [], "path_template": c["path"],
+            "content_type": c["content_type"], "body_kind": c["req_kind"], "headers": {}, "referer": c["referer"], "pagina": login["pagina"],
+            "verb": "auth", "role": "auth", "p_critical": 1.0, "decided_by": c["decision"]["source"], "critical_reason": None,
+            "body": redact(c["req_body"]), "ui_trigger": c["ui_action"], "status": c["status"], "respuesta": {}, "campos": campos,
+            "depends_on": []}]}
     return {"site": site, "origin": f"{calls[0]['scheme']}://{site}" if calls else f"https://{site}",
             "decided_by": "jev" if by_jev else "baseline",
             "stats": {"har_entries": len(entries), "tras_reglas_universales": len(kept), "descartadas": dropped,

@@ -141,8 +141,9 @@ def build(mapping):
             "outputSchema": {"type": "object", "properties": {}, "additionalProperties": True},
         }
         replay[opname] = {"accion": name, "effect": effect, "verbo": act["verbo"], "uso_pct": act.get("uso_pct"), "inputs": inputs,
-                          "pasos": [{k: s.get(k) for k in ("har_index", "method", "url", "path_template", "content_type", "body_kind",
-                                                           "headers", "pagina", "campos", "status", "respuesta")} for s in steps]}
+                          "pasos": [{**{k: s.get(k) for k in ("har_index", "method", "path_template", "content_type", "body_kind",
+                                                              "headers", "pagina", "campos", "status", "respuesta")},
+                                     "url": s.get("url_grabada") or s["url"]} for s in steps]}
     # formularios de escritura que el explorador vio pero no envió (modo seguro): también son operations write
     for f in mapping.get("formularios_sin_ejecutar") or []:
         label = (f.get("submits") or [f.get("id") or "enviar"])[0]
