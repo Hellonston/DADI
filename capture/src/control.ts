@@ -149,7 +149,7 @@ export function startControl(dir: string, d: ControlDeps): () => void {
     const shown = all.filter(e => !(e.role === 'AXStaticText' && e.parent_index !== undefined && elementLabel(byIdx.get(e.parent_index) || ({} as CuaElement)) === (e.value || elementLabel(e))));
     // Only editable fields are fields: a static text or a link is page text, never "a value under a label".
     const snap: RawSnapshot = { i: 0, pass: d.pass(), trigger: 'view', url: page.url(), title: '', t: Date.now(), dpr: 1, opaque: [],
-      texts: shown.map(e => ({ t: [elementLabel(e), isField(e) ? '' : e.value || ''].filter(Boolean).join(' '), r: [] })),
+      texts: shown.map(e => ({ t: isField(e) ? elementLabel(e) : (e.value || elementLabel(e)), r: [] })),
       inputs: shown.filter(e => isField(e) && fieldValue(e) && !isSecret(e)).map(e => ({ name: elementLabel(e), id: '', type: e.role, ph: e.placeholder || '', label: elementLabel(e), v: fieldValue(e), r: { x: 0, y: 0, w: 0, h: 0 } })) };
     const an = new Anonymizer();
     an.learn({ har: { log: { version: '1.2', creator: { name: '', version: '' }, pages: [], entries: [] } }, actions: d.actions().slice(), snapshots: [snap], terms: d.terms });

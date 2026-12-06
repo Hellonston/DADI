@@ -226,3 +226,25 @@ test('phones in any format the detector matches are replaced everywhere, includi
   assert.match(out, /\+56 2 \d{7}/);
   assert.equal(r.report.leakCheck.passed, true);
 });
+
+test('HTML inside JSON strings (\\u003e, \\n escapes): phones, e-mails and RUTs right after an escape are still found', () => {
+  const body = String.raw`{"d":"</svg>+56 4 4236 0646</li>>juan.perez@correo.cl<\n12.345.678-5"}`;
+  const har = { log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [
+    entry(0, 'GET', 'https://x.example.cl/footer', {}, undefined, 200, {}, { mimeType: 'text/html', text: body }),
+  ] } };
+  const r = anonymize({ har: har as any, actions: [], snapshots: [] });
+  const out = r.har.log.entries[0].response.content.text!;
+  for (const o of ['4236 0646', 'juan.perez', '12.345.678-5']) assert.ok(!out.includes(o), `${o} survived: ${out}`);
+  assert.ok(out.includes(String.raw`>+56 4 `) && out.includes(String.raw`>user`), 'escapes kept intact');
+  assert.doesNotThrow(() => JSON.parse(out));
+});
+
+test('"Monto estimado" is a label, not a greeting', () => {
+  const page = '<p>Monto estimado</p><span>Monto estimado Monto disponible</span><h2>Estimado Juan Rojas:</h2>';
+  const har = { log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [
+    entry(0, 'GET', 'https://x.example.cl/l', {}, undefined, 200, {}, { mimeType: 'text/html', text: page }),
+  ] } };
+  const out = anonymize({ har: har as any, actions: [], snapshots: [] }).har.log.entries[0].response.content.text!;
+  assert.ok(out.includes('Monto estimado Monto disponible'), out);
+  assert.ok(!/Juan|Rojas/.test(out), out);
+});

@@ -78,7 +78,7 @@ export function rutDv(body: string): string {
 }
 
 // 12.345.678-5, 12345678-5, 1.234.567-K. The check digit must be valid, which drops most false positives.
-export const RUT_RE = /(?<![\p{L}\p{N}.,])(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})[-‐‑](\d|[kK])(?![\p{L}\p{N}])/gu;
+export const RUT_RE = /(?:(?<![\p{L}\p{N}.,])|(?<=\\u[0-9a-fA-F]{4})|(?<=\\[nrtbf]))(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})[-‐‑](\d|[kK])(?![\p{L}\p{N}])/gu;
 
 export function parseRut(v: string): { body: string; dv: string } | null {
   const s = v.trim().replace(/\s/g, '');
@@ -93,16 +93,17 @@ export function parseRut(v: string): { body: string; dv: string } | null {
 }
 
 const FILE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'css', 'js', 'ico', 'bmp', 'tif', 'tiff', 'pdf', 'woff', 'woff2', 'ttf', 'map', 'json', 'html', 'htm', 'aspx', 'php', 'jsp', 'do', 'xml']);
-export const EMAIL_RE = /(?<![\w.+%-])[A-Za-z0-9._+-]+(?:%2[Bb][A-Za-z0-9._-]+)?(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,24})(?![\w-])/g;
+export const EMAIL_RE = /(?:(?<![\w.+%\\-])|(?<=\\u[0-9a-fA-F]{4})|(?<=\\[nrtbf]))[A-Za-z0-9._+-]+(?:%2[Bb][A-Za-z0-9._-]+)?(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,24})(?![\w-])/g;
 export const isEmailMatch = (m: string, tld: string): boolean => !FILE_EXT.has(tld.toLowerCase()) && !/^\d+x?$/i.test(m.split(/@|%40/)[0]);
 
+// Left boundaries also accept the end of a JSON escape (\u003e, \n): legacy portals ship HTML inside JSON strings.
 // Chilean phones with country code, any grouping: +56 9 1234 5678, +56 2 2345 6789, +56 4 4236 0646, +56 (41) 236 0646, %2B56912345678
-export const PHONE_RE = /(?<![\w])(?:\+|%2[Bb])\s?56(?:[\s.\-()]{0,3}\d){8,10}(?!\d)/g;
+export const PHONE_RE = /(?:(?<![\w])|(?<=\\u[0-9a-fA-F]{4})|(?<=\\[nrtbf]))(?:\+|%2[Bb])\s?56(?:[\s.\-()]{0,3}\d){8,10}(?!\d)/g;
 // National mobile numbers (9 1234 5678): only replaced when the number is already known as a phone.
-export const MOBILE_RE = /(?<![\w+])9[\s.\-]?\d{4}[\s.\-]?\d{4}(?!\d)/g;
+export const MOBILE_RE = /(?:(?<![\w+])|(?<=\\u[0-9a-fA-F]{4})|(?<=\\[nrtbf]))9[\s.\-]?\d{4}[\s.\-]?\d{4}(?!\d)/g;
 // Amounts with a currency sign: $ 1.234.567, $1234567, $&nbsp;12.000
 // The $ must start a token: "10$1234_abc" inside a cookie or an id is not an amount.
-export const AMOUNT_RE = /(?<![\p{L}\p{N}_$])\$(?:\s|&nbsp;|&#160;|\u00a0)?(\d{1,3}(?:\.\d{3})+|\d{4,})(?:,\d{1,2})?(?![\d_\p{L}])/gu;
+export const AMOUNT_RE = /(?:(?<![\p{L}\p{N}_$])|(?<=\\u[0-9a-fA-F]{4})|(?<=\\[nrtbf]))\$(?:\s|&nbsp;|&#160;|\u00a0)?(\d{1,3}(?:\.\d{3})+|\d{4,})(?:,\d{1,2})?(?![\d_\p{L}])/gu;
 export const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g;
 
 export function entropy(s: string): number {
@@ -127,8 +128,9 @@ export const STOPWORDS = new Set(('de del la las los el y e o u da do dos das va
   'sistema portal sitio plataforma servicio servicios impuestos internos mercado publico público chilecompra gobierno ministerio').split(/\s+/));
 
 // Free text that names the person on screen: "Bienvenido, Daniel Pérez", "Razón social: ACME SpA".
+// "Estimado" must open a line or a sentence: "Monto estimado" is an adjective, not a greeting.
 // The keyword is matched ignoring case; the name itself must start with capitals (checked case-sensitively).
-export const NAME_KEYWORD_RE = /(?<!\p{L})(?:(?:bienvenid[oa]s?|hola|estimad[oa]|welcome)[\s|,:]*(?:(?:sr|sra|srta)\.?\s+|don\s+|doña\s+)?|(?:raz[oó]n social|contribuyente|nombre completo|nombre|usuario|titular|emisor|receptor)\s*:[\s|]*)/giu;
+export const NAME_KEYWORD_RE = /(?:(?:(?<!\p{L})(?:bienvenid[oa]s?|hola|welcome)|(?<=(?:^|[|.!?¡¿>:\n])[ \t]*)estimad[oa]s?)[\s|,:]*(?:(?:sr|sra|srta)\.?\s+|don\s+|doña\s+)?|(?<!\p{L})(?:raz[oó]n social|contribuyente|nombre completo|nombre|usuario|titular|emisor|receptor)\s*:[\s|]*)/giu;
 export const NAME_AFTER_RE = /[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’.-]+){0,4}/uy;
 export function namesInText(plain: string): { name: string; after: string }[] {
   const out: { name: string; after: string }[] = [];

@@ -13,9 +13,9 @@ type RutFmt = 'dotted-dash' | 'dash' | 'nodash' | 'body' | 'dotted-body';
 interface TextVariant { e: Entry; fmt?: RutFmt }
 
 const MAX_SECRET_IN_REGEX = 4096;
-const B_BEFORE = '(?:(?<![\\p{L}\\p{N}])(?<!\\d[.,])|(?<=%[0-9A-Fa-f]{2}))';
+const B_BEFORE = '(?:(?<![\\p{L}\\p{N}])(?<!\\d[.,])|(?<=%[0-9A-Fa-f]{2})|(?<=\\\\u[0-9a-fA-F]{4})|(?<=\\\\[nrtbf]))';
 const B_AFTER = '(?:(?![\\p{L}\\p{N}])(?![.,]\\d)|(?=%[0-9A-Fa-f]{2}))';
-const S_BEFORE = '(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))';
+const S_BEFORE = '(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\\\u[0-9a-fA-F]{4}))';
 const S_AFTER = '(?:(?![A-Za-z0-9])|(?=%[0-9A-Fa-f]{2}))';
 
 // Chilean national number without the 56 country code: 8 digits (older fixed lines), 9 (today) or 10 (area code + 8).
