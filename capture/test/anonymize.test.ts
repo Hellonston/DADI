@@ -203,3 +203,12 @@ test('universal: a "nombre" in a list of catalog records is a label, not a perso
   for (const n of ['Rosa', 'Fuentes', 'Marta', 'Vidal', 'Rojas', 'Luis', 'Herrera']) assert.ok(!t.includes(n), `person name kept: ${n}`);
   assert.equal(r.report.leakCheck.passed, true);
 });
+
+test('a $ inside a token (analytics cookies, ids) is not an amount', () => {
+  const har = { log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [
+    entry(0, 'GET', 'https://site.example.cl/x', {}, undefined, 200, {}, { mimeType: 'text/html', text: '<p>dt=10$123456789_42h7; Total: $ 1.234.567</p>' }),
+  ] } };
+  const t = anonymize({ har: har as any, actions: [], snapshots: [] }).har.log.entries[0].response.content.text!;
+  assert.ok(t.includes('10$123456789_42h7'));
+  assert.ok(!t.includes('1.234.567'));
+});

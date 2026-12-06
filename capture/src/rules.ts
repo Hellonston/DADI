@@ -101,7 +101,8 @@ export const PHONE_RE = /(?<![\w])(?:\+|%2[Bb])\s?56[\s.\-]{0,2}\(?(?:9|2|[3-7]\
 // National mobile numbers (9 1234 5678): only replaced when the number is already known as a phone.
 export const MOBILE_RE = /(?<![\w+])9[\s.\-]?\d{4}[\s.\-]?\d{4}(?!\d)/g;
 // Amounts with a currency sign: $ 1.234.567, $1234567, $&nbsp;12.000
-export const AMOUNT_RE = /\$(?:\s|&nbsp;|&#160;| )?(\d{1,3}(?:\.\d{3})+|\d{4,})(?:,\d{1,2})?(?!\d)/g;
+// The $ must start a token: "10$1234_abc" inside a cookie or an id is not an amount.
+export const AMOUNT_RE = /(?<![\p{L}\p{N}_$])\$(?:\s|&nbsp;|&#160;|\u00a0)?(\d{1,3}(?:\.\d{3})+|\d{4,})(?:,\d{1,2})?(?![\d_\p{L}])/gu;
 export const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g;
 
 export function entropy(s: string): number {
