@@ -7,6 +7,14 @@ const limit = 2 * 1024 * 1024;
 const mimePattern = {html:/^text\/html(?:\s*;|$)/i,json:/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i};
 const accepted = {html:'text/html',json:'application/json'};
 
+export function publicGetUrl(step, origin, value) {
+  const url = new URL(step.pathInput ? step.path.replace('{route_value}',value) : step.path,origin);
+  if (url.origin !== new URL(origin).origin) throw Error('Public GET path attempts to change origin');
+  for (const [field,source] of Object.entries(step.query ?? {}))
+    url.searchParams.append(field,String('input' in source ? value : source.literal));
+  return url;
+}
+
 export async function readPublic(url, format) {
   if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.hash)
     throw Error('Public GET requires an HTTP URL without credentials or fragments');

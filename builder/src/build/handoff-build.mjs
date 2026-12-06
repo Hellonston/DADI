@@ -1,7 +1,7 @@
 import { buildCatalogRevisions } from './catalog-build.mjs';
 import { documentDigest } from '../verification/evidence.mjs';
 import { projectHtmlTable } from './html-table.mjs';
-import { capturedPublicBody } from './public-http.mjs';
+import { capturedPublicBody, publicGetUrl } from './public-http.mjs';
 
 const part = value => value.replace(/~/g,'~0').replace(/\//g,'~1');
 const primitive = value => ['string','number','boolean'].includes(typeof value);
@@ -18,8 +18,11 @@ function recipe(action, replay, projection, handoff, captures) {
   const mime = action.outcome_evidence.response.mime ?? '';
   const publicFormat = /^text\/html(?:\s*;|$)/i.test(mime) ? 'html' :
     /^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(mime) ? 'json' : null;
+  const queried = Boolean(action.requests?.[0]?.query?.length);
+  const observedQuery = queried && publicFormat && op.steps?.some(step =>
+    step.har_index === action.requests[0].har_index && capturedPublicBody(captures,step.url,publicFormat) !== null);
   const publicRead = !handoff.connection?.login && !handoff.connection?.credential && action.meaning.effect === 'read' &&
-    action.requests?.length === 1 && action.requests[0].method === 'GET' && !action.requests[0].query?.length &&
+    action.requests?.length === 1 && action.requests[0].method === 'GET' && (!queried || observedQuery) &&
     (publicFormat === 'html' || (publicFormat === 'json' && (captures?.length || handoff.connection?.cookies?.length)));
   if (handoff.connection?.login || (!publicRead && handoff.connection?.cookies?.length))
     return fail('Which supported runtime session supplies this action?');
@@ -57,6 +60,7 @@ function recipe(action, replay, projection, handoff, captures) {
     const fields = Object.entries(recorded.fields ?? {});
     if ([...captured.searchParams.keys()].some(key => !Object.hasOwn(recorded.fields ?? {},'query.' + key)))
       return fail('Which binding supplies the captured query of ' + request.ref + '?');
+    const queryEvidence = new Map();
     for (const [wireKey, field] of fields) {
       const target = request.ref + '.' + wireKey;
       const bindings = action.bindings?.filter(binding => binding.target === target);
@@ -82,6 +86,7 @@ function recipe(action, replay, projection, handoff, captures) {
         if (input[b.input] && input[b.input] !== type) return fail(unbound(target));
         input[b.input] = type;
         source = {input:b.input};
+        if (field.location === 'query') queryEvidence.set(field.field,{input:b.input,values:field.values});
       } else if (b.source === 'fixed_rule' && ['constant','button'].includes(field.kind) &&
           primitive(field.sample) && !/^<[^>]+>$/.test(String(field.sample))) {
         source = {literal:field.sample};
@@ -99,15 +104,39 @@ function recipe(action, replay, projection, handoff, captures) {
     }
     if (step.id === effectRef) {
       if (publicRead) {
-        if (captured.search || captured.hash || captured.username || captured.password || step.body ||
+        if (captured.hash || captured.username || captured.password || step.body ||
             (!step.pathInput && path !== captured.pathname))
           return fail('Which standalone public GET needs no session state?');
-        const paths = step.pathInput ? step.pathInput.observed.map(value => path.replace('{route_value}',value)) : [path];
+        if (captured.search || Object.keys(step.query).length) {
+          const wire = [...captured.searchParams.keys()];
+          const candidates = Object.entries(step.query).filter(([,source]) => source.input);
+          if (step.pathInput || candidates.length !== 1 || Object.keys(input).length !== 1 ||
+              wire.length !== Object.keys(step.query).length ||
+              wire.some(key => !Object.hasOwn(step.query,key) ||
+                (!step.query[key].input && step.query[key].literal !== captured.searchParams.get(key))))
+            return fail('Which single caller query input and fixed fields define this standalone public GET?');
+          const [field] = candidates[0];
+          const {input:queryInput,values} = queryEvidence.get(field);
+          const sample = captured.searchParams.get(field);
+          const safe = value => typeof value === 'string' && value.length > 0 && value.length <= 160 && !/[\u0000-\u001f\u007f]/u.test(value);
+          if (!safe(sample) || !Array.isArray(values) || !values.includes(sample))
+            return fail('Which two observed values define the public GET query input?');
+          step.query = Object.fromEntries(wire.map(key => [key,step.query[key]]));
+          if (publicGetUrl(step,url.origin,sample).href !== captured.href)
+            return fail('Which supported wire recipe preserves the captured URL?');
+          const other = values.find(value => safe(value) && value !== sample &&
+            capturedPublicBody(captures,publicGetUrl(step,url.origin,value).href,publicFormat) !== null);
+          if (other === undefined) return fail('Which second captured public GET query value succeeds without session state?');
+          step.queryInput = {input:queryInput,observed:[sample,other]};
+        }
+        const binding = step.pathInput ?? step.queryInput;
         const task = action.meaning.name;
         let table;
-        for (const pathname of paths) {
-          const target = new URL(pathname,url.origin);
-          const body = target.origin === url.origin && capturedPublicBody(captures,target.href,publicFormat);
+        for (const value of binding?.observed ?? [undefined]) {
+          let target;
+          try { target = publicGetUrl(step,url.origin,value); }
+          catch { return fail('Which captured path stays within the approved origin?'); }
+          const body = capturedPublicBody(captures,target.href,publicFormat);
           if (typeof body !== 'string') return fail('Which captured public GETs establish success without cookies or session headers?');
           try {
             if (publicFormat === 'html') table = projectHtmlTable(body,{task,columns:table?.columns});

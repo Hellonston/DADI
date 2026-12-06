@@ -132,6 +132,44 @@ test('verifies and exposes two observed public HTML reads through HTTP and MCP',
   } finally { await upstream.close(); }
 });
 
+test('verifies two exact public query URLs and exposes only the observed caller input', async t => {
+  const queryUrl = value => origin + '/reports?' + new URLSearchParams({mode:'summary',q:value});
+  const cases = ['first','second & last'];
+  const queryAction = {...action,requests:[{...action.requests[0],url:origin+'/reports',query:['mode','q']}],bindings:[
+    {target:'req.1.query.q',source:'caller',input:'q',type:'string'},
+    {target:'req.1.query.mode',source:'fixed_rule'},action.bindings[1]]};
+  const queryReplay = structuredClone(replay);
+  Object.assign(queryReplay.operations.act_1.steps[0],{url:queryUrl(cases[0]),path_template:'/reports',fields:{
+    'query.q':{location:'query',field:'q',sample:cases[0],values:cases},
+    'query.mode':{location:'query',field:'mode',kind:'constant',sample:'summary',values:['summary']}
+  }});
+  const entry = (i,value,headers) => {
+    const item = capture('2025',value,headers);
+    item.request.url = queryUrl(cases[i]);
+    return item;
+  };
+  const entries = [entry(0,10),entry(1,20)];
+  const previousFetch = globalThis.fetch, called = [];
+  t.mock.method(globalThis,'fetch',(url,init) => {
+    if (new URL(url?.url ?? url).origin !== origin) return previousFetch(url,init);
+    called.push(String(url));
+    const body = entries.find(item => item.request.url === String(url))?.response.content.text;
+    return Promise.resolve(new Response(body,{status:body ? 200 : 404,headers:{'content-type':'text/html'}}));
+  });
+  const run = override => verifyPublicTable({handoff,replay:queryReplay,action:queryAction,archive:entries,captureEntries:entries,
+    origin,name:'read_reports',inputName:'term',...override});
+  assert.match((await run({captureEntries:[entries[0],entry(1,20,[{name:'Cookie'}])]})).result.question,
+    /second captured public GET query value/);
+  assert.match((await run({archive:[entries[0],entry(1,10)]})).result.question,/distinguishes the two inputs/);
+  assert.deepEqual(called,[]);
+  const {result} = await run();
+  assert.equal(result.decision,'verified',JSON.stringify(result));
+  assert.deepEqual(result.checks.map(({surface}) => surface),['http','mcp','http','mcp']);
+  assert.deepEqual(result.entry.operation.inputSchema.parse({term:cases[1]}),{term:cases[1]});
+  assert.equal(result.entry.operation.inputSchema.safeParse({term:'unobserved'}).success,false);
+  assert.deepEqual(called,cases.map(queryUrl));
+});
+
 test('paces repeated requests, stops on blocks and challenges, and does not follow redirects', async () => {
   for (const status of [403,429,200,302]) {
     const app = express(), starts = [];

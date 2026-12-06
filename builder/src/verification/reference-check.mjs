@@ -67,10 +67,11 @@ export function referenceGap(reference, request, mappedEffect) {
       outputs.some(([field, definition]) => !Object.hasOwn(expected, field) || !resultMatches(request,expected[field],definition))))
       return 'Which two-input references use the same declared input and result schemas?';
     const unverified = fields.filter(field => {
-      const paths = request.steps.filter(step => step.pathInput?.input === field).map(step => step.pathInput.observed);
-      const bound = paths.length || request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
+      const observed = request.steps.map(step => step.pathInput ?? step.queryInput)
+        .filter(binding => binding?.input === field).map(binding => binding.observed);
+      const bound = observed.length || request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
         .some(source => source.input === field));
-      return !bound || !variesIndependently(cases, fields, field, paths);
+      return !bound || !variesIndependently(cases, fields, field, observed);
     });
     if (unverified.length)
       return 'Which independent read cases vary each unverified input and change the result: ' + unverified.join(', ') + '?';

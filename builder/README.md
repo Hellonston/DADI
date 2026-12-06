@@ -71,10 +71,12 @@ For a parameterized read, the reference owner must provide two cases per public 
 
 For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators.
 
-Standalone, queryless public reads can use the stateless GET runtime. The
+Standalone public reads can use the stateless GET runtime. The
 builder must find a successful same-origin request without cookies, credentials,
-or session headers in the HAR for every exposed route value. The runtime only
-accepts those route values, sends no credentials, follows no redirects, spaces
+or session headers in the HAR for every exposed value. For a query parameter,
+the recipe admits two observed values for one caller-bound key; all other query
+keys must have fixed captured values, and both full URLs must match the HAR.
+The runtime only accepts the observed values, sends no credentials, follows no redirects, spaces
 requests by at least a second, and stops on 401, 403, 429, or a detected challenge.
 An optional supplemental HAR can provide additional cookie-free observations:
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { projectHtmlTable } from './html-table.mjs';
-import { readPublic } from './public-http.mjs';
+import { publicGetUrl, readPublic } from './public-http.mjs';
 
 const blockedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 const fieldName = z.string().min(1).refine(
@@ -24,6 +24,7 @@ const stepSchema = z.strictObject({
   method: z.enum(['GET', 'POST']),
   path: fieldName,
   pathInput: z.strictObject({input:fieldName, observed:z.array(routeValue).min(2)}).optional(),
+  queryInput: z.strictObject({input:fieldName, observed:z.array(z.string().min(1).max(160)).length(2)}).optional(),
   query: z.record(fieldName, sourceSchema).optional(),
   encoding: z.enum(['form','json']).optional(),
   body: z.record(fieldName, sourceSchema).optional(),
@@ -96,10 +97,19 @@ function validateContract(contract) {
   const input = contract.input;
   const steps = new Map();
   if (contract.session === 'public_get' && (
-      contract.steps.length !== 1 || contract.steps[0].method !== 'GET' ||
-      Object.keys(contract.steps[0].query ?? {}).length))
-    throw new TypeError('Public HTTP requires a standalone GET with no query bindings');
+      contract.steps.length !== 1 || contract.steps[0].method !== 'GET'))
+    throw new TypeError('Public HTTP requires a standalone GET');
   for (const step of contract.steps) {
+    if (step.queryInput || (contract.session === 'public_get' && Object.keys(step.query ?? {}).length)) {
+      const binding = step.queryInput;
+      const sources = Object.values(step.query ?? {});
+      if (contract.session !== 'public_get' || !binding || step.pathInput ||
+          !Object.hasOwn(input,binding.input) || input[binding.input] !== 'string' || Object.keys(input).length !== 1 ||
+          binding.observed[0] === binding.observed[1] ||
+          sources.filter(source => source.input === binding.input).length !== 1 ||
+          sources.some(source => source.input !== binding.input && typeof source.literal !== 'string'))
+        throw new TypeError('Invalid observed public GET query input');
+    }
     if (step.htmlTable ? (contract.session !== 'public_get' || step.outputs.rows !== 'table_rows' ||
         Object.keys(step.outputs).length !== 1 || new Set(step.htmlTable.columns).size !== step.htmlTable.columns.length)
       : Object.values(step.outputs).includes('table_rows')) throw new TypeError('Invalid HTML table schema');
@@ -214,8 +224,10 @@ export function compileOperation(candidate) {
   const contract = parseContract(candidate);
   const contextTypes = validateContract(contract);
   const inputShape = Object.fromEntries(Object.entries(contract.input).map(([field, type]) => [field, schemaFor(type)]));
-  for (const step of contract.steps) if (step.pathInput) inputShape[step.pathInput.input] = contract.session === 'public_get' ?
-    z.enum(step.pathInput.observed) : routeValue;
+  for (const step of contract.steps) {
+    const binding = step.pathInput ?? step.queryInput;
+    if (binding) inputShape[binding.input] = contract.session === 'public_get' ? z.enum(binding.observed) : routeValue;
+  }
   const outputShape = Object.fromEntries(Object.entries(contract.output).map(([field, output]) => [field,
     output.type === 'table_rows' ? z.array(z.strictObject(Object.fromEntries(
       contract.steps.find(step => step.id === output.from.previous?.[0]).htmlTable.columns.map(name => [name,z.string()])
@@ -232,15 +244,17 @@ export function compileOperation(candidate) {
     let wrote = false;
 
     for (const step of contract.steps) {
-      const path = step.pathInput ? step.path.replace(routeSlot, input[step.pathInput.input]) : step.path;
-      const url = new URL(path, origin);
-      if (url.origin !== origin) throw new Error('step ' + step.id + ' path attempts to change origin');
       if (contract.session === 'public_get') {
+        const binding = step.pathInput ?? step.queryInput;
+        const url = publicGetUrl(step,origin,binding && input[binding.input]);
         const {text} = await readPublic(url,step.htmlTable ? 'html' : 'json');
         completed.set(step.id,step.htmlTable ? {rows:projectHtmlTable(text,step.htmlTable).rows} :
           await responseProjection({json:() => JSON.parse(text)},step));
         continue;
       }
+      const path = step.pathInput ? step.path.replace(routeSlot, input[step.pathInput.input]) : step.path;
+      const url = new URL(path, origin);
+      if (url.origin !== origin) throw new Error('step ' + step.id + ' path attempts to change origin');
       for (const [wireField, source] of Object.entries(step.query ?? {})) {
         const value = resolveSource(source, input, context, completed, now);
         url.searchParams.append(wireField, String(value));

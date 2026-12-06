@@ -5,7 +5,7 @@ import { buildRevision } from '../build/build.mjs';
 import { compileOperation } from '../build/compiler.mjs';
 import { handoffPacket } from '../build/handoff-build.mjs';
 import { pageHeadings, projectHtmlTable } from '../build/html-table.mjs';
-import { capturedReadBodies, readPublic } from '../build/public-http.mjs';
+import { capturedReadBodies, publicGetUrl, readPublic } from '../build/public-http.mjs';
 import { documentDigest, evidenceSnapshot } from './evidence.mjs';
 import { decideNames } from './names.mjs';
 
@@ -24,7 +24,7 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
     return failed('Which operator-approved HTTPS origin matches the handoff?');
   const packet = handoffPacket(handoff,replay,action,null,captureEntries);
   if (packet.question) return failed(packet.question);
-  const step = packet.request.steps[0], binding = step?.pathInput;
+  const step = packet.request.steps[0], binding = step?.pathInput ?? step?.queryInput;
   if (packet.effect !== 'read' || packet.request.session !== 'public_get' || !step.htmlTable ||
       binding?.observed.length !== 2 || Object.keys(packet.request.input).length !== 1)
     return failed('Which two observed sibling values define this standalone public HTML GET?');
@@ -33,7 +33,7 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
 
   const archived = [];
   for (const value of binding.observed) {
-    const url = new URL(step.path.replace('{route_value}',value),base);
+    const url = publicGetUrl(step,base,value);
     if (url.origin !== base.origin) return failed('Which captured path stays within the approved origin?');
     let expected, headings = [];
     for (const body of capturedReadBodies(archive,url.href,'html')) {
@@ -98,6 +98,7 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
       ['constructor','prototype'].includes(inputName)) return failed('Which reviewed tool and input names describe this action?');
   delete packet.request.input[binding.input];
   packet.request.input[inputName] = 'string';
+  if (step.queryInput) Object.values(step.query).find(source => source.input === binding.input).input = inputName;
   binding.input = inputName;
   const receipts = live.map(({html,...receipt}) => receipt);
   packet.evidence.live = documentDigest(receipts);
@@ -120,8 +121,12 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
     loadReference:() => ({...key,cases,effect:'read',open:() => {
       const app = express();
       app.get(cases[0].observation.path,(_req,res) => res.json(state));
-      for (const item of live) app.get(new URL(item.url).pathname,(_req,res) =>
-        res.status(item.status).type('html').send(item.html));
+      const fixtures = new Map(live.map(item => [new URL(item.url).href,item]));
+      app.use((req,res) => {
+        const item = fixtures.get(new URL(req.originalUrl,base).href);
+        if (req.method !== 'GET' || !item) return res.sendStatus(404);
+        res.status(item.status).type('html').send(item.html);
+      });
       return listen(app);
     }})
   });
