@@ -145,7 +145,8 @@ def build_action(name, act, op_key, rep, reads, providers):
             "headers": sorted(st.get("headers") or {}),
             "template": "replay.json" + ptr("operations", op_key, "steps", ri),
             "example": "mapping.json" + ptr("actions", name, "steps", m_idx.get(st.get("har_index"), i)),
-            "har_index": st.get("har_index"), "recorded_status": st.get("status")})
+            "har_index": st.get("har_index"), "recorded_status": st.get("status"),
+            **({"trigger": st["trigger"]} if st.get("trigger") else {})})
         if st.get("status") and st["status"] >= 400:
             gaps.append(f"{ref} failed while mapping (HTTP {st['status']}): the recorded example is an error")
         for key, f in (st.get("fields") or {}).items():
@@ -297,8 +298,8 @@ def build(mapping, replay):
         if act.get("variant_of"):
             main = (mapping.get("actions") or {}).get(act["variant_of"]) or {}
             gaps.append(f"labeled with the same business action as {main.get('action_id') or act['variant_of']} "
-                        f"(\"{act['variant_of']}\") but reaches routes that action does not carry: kept apart so no critical "
-                        "route is lost; confirm whether it is its own business action or another way to do that one")
+                        f"(\"{act['variant_of']}\") but uses a route or write request shape that action does not carry: "
+                        "confirm whether it is its own business action or another way to do that one")
         kinds = [r["purpose"] for r in requests]
         actions_out.append({
             "action_id": aid, "revision": act.get("revision"), "status": "partial" if gaps else "complete", "gaps": gaps,

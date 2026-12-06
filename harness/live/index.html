@@ -3,226 +3,381 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark">
 <title>DADI: llamada en vivo</title>
 <style>
+  /* Visual system of the approved mockup (reports/ui/apple.html): a FaceTime/Siri-style call in
+     iOS dark mode. Two panels of dark "material" over black, the system font, and the iOS dark
+     system colours, each with one meaning: blue = the agent and what it did, orange = a write
+     waiting for the user's yes, green = a change verified in the portal, red = failure or hang-up.
+     Nothing is loaded from the network, so the page works offline. */
   :root {
-    --canvas: #fdfcfc; --band: #f5f3f1; --stone: #ebe8e4;
-    --ink: #000; --graphite: #44403b; --smoke: #777169; --ash: #a59f97;
-    /* Color only where it means something: agent voice, legacy system, MCP tools, verified change, failure, a write waiting for the user's yes. */
-    --spark: #0447ff; --spark-soft: rgba(4, 71, 255, .09);
-    --ember: #ff4704; --ember-ink: #b93a06; --ember-soft: rgba(255, 71, 4, .1);
-    --mcp: #0e8a7e; --mcp-soft: rgba(14, 138, 126, .1);
-    --ok: #138a4b; --ok-soft: rgba(19, 138, 75, .13);
-    --amber: #b7791f; --amber-ink: #8a5a0b; --amber-soft: rgba(217, 149, 22, .18);
-    --fail: #d92d20; --fail-ink: #a32118; --fail-soft: rgba(217, 45, 32, .09);
-    --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-    --ease: cubic-bezier(.2, .7, .2, 1);
+    --elev: rgba(28,28,30,.72); --well: #1C1C1E; --bubble: #2C2C2E;
+    --fill: rgba(118,118,128,.24); --fill-2: rgba(118,118,128,.18);
+    --label: #fff; --sec: rgba(235,235,245,.6); --ter: rgba(235,235,245,.3); --sep: rgba(84,84,88,.55);
+    --blue: #0A84FF; --green: #30D158; --orange: #FF9F0A; --red: #FF453A;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --ease: cubic-bezier(.2,.8,.2,1);
+    --drawer-w: clamp(380px, 34vw, 560px);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body {
-    margin: 0; background: var(--canvas); color: var(--ink);
-    font: 400 15px/1.45 var(--sans); letter-spacing: .01em; -webkit-font-smoothing: antialiased;
-    display: flex; flex-direction: column; height: 100dvh;
+  /* Black on the root only: a background on body would paint over the glow behind it. */
+  html { background: #000; }
+  body { margin: 0; min-height: 100dvh; font: 400 15px var(--sans); color: var(--label); -webkit-font-smoothing: antialiased; }
+  /* The glow is fixed to the window, not to the page: on a phone the page scrolls (the timeline
+     sits below the call) and the panels must keep something to blur. */
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+                 background: radial-gradient(900px 520px at 38% -10%, rgba(10,132,255,.20), transparent 70%),
+                             radial-gradient(700px 500px at 90% 110%, rgba(94,92,230,.14), transparent 70%); }
+  ::selection { background: rgba(10,132,255,.45); }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* The stage is a size container so the layout answers to the room it really has: opening the
+     technical drawer narrows it exactly like a smaller window does. */
+  .stage { container: stage / inline-size; transition: padding-right .28s var(--ease); }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 21vw, 400px); gap: 20px;
+          max-width: clamp(1280px, 84vw, 1560px); margin: 0 auto; padding: 32px 40px; height: 100dvh; min-height: 620px; }
+  .panel { position: relative; min-width: 0; min-height: 0; border-radius: 28px; background: var(--elev);
+           -webkit-backdrop-filter: blur(40px) saturate(1.6); backdrop-filter: blur(40px) saturate(1.6);
+           box-shadow: inset 0 0 0 .5px rgba(255,255,255,.12), 0 20px 60px rgba(0,0,0,.5); }
+
+  /* ---------- left panel: the call ---------- */
+  .call { container: call / inline-size; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Testing tools, deliberately quiet: a caller never needs them, a tester finds them at once. */
+  .tools { position: absolute; z-index: 2; top: 16px; right: 16px; display: flex; gap: 4px; }
+  .icon-btn { position: relative; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+              background: transparent; color: rgba(235,235,245,.42); cursor: pointer; transition: background-color .15s, color .15s; }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .icon-btn:hover:not(:disabled), .icon-btn[aria-expanded="true"] { background: var(--fill); color: var(--label); }
+  .icon-btn:disabled { opacity: .4; cursor: default; }
+  .icon-btn::after { content: attr(data-tip); position: absolute; top: calc(100% + 8px); right: 0; padding: 6px 10px; border-radius: 9px;
+                     background: rgba(58,58,60,.96); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.14), 0 8px 24px rgba(0,0,0,.4);
+                     font: 400 12px/1.2 var(--sans); color: var(--label); white-space: nowrap; pointer-events: none;
+                     opacity: 0; transform: translateY(-2px); transition: opacity .12s, transform .12s; }
+  .icon-btn:hover::after, .icon-btn:focus-visible::after { opacity: 1; transform: none; }
+  .icon-btn:hover::after { transition-delay: .35s; }
+
+  .hero { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 30px 0 18px; }
+  /* The orb is plain DOM so its look stays here; app.js only moves it. --orb-scale and --orb-level
+     come from the voice that currently holds the floor (see the orb section in app.js). */
+  .orb { position: relative; width: 112px; height: 112px; transform: scale(var(--orb-scale, 1));
+         filter: brightness(calc(1 + var(--orb-level, 0) * .3)); transition: opacity .6s var(--ease); }
+  .orb i { position: absolute; inset: 0; border-radius: 50%; filter: blur(10px); mix-blend-mode: screen; will-change: transform; }
+  .orb i:nth-child(1) { background: radial-gradient(circle at 35% 40%, #0A84FF, transparent 62%); transform: translate(-6px,-4px) scale(1.02); }
+  .orb i:nth-child(2) { background: radial-gradient(circle at 65% 45%, #64D2FF, transparent 60%); transform: translate(7px,2px); }
+  .orb i:nth-child(3) { background: radial-gradient(circle at 50% 70%, #5E5CE6, transparent 62%); transform: translate(0,7px); }
+  .orb b { position: absolute; inset: 18px; border-radius: 50%; filter: blur(2px);
+           background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.95), rgba(255,255,255,.35) 30%, rgba(10,132,255,0) 70%);
+           opacity: calc(.88 + var(--orb-level, 0) * .12); transform: scale(calc(1 + var(--orb-level, 0) * .2)); }
+  .orb::after { content: ""; position: absolute; inset: -26px; z-index: -1; border-radius: 50%; filter: blur(16px);
+                background: radial-gradient(circle, rgba(10,132,255,.35), transparent 65%);
+                opacity: calc(.8 + var(--orb-level, 0) * .2); transform: scale(calc(1 + var(--orb-level, 0) * .35)); }
+  /* No call, no voice: the orb steps back instead of glowing at an empty room. */
+  #voice[data-call="off"] .orb { opacity: .5; }
+  .name { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+  .state { margin: 0; font-size: 15px; color: var(--sec); font-variant-numeric: tabular-nums; }
+  #voice[data-status="error"] .state { color: var(--red); }
+
+  /* The fade at the top replaces a hard clip line where old bubbles scroll under the orb. */
+  .msgs { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px;
+          padding: 8px 40px 16px; scrollbar-width: none;
+          -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18px); mask-image: linear-gradient(to bottom, transparent, #000 18px); }
+  .msgs::-webkit-scrollbar { display: none; }
+  .msgs:focus-visible { outline-offset: -6px; }
+  .greeting { margin: auto; max-width: 34ch; text-align: center; text-wrap: balance; font-size: 15px; line-height: 1.45; color: var(--sec); }
+  /* First thing of every call, so its auto margin is what keeps the bubbles at the bottom.
+     (`justify-content: flex-end` would do it too, but then the overflow cannot be scrolled.) */
+  .time { flex: none; margin-top: auto; align-self: center; padding: 6px 0; font-size: 12px; color: var(--ter); }
+  .turn { flex: none; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+  .turn.is-user { align-items: flex-end; }
+  /* A change of speaker gets the wider gap of the mockup; consecutive bubbles stay close. */
+  .turn.is-user + .turn.is-agent, .turn.is-agent + .turn.is-user { margin-top: 18px; }
+  .m { margin: 0; max-width: 70%; padding: 11px 16px; border-radius: 20px; background: var(--bubble);
+       font-size: 18px; line-height: 1.38; letter-spacing: -.01em; overflow-wrap: anywhere; animation: msg-in .18s var(--ease) both; }
+  .turn.is-user .m { background: var(--blue); }
+  .m.is-live .txt::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: -.18em; border-radius: 1px;
+                           background: rgba(255,255,255,.7); animation: caret 1s steps(2, jump-none) infinite; }
+  /* "Escuchando…", "Transcribiendo…" and a reply cut before its first word are not speech. */
+  .m.is-pending { color: rgba(255,255,255,.62); }
+  /* A reply the user talked over: what was shown may not all have been heard, so it steps back. */
+  .m.is-cut { opacity: .55; }
+  .m.is-cut:not(.is-pending) .txt::after { content: " —"; display: inline; width: auto; height: auto; margin: 0; background: none; animation: none; }
+  /* Under a bubble, like iMessage's "Entregado": a footnote, not a message. */
+  .note { margin: 4px 6px 0; display: flex; flex-wrap: wrap; gap: 0 5px; font-size: 12px; color: var(--ter); }
+  .note span + span::before { content: "· "; }
+  .note .is-cut { color: var(--orange); }
+
+  .bar { flex: none; display: flex; align-items: center; gap: 14px; padding: 16px 40px 30px; }
+  /* One button for both ends of the call: green handset to start, red hang-up while it runs. */
+  .hang { flex: none; width: 62px; height: 62px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+          background: var(--green); color: #fff; cursor: pointer; transition: background-color .25s, transform .15s var(--ease); }
+  .hang svg { width: 26px; height: 26px; transform: rotate(-135deg); transition: transform .32s var(--ease); }
+  #voice[data-call="on"] .hang { background: var(--red); }
+  #voice[data-call="on"] .hang svg { transform: none; }
+  .hang:active:not(:disabled) { transform: scale(.95); }
+  .hang:disabled { background: var(--fill); color: var(--ter); cursor: default; }
+  .hang:focus-visible { outline-color: #fff; outline-offset: 3px; }
+  .hint { flex: 1; min-width: 0; height: 62px; display: flex; align-items: center; gap: 16px; padding: 0 24px; border-radius: 999px;
+          background: var(--fill-2); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.08); font-size: 15px; line-height: 1.25; color: var(--sec); }
+  .meter { flex: none; height: 20px; display: flex; align-items: center; gap: 3px; }
+  .meter i { width: 3px; height: 3px; border-radius: 2px; background: var(--ter); transition: height .09s linear, background-color .2s; }
+  #voice[data-call="on"] .meter i { background: var(--blue); }
+
+  /* ---------- right panel: what the agent did ---------- */
+  .tl { display: flex; flex-direction: column; padding: 26px 26px 24px; }
+  .tl h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+  .tl .sub { margin: 4px 0 8px; font-size: 14px; color: var(--sec); }
+  /* The padding (taken back by the margin) is room for the orange ripple, which the scroll box
+     would otherwise clip at the first node and at the left edge. */
+  .tl-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -14px; padding: 14px; scrollbar-width: thin; scrollbar-color: var(--fill) transparent; }
+  .tl-empty { margin: 0; max-width: 30ch; font-size: 14px; line-height: 1.45; color: var(--ter); }
+  .steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 22px; }
+  .s { position: relative; animation: step-in .32s var(--ease) both; }
+  /* Blue line from this node to the next one. The last step has none: nothing follows it yet. */
+  .s:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 28px; width: 2px; height: calc(100% - 6px); background: var(--blue);
+                                transform-origin: top; animation: line-in .3s ease-out both; }
+  /* The whole step is the button: the technical detail must stay one click away. */
+  .s-h { position: relative; width: 100%; display: flex; gap: 14px; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer;
+         font: inherit; color: inherit; text-align: left; }
+  .s-h:focus-visible { outline-offset: 5px; }
+  .dot { position: relative; z-index: 1; flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
+         background: var(--well); color: #fff; transition: background-color .25s, box-shadow .25s; }
+  .dot svg { grid-area: 1 / 1; width: 14px; height: 14px; display: none; }
+  .dot i { grid-area: 1 / 1; display: none; width: 8px; height: 8px; border-radius: 50%; }
+  /* running: a ring with a turning arc */
+  .s[data-s="run"] .dot { box-shadow: inset 0 0 0 2px rgba(10,132,255,.28); }
+  .s[data-s="run"] .dot::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--blue);
+                                  animation: spin .8s linear infinite; }
+  /* done / saved: filled, and the check draws itself in so the change of state is seen */
+  .s[data-s="done"] .dot { background: var(--blue); }
+  .s[data-s="saved"] .dot { background: var(--green); color: #000; }
+  .s[data-s="done"] .i-check, .s[data-s="saved"] .i-check { display: block; }
+  .i-check path { stroke-dasharray: 1; animation: draw .34s ease-out .1s both; }
+  /* waiting for the user's yes: the one node that keeps moving, because the call is stopped on it */
+  .s[data-s="wait"] .dot { box-shadow: inset 0 0 0 2px var(--orange), 0 0 0 6px rgba(255,159,10,.15); }
+  .s[data-s="wait"] .dot i { display: block; background: var(--orange); }
+  .s[data-s="wait"] .dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 6px rgba(255,159,10,.28);
+                                  animation: ripple 1.8s ease-out infinite; }
+  .s[data-s="fail"] .dot { background: var(--red); }
+  .s[data-s="fail"] .i-cross { display: block; }
+  /* never confirmed or never answered: neither done nor failed, so it gets no colour */
+  .s[data-s="skip"] .dot { box-shadow: inset 0 0 0 2px var(--ter); }
+  .s[data-s="skip"] .dot i { display: block; width: 8px; height: 2px; border-radius: 1px; background: var(--ter); }
+  .st { flex: 1; min-width: 0; padding-right: 22px; }
+  .st b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .st > span { display: block; margin-top: 2px; font-size: 14px; line-height: 1.35; color: var(--sec); overflow-wrap: anywhere; }
+  .st em { display: block; margin-top: 4px; font-style: normal; font-size: 13px; color: var(--ter); font-variant-numeric: tabular-nums; }
+  .st em:empty { display: none; }
+  .s[data-s="wait"] .st > span { color: var(--orange); }
+  .s[data-s="fail"] .st > span { color: var(--red); }
+  .s-cv { position: absolute; top: 5px; right: 0; width: 14px; height: 14px; color: var(--ter); opacity: 0; transition: opacity .15s, transform .2s var(--ease); }
+  .s-h:hover .s-cv, .s-h:focus-visible .s-cv, .s-h[aria-expanded="true"] .s-cv { opacity: 1; }
+  .s-h[aria-expanded="true"] .s-cv { transform: rotate(90deg); }
+
+  /* Technical detail of one call, closed by default. Monospace because it is literal data. */
+  .sd { margin: 10px 0 0 42px; display: grid; gap: 10px; min-width: 0; }
+  .sd > div { min-width: 0; }
+  .d-k { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 4px; font-size: 12px; color: var(--sec); }
+  .d-k b { margin-left: auto; font: 400 11px var(--mono); color: var(--ter); white-space: nowrap; }
+  .d-row { display: flex; align-items: baseline; gap: 8px; padding: 1px 0; font-size: 12px; overflow-wrap: anywhere; }
+  .d-row code { min-width: 0; font: 400 12px var(--mono); color: var(--label); }
+  .pill { flex: none; font: 400 11px var(--mono); color: var(--sec); }
+  .pill.is-w { color: var(--orange); }
+  .pill.is-bad { color: var(--red); }
+  .pre { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgba(0,0,0,.28); font: 400 11.5px/1.55 var(--mono); color: var(--sec);
+         white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--fill) transparent; }
+  .link { margin-top: 6px; padding: 0; border: 0; background: none; cursor: pointer; font: 400 12px var(--sans); color: var(--blue); }
+
+  /* Proof that a write reached the portal: the row read back from the system itself, not from the
+     tool's answer. Green is used nowhere else at this size, so it reads as the verdict. */
+  .proofs { flex: none; display: grid; gap: 10px; }
+  .proofs:not(:empty) { margin-top: 16px; }
+  .proof { padding: 16px; border-radius: 18px; background: rgba(48,209,88,.12); box-shadow: inset 0 0 0 .5px rgba(48,209,88,.35);
+           animation: proof-in .42s var(--ease) both; }
+  .proof > b { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--green); }
+  .proof > b svg { flex: none; width: 18px; height: 18px; }
+  .proof .row { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(0,0,0,.25);
+                font-size: 15px; animation: msg-in .3s var(--ease) both; }
+  .proof > b + .row { margin-top: 12px; }
+  .proof .row span:first-child { flex: none; color: var(--sec); }
+  .proof .row span:last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+  .proof small { display: block; margin-top: 10px; font-size: 13px; color: var(--sec); }
+  .proof.is-bad { background: rgba(255,69,58,.12); box-shadow: inset 0 0 0 .5px rgba(255,69,58,.4); }
+  .proof.is-bad > b { color: var(--red); }
+
+  /* ---------- errors ---------- */
+  /* Floats over the stage instead of pushing the panels down: their height is fixed by the
+     window and must not jump while a call is running. */
+  .alert { position: fixed; z-index: 30; top: 16px; left: 50%; transform: translateX(-50%); width: min(600px, calc(100vw - 24px));
+           display: flex; align-items: flex-start; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 18px;
+           background: rgba(44,44,46,.94); -webkit-backdrop-filter: blur(40px) saturate(1.6); backdrop-filter: blur(40px) saturate(1.6);
+           box-shadow: inset 0 0 0 .5px rgba(255,69,58,.55), 0 20px 60px rgba(0,0,0,.6); font-size: 14px; line-height: 1.4; }
+  .alert-mark { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--red); }
+  .alert-body { flex: 1; min-width: 0; }
+  .alert-detail { display: block; margin-top: 2px; font: 400 12px/1.4 var(--mono); color: var(--sec); overflow-wrap: anywhere; }
+  .alert button, .drawer .ghost { flex: none; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label);
+                                  font: 500 12px var(--sans); cursor: pointer; transition: background-color .15s; }
+  .alert button:hover, .drawer .ghost:hover { background: rgba(118,118,128,.36); }
+
+  /* ---------- technical drawer ---------- */
+  /* Everything that is not the call: the portal tables, the raw events, the log path. It is an
+     inspector sheet in the same material, so it reads as "under the hood" of the same product. */
+  .drawer { position: fixed; z-index: 15; top: 12px; right: 12px; bottom: 12px; width: var(--drawer-w); display: flex; flex-direction: column; overflow: hidden;
+            border-radius: 28px; background: rgba(28,28,30,.86); -webkit-backdrop-filter: blur(40px) saturate(1.6); backdrop-filter: blur(40px) saturate(1.6);
+            box-shadow: inset 0 0 0 .5px rgba(255,255,255,.14), 0 20px 60px rgba(0,0,0,.6); font-size: 13px; line-height: 1.45; animation: drawer-in .28s var(--ease) both; }
+  .drawer-h { flex: none; display: flex; align-items: center; gap: 12px; padding: 18px 20px 14px; border-bottom: .5px solid var(--sep); }
+  .drawer h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+  .drawer h3 { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 13px; font-weight: 600; }
+  .drawer .count { font: 400 11px var(--mono); color: var(--ter); }
+  .drawer .ghost { margin-left: auto; }
+  .drawer-file { flex: none; padding: 10px 20px; border-bottom: .5px solid var(--sep); font: 400 11px/1.5 var(--mono); color: var(--sec); overflow-wrap: anywhere; }
+  .drawer-file b { font-weight: 400; color: var(--label); user-select: all; }
+  .drawer-portal { flex: 0 1 auto; max-height: 46%; overflow: auto; padding: 14px 20px 6px; border-bottom: .5px solid var(--sep); }
+  .drawer-portal p { margin: 0 0 10px; font-size: 12px; color: var(--sec); }
+  .drawer table { width: 100%; border-collapse: collapse; margin: 4px 0 14px; font-size: 12px; }
+  .drawer th { text-align: left; font-weight: 400; font-size: 11px; color: var(--sec); padding: 5px 10px 5px 0; border-bottom: .5px solid var(--sep); }
+  .drawer td { padding: 6px 10px 6px 0; border-bottom: .5px solid rgba(84,84,88,.3); vertical-align: top; overflow-wrap: anywhere; }
+  .drawer td.id, .drawer td.n { font: 400 11px/1.6 var(--mono); white-space: nowrap; }
+  .drawer td .sub { margin-left: 6px; font: 400 10px var(--mono); color: var(--ter); }
+  .drawer td.none { color: var(--ter); }
+  .drawer tr.changed td { animation: flash 3.2s ease-out; }
+  .drawer-raw { flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; }
+  .drawer-raw-h { flex: none; display: flex; align-items: center; padding: 12px 20px 8px; }
+  #raw-log { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 16px; font: 400 11px/1.6 var(--mono); }
+  .raw-line { display: grid; grid-template-columns: 52px 128px minmax(0, 1fr); gap: 10px; cursor: pointer; }
+  .raw-line .t { color: var(--ter); }
+  .raw-line.err .ty { color: var(--red); }
+  .raw-line .p { color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .raw-line.open .p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--label); }
+
+  @keyframes msg-in { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes caret { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes step-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes line-in { from { transform: scaleY(0); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes ripple { from { transform: scale(.9); opacity: 1; } 75%, to { transform: scale(1.38); opacity: 0; } }
+  @keyframes proof-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+  @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
+  @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } }
+  @keyframes flash { 0%, 35% { background: rgba(48,209,88,.28); } 100% { background: transparent; } }
+
+  /* ---------- responsive ---------- */
+  /* With room to spare the panels move aside instead of hiding under the drawer. */
+  @media (min-width: 1000px) { body.drawer-open .stage { padding-right: calc(var(--drawer-w) + 12px); } }
+  @media (max-width: 999px) {
+    .drawer { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 74dvh; border-radius: 28px 28px 0 0; animation-name: sheet-in; }
   }
-  body > * { flex: none; }
-  h1, h2, h3, p { margin: 0; }
-  button, input { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid var(--spark); outline-offset: 2px; }
-  .mono, .tag, .toolref, pre, .bytes, .call-name, .call-time, td.id, td.n { font-family: var(--mono); letter-spacing: 0; }
-
-  /* Top bar */
-  .bar { display: grid; grid-template-columns: minmax(260px, 1fr) auto auto; align-items: center; gap: 16px 40px; padding: 20px 28px 18px; border-bottom: 1px solid var(--stone); }
-  .bar h1 { font-size: 30px; font-weight: 300; letter-spacing: -.028em; line-height: 1.1; }
-  .hint { margin-top: 6px; font-size: 13px; color: var(--smoke); max-width: 62ch; }
-  /* Fixed width: the label changes many times per call and must not push the meter around. */
-  .state { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; width: 300px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ash); flex: none; transition: background 220ms var(--ease); }
-  .dot[data-status="connecting"] { animation: breathe 1.2s var(--ease) infinite alternate; }
-  .dot[data-status="ready"] { background: var(--ink); }
-  .dot[data-status="listening"] { background: var(--ink); animation: ring-ink 1.4s var(--ease) infinite; }
-  .dot[data-status="thinking"] { background: var(--ember); animation: breathe .8s var(--ease) infinite alternate; }
-  .dot[data-status="speaking"] { background: var(--spark); animation: ring-spark 1.4s var(--ease) infinite; }
-  .dot[data-status="error"] { background: var(--fail); }
-  @keyframes breathe { from { opacity: 1; } to { opacity: .35; } }
-  @keyframes ring-ink { from { box-shadow: 0 0 0 0 rgba(0, 0, 0, .28); } to { box-shadow: 0 0 0 7px rgba(0, 0, 0, 0); } }
-  @keyframes ring-spark { from { box-shadow: 0 0 0 0 rgba(4, 71, 255, .4); } to { box-shadow: 0 0 0 7px rgba(4, 71, 255, 0); } }
-  .meter { display: flex; align-items: center; gap: 2px; margin-left: auto; padding-left: 14px; }
-  .meter i { width: 3px; height: 14px; border-radius: 2px; background: var(--stone); transition: background 90ms linear; }
-  .meter i.on { background: var(--ink); }
-  .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-
-  .pill { height: 38px; padding: 0 18px; border-radius: 9999px; border: 1px solid var(--stone); background: var(--canvas); font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 180ms var(--ease), border-color 180ms var(--ease); }
-  .pill:hover { background: var(--band); }
-  .pill:disabled { color: var(--ash); cursor: default; background: var(--canvas); }
-  .pill.primary { background: var(--ink); border-color: var(--ink); color: var(--canvas); min-width: 148px; }
-  .pill.primary:hover { background: var(--graphite); border-color: var(--graphite); }
-  .pill.primary[data-phase="live"], .pill.primary[data-phase="starting"] { background: var(--canvas); border-color: var(--stone); color: var(--fail-ink); }
-  .pill.primary[data-phase="live"]:hover, .pill.primary[data-phase="starting"]:hover { background: var(--fail-soft); }
-  .pill.small { height: 28px; padding: 0 12px; font-size: 12px; }
-
-  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; cursor: pointer; padding: 0 6px; height: 38px; }
-  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .switch .track { width: 32px; height: 18px; border-radius: 9999px; background: var(--stone); position: relative; transition: background 180ms var(--ease); }
-  .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--canvas); transition: transform 180ms var(--ease); }
-  .switch input:checked + .track { background: var(--ink); }
-  .switch input:checked + .track::after { transform: translateX(14px); }
-  .switch input:focus-visible + .track { outline: 2px solid var(--spark); outline-offset: 2px; }
-
-  .banner { display: flex; align-items: center; gap: 14px; padding: 10px 28px; background: var(--fail-soft); color: var(--fail-ink); font-size: 14px; border-bottom: 1px solid var(--stone); }
-  .banner[hidden] { display: none; }
-  .banner .detail { font: 12px/1.4 var(--mono); color: var(--graphite); overflow-wrap: anywhere; }
-  .banner .pill { margin-left: auto; flex: none; background: transparent; }
-
-  /* Three columns */
-  .cols { flex: 1 1 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, .95fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
-  .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--stone); }
-  .col:last-child { border-right: 0; }
-  .col h2 { display: flex; align-items: center; gap: 8px; padding: 18px 24px 10px; font-size: 14px; font-weight: 500; }
-  .mark { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-  .mark.spark { background: var(--spark); } .mark.mcp { background: var(--mcp); } .mark.ember { background: var(--ember); }
-  .count { color: var(--smoke); font-weight: 400; }
-  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 28px; }
-  .empty { margin-top: 18px; font-size: 14px; color: var(--smoke); max-width: 36ch; }
-
-  /* Conversation */
-  #conv { display: flex; flex-direction: column; }
-  .turn { display: flex; flex-direction: column; gap: 5px; margin-top: 16px; max-width: 90%; animation: rise 240ms var(--ease); }
-  .turn.user { align-self: flex-end; align-items: flex-end; }
-  .turn.agent { align-self: flex-start; align-items: flex-start; }
-  .who { font-size: 12px; color: var(--smoke); }
-  .bubble { padding: 10px 14px; border-radius: 18px; overflow-wrap: anywhere; }
-  .user .bubble { background: var(--band); border-bottom-right-radius: 6px; }
-  .agent .bubble { border: 1px solid var(--stone); border-bottom-left-radius: 6px; }
-  .bubble.pending { color: var(--smoke); }
-  .meta { display: flex; gap: 6px; flex-wrap: wrap; }
-  .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 9999px; background: var(--band); color: var(--graphite); font: 400 11px var(--mono); white-space: nowrap; }
-  .tag.ok { background: var(--ok-soft); color: var(--ok); }
-  .tag.fail { background: var(--fail-soft); color: var(--fail-ink); }
-  .tag.busy { background: var(--ember-soft); color: var(--ember-ink); }
-  .tag.wait { background: var(--amber-soft); color: var(--amber-ink); font-weight: 500; }
-  .toolref { align-self: center; margin-top: 14px; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 9999px; border: 0; background: var(--mcp-soft); color: var(--mcp); font: 400 11px var(--mono); cursor: pointer; }
-  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-
-  /* Tool calls: a real sequence, so it is drawn as a rail with one stop per call. */
-  .call { position: relative; margin-top: 16px; padding-left: 22px; animation: rise 240ms var(--ease); }
-  .call::before { content: ""; position: absolute; left: 3px; top: 26px; bottom: -22px; width: 1px; background: var(--stone); }
-  .call:last-child::before { display: none; }
-  .call::after { content: ""; position: absolute; left: 0; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--mcp); }
-  .card { border: 1px solid var(--stone); border-radius: 20px; padding: 14px 16px 16px; transition: border-color 320ms var(--ease); }
-  .call.focus .card { border-color: var(--mcp); }
-  .call.held::after { background: var(--amber); }
-  .call-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .call-name { font: 500 14px var(--mono); overflow-wrap: anywhere; }
-  .call-time { margin-left: auto; font: 11px var(--mono); color: var(--smoke); }
-  .label { margin: 12px 0 6px; font-size: 12px; color: var(--smoke); }
-  pre.json, pre.plain { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--band); font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
-  .j-key { color: var(--graphite); } .j-str { color: var(--ok); } .j-num { color: var(--spark); } .j-lit { color: var(--ember-ink); }
-  details.out { margin-top: 14px; }
-  details.out summary { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; padding: 4px 0; border-radius: 6px; }
-  details.out summary::-webkit-details-marker { display: none; }
-  details.out summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--graphite); border-bottom: 1.5px solid var(--graphite); transform: rotate(-45deg); transition: transform 180ms var(--ease); margin: 0 3px 0 2px; }
-  details.out[open] summary::before { transform: rotate(45deg); }
-  .bytes { margin-left: auto; font: 400 11px var(--mono); color: var(--smoke); }
-  .out-tools { display: flex; justify-content: flex-end; margin: 6px 0; }
-
-  /* Portal */
-  .col h3 { margin: 14px 0 2px; font-size: 13px; font-weight: 500; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; font-size: 12px; font-weight: 400; color: var(--smoke); padding: 8px 10px 8px 0; border-bottom: 1px solid var(--stone); }
-  td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--stone); vertical-align: top; overflow-wrap: anywhere; }
-  td.id, td.n { font: 12px/1.6 var(--mono); white-space: nowrap; }
-  td .sub { color: var(--smoke); font: 11px var(--mono); margin-left: 6px; }
-  td.none { color: var(--smoke); }
-  tr.changed td { animation: flash 3.2s ease-out; }
-  @keyframes flash { 0%, 35% { background: var(--ok-soft); } 100% { background: transparent; } }
-
-  /* Raw events */
-  .raw { display: flex; flex-direction: column; height: 240px; border-top: 1px solid var(--stone); background: var(--band); }
-  .raw[hidden] { display: none; }
-  .raw header { display: flex; align-items: center; gap: 14px; padding: 10px 28px 6px; }
-  .raw h2 { font-size: 14px; font-weight: 500; }
-  .raw header .mono { font-size: 12px; color: var(--smoke); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .raw header .pill { margin-left: auto; background: transparent; }
-  #raw-log { flex: 1; overflow: auto; padding: 0 28px 14px; font-size: 12px; line-height: 1.6; }
-  .raw-line { display: grid; grid-template-columns: 62px 148px minmax(0, 1fr); gap: 14px; cursor: pointer; }
-  .raw-line .t { color: var(--smoke); } .raw-line .ty { color: var(--ink); }
-  .raw-line.err .ty { color: var(--fail-ink); }
-  .raw-line .p { color: var(--graphite); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .raw-line.open .p { white-space: pre-wrap; overflow-wrap: anywhere; }
-
-  @media (max-width: 1040px) {
-    body { height: auto; min-height: 100dvh; display: block; }
-    .bar { grid-template-columns: 1fr; }
-    .state { width: auto; }
-    .actions { justify-content: flex-start; }
-    .cols { grid-template-columns: 1fr; grid-template-rows: none; }
-    .col { border-right: 0; border-bottom: 1px solid var(--stone); }
-    .scroll { max-height: 70vh; }
+  /* Too narrow for two columns: the timeline goes below the call and the page scrolls. The call
+     stops short of the window so the "Acciones" heading peeks in and says there is more. */
+  @container stage (max-width: 900px) {
+    .wrap { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; padding: 12px; gap: 12px; }
+    .call { height: clamp(520px, calc(100dvh - 92px), 820px); }
+    .tl { min-height: 220px; padding: 22px 20px 20px; }
+    .tl-scroll { flex: none; overflow: visible; }
   }
+  @container call (max-width: 560px) {
+    .hero { padding: 26px 0 12px; gap: 10px; }
+    .orb { width: 96px; height: 96px; }
+    .msgs { padding: 8px 16px 12px; }
+    .m { max-width: 84%; font-size: 16px; }
+    .bar { gap: 10px; padding: 10px 16px 18px; }
+    .hang { width: 56px; height: 56px; }
+    /* About 200px for the advice on a phone: smaller, so it stays inside the pill. */
+    .hint { height: 56px; gap: 10px; padding: 0 16px; font-size: 12px; }
+  }
+
+  /* Looping animations are switched off outright: shortened to .01ms they would flicker. One-shot
+     ones jump to their end state, so every state stays readable without movement. */
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-    tr.changed td { animation: none; background: var(--ok-soft); }
+    *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+    .m.is-live .txt::after, .s[data-s="run"] .dot::before { animation: none; }
+    .s[data-s="wait"] .dot::after { display: none; }
+    .drawer tr.changed td { animation: none; background: rgba(48,209,88,.28); }
   }
 </style>
 </head>
 <body>
-<header class="bar">
-  <div>
-    <h1>Llamada en vivo</h1>
-    <p class="hint">Entorno de prueba local, no el sistema real. Usa audífonos: con parlantes el agente se oye a sí mismo y se interrumpe.</p>
-  </div>
-  <div class="state" role="status" aria-live="polite">
-    <span id="dot" class="dot" data-status="idle"></span>
-    <span id="status-label">Sin llamada</span>
-    <div id="meter" class="meter" role="img" aria-label="Nivel del micrófono"></div>
-  </div>
-  <div class="actions">
-    <label class="switch"><input type="checkbox" id="raw-toggle"><span class="track"></span>Eventos crudos</label>
-    <button type="button" id="reset" class="pill">Reiniciar portal</button>
-    <button type="button" id="call" class="pill primary" data-phase="idle">Iniciar llamada</button>
-  </div>
-</header>
-
-<div id="banner" class="banner" role="alert" hidden>
-  <div><span id="banner-text"></span> <span id="banner-detail" class="detail"></span></div>
-  <button type="button" id="banner-close" class="pill small">Cerrar</button>
+<div id="banner" class="alert" role="alert" hidden>
+  <span class="alert-mark"></span>
+  <div class="alert-body"><span id="banner-text"></span><span id="banner-detail" class="alert-detail"></span></div>
+  <button type="button" id="banner-close">Cerrar</button>
 </div>
 
-<main class="cols">
-  <section class="col" aria-labelledby="h-conv">
-    <h2 id="h-conv"><span class="mark spark"></span>Conversación</h2>
-    <div id="conv" class="scroll">
-      <p class="empty" id="conv-empty">Inicia la llamada y habla. Aquí aparece lo que oyó el STT y lo que responde el agente, con sus tiempos.</p>
-    </div>
-  </section>
-  <section class="col" aria-labelledby="h-tools">
-    <h2 id="h-tools"><span class="mark mcp"></span>Llamadas a tools <span id="tool-count" class="count"></span></h2>
-    <div id="tools" class="scroll">
-      <p class="empty" id="tools-empty">Todavía no hay llamadas. Prueba a decir «Crea un pedido de tres tornillos para ACME».</p>
-    </div>
-  </section>
-  <section class="col" aria-labelledby="h-portal">
-    <h2 id="h-portal"><span class="mark ember"></span>Portal legado de prueba</h2>
-    <div class="scroll">
-      <h3>Pedidos <span id="pedidos-count" class="count"></span></h3>
-      <table id="pedidos"></table>
-      <h3>Clientes <span id="clientes-count" class="count"></span></h3>
-      <table id="clientes"></table>
-    </div>
-  </section>
+<main class="stage">
+  <div class="wrap">
+    <section id="voice" class="panel call" data-call="off" data-status="idle" aria-label="Llamada de voz con el agente">
+      <div class="tools">
+        <button type="button" class="icon-btn" id="details" aria-label="Detalles técnicos" data-tip="Detalles técnicos" aria-expanded="false" aria-controls="drawer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="reset" aria-label="Reiniciar portal" data-tip="Reiniciar portal" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        </button>
+      </div>
+
+      <div class="hero">
+        <div id="orb" class="orb" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+        <h1 class="name">Agente de pedidos</h1>
+        <!-- The timer is outside the live region: a status that changed every second would make a
+             screen reader talk over the call. -->
+        <p class="state"><span id="state" role="status">Listo para llamar</span><span id="timer" aria-hidden="true"></span></p>
+      </div>
+
+      <div id="log" class="msgs" role="log" aria-relevant="additions" aria-label="Conversación" tabindex="0">
+        <p id="greeting" class="greeting">Inicia la llamada y pídele algo al agente. Por ejemplo: «Crea un pedido de cinco tornillos para ACME».</p>
+      </div>
+
+      <div class="bar">
+        <!-- Disabled until app.js has a relay to call through; it enables both buttons itself. -->
+        <button type="button" id="call" class="hang" aria-label="Iniciar llamada" disabled>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.39.39.39 1.02 0 1.41l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+        </button>
+        <div class="hint">
+          <span id="meter" class="meter" role="img" aria-label="Nivel del micrófono"></span>
+          <span>Usa audífonos: con parlantes el agente se oye a sí mismo.</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel tl" aria-labelledby="h-tl">
+      <h2 id="h-tl">Acciones</h2>
+      <p class="sub">Lo que el agente hizo en el sistema</p>
+      <div id="tl-scroll" class="tl-scroll">
+        <p id="tl-empty" class="tl-empty">Todavía no hay acciones. Cuando el agente busque o guarde algo, aparece aquí.</p>
+        <ol id="steps" class="steps" aria-label="Acciones del agente"></ol>
+      </div>
+      <div id="proofs" class="proofs" role="status"></div>
+    </aside>
+  </div>
 </main>
 
-<section id="raw" class="raw" aria-labelledby="h-raw" hidden>
-  <header>
-    <h2 id="h-raw">Eventos crudos</h2>
-    <span id="log-file" class="mono"></span>
-    <button type="button" id="raw-clear" class="pill small">Vaciar</button>
-  </header>
-  <div id="raw-log" class="mono"></div>
-</section>
+<aside id="drawer" class="drawer" aria-labelledby="h-drawer" hidden>
+  <div class="drawer-h">
+    <h2 id="h-drawer">Detalles técnicos</h2>
+    <button type="button" id="drawer-close" class="ghost">Cerrar</button>
+  </div>
+  <div class="drawer-file">Registro de la llamada: <b id="log-file">todavía no hay llamada</b></div>
+  <div class="drawer-portal">
+    <p>Portal legado de prueba, leído de /admin/*.json. No es el sistema real.</p>
+    <h3>Pedidos <span id="pedidos-count" class="count"></span></h3>
+    <table id="pedidos"></table>
+    <h3>Clientes <span id="clientes-count" class="count"></span></h3>
+    <table id="clientes"></table>
+  </div>
+  <div class="drawer-raw">
+    <div class="drawer-raw-h">
+      <h3>Eventos normalizados <span id="raw-count" class="count"></span></h3>
+      <button type="button" id="raw-clear" class="ghost">Vaciar</button>
+    </div>
+    <div id="raw-log"></div>
+  </div>
+</aside>
 
 <script src="/app.js"></script>
 </body>

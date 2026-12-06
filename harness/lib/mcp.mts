@@ -5,8 +5,9 @@ import { HarnessError, retryInfra, withTimeout } from "./util.mts";
 // The MCP hints the harness acts on. They are hints, not guarantees, which is why a missing
 // annotation is read as "not a write": gating every unannotated tool would make a server that
 // declares nothing unusable by voice.
-export type ToolAnnotations = { readOnlyHint?: boolean; destructiveHint?: boolean };
-export type McpTool = { name: string; description?: string; inputSchema: Record<string, unknown>; annotations?: ToolAnnotations };
+// `title` is the human name the connector's catalog gives a tool; the live console shows it.
+export type ToolAnnotations = { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean };
+export type McpTool = { name: string; title?: string; description?: string; inputSchema: Record<string, unknown>; annotations?: ToolAnnotations };
 // `status` is set by the confirmation gate (gate.mts), never by the MCP server:
 // "needs_confirmation" means the call was answered without running the tool.
 export type GateStatus = "needs_confirmation" | "confirmed";

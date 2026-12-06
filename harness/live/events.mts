@@ -2,7 +2,7 @@
 // (server.mts), the page (app.js), the smoke test and the JSONL log. The page never sees raw
 // Eleven Realtime events, so a protocol change upstream is absorbed here and nowhere else.
 import { stripTags } from "../lib/audio.mts";
-import type { GateStatus, ToolResult } from "../lib/mcp.mts";
+import { isWriteTool, type GateStatus, type McpTool, type ToolResult } from "../lib/mcp.mts";
 import { functionCallItems, parseToolArgs, toolOutputForAgent, type RtEvent } from "../lib/realtime.mts";
 
 // ready = in a call and idle, waiting for the user; listening = the user is speaking.
@@ -10,6 +10,7 @@ export type LiveStatus = "connecting" | "ready" | "listening" | "thinking" | "sp
 export type Row = Record<string, unknown>;
 // Tells the page which Spanish explanation to show; `message` carries the technical detail.
 export type ErrorSource = "elevenlabs" | "tool" | "portal" | "relay";
+export type ToolEffect = "read" | "write";
 
 export type LiveEvent =
   // `logFile` comes with "connecting": where this call is being recorded.
@@ -21,7 +22,11 @@ export type LiveEvent =
   // `text` is always the whole reply so far, never a fragment: a page that joined late or
   // dropped a message still shows the right text.
   | { type: "agent.transcript"; responseId: string; itemId: string; text: string; final: boolean; interrupted?: boolean }
-  | { type: "tool.call"; id: string; name: string; args: Record<string, unknown> }
+  // `title` and `effect` are added by the relay from the MCP tool definition, so the page can
+  // describe any catalog tool in plain language without knowing its name. `effect` is "write"
+  // for the tools the confirmation gate holds back, "read" for `readOnlyHint: true`, and absent
+  // when the tool declares neither (or is not in the catalog at all).
+  | { type: "tool.call"; id: string; name: string; args: Record<string, unknown>; title?: string; effect?: ToolEffect }
   // `output` is byte for byte what the agent received as the function result. `status` comes
   // from the confirmation gate: "needs_confirmation" means the write did NOT run and the agent
   // was told to ask the user; "confirmed" means it ran after the user answered.
@@ -77,6 +82,15 @@ export class AudioClock {
 // A tag can arrive split across deltas ("[hap" + "py]"); the open half is hidden until it closes
 // so the bubble never flashes a tag the agent does not say.
 const visible = (raw: string) => stripTags(raw.replace(/\[[^\]]*$/, ""));
+
+// What the page needs to word a tool call for a non-technical reader. Same write test as the
+// gate, so a line that says "Guardando…" is exactly a call the gate treats as a write.
+export function toolDisplay(tool: McpTool | undefined): { title?: string; effect?: ToolEffect } {
+  if (!tool) return {};
+  const title = (tool.annotations?.title ?? tool.title)?.trim();
+  const effect: ToolEffect | undefined = isWriteTool(tool) ? "write" : tool.annotations?.readOnlyHint === true ? "read" : undefined;
+  return { ...(title ? { title } : {}), ...(effect ? { effect } : {}) };
+}
 
 export function toolResultEvent(id: string, res: ToolResult): { event: LiveEvent; output: string } {
   const output = toolOutputForAgent(res);
