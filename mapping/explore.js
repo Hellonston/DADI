@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { INIT } = require('./instrument');
-const { taskObjectives, relevance, runObjectives, formSignature } = require('./explore-planning');
+const { taskObjectives, runObjectives, formSignature } = require('./explore-planning');
 
 const limit = (key, value, fallback) => {
   const n = Number(value ?? fallback);
@@ -60,11 +60,13 @@ const FORM_AREAS = 'form,search,[role=search]';
 const FIELDS = 'input,select,textarea';
 const JS_CONTROLS = 'button,input[type=button],[role=button],a[onclick]';
 
-function taskOverlap(words, task) {
+function taskMatches(words, task) {
   const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
   const terms = new Set(task.filter(t => t.length >= 2 && !stop.test(t)).map(t => t.slice(0, 5)));
-  return new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+  return new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t)));
 }
+
+const taskOverlap = (words, task) => taskMatches(words, task).size;
 
 function linkScore(url, link, source, depth, task) {
   const u = new URL(url), from = new URL(source);
@@ -174,6 +176,9 @@ async function describeForms(page) {
     if ((virtual && (f.closest('form') || f.querySelector('form')))) return [];
     const visible = b => !!b.getClientRects().length && getComputedStyle(b).visibility === 'visible' &&
       !b.matches(':disabled,[aria-disabled=true]');
+    const referenced = (node, attr) => (node.getAttribute(attr) || '').split(/\s+/)
+      .filter(Boolean).map(id => document.getElementById(id)).filter(e => e && visible(e));
+    const visibleText = nodes => nodes.map(e => e.innerText?.trim()).filter(Boolean).join(' ');
     const inputs = [...f.querySelectorAll(selector.fields)];
     const textFields = inputs.filter(e => ['text','search','number'].includes(e.type) && visible(e) && !e.readOnly);
     const exampleCue = /\b(?:e\.\s*g\.|for example|examples?|p\.\s*ej\.|por ejemplo|ejemplos?)\s*[:,]?\s*/i;
@@ -192,6 +197,7 @@ async function describeForms(page) {
       return [exampleTail(node.innerText)];
     };
     const adjacentHelp = [];
+    const heading = f.previousElementSibling;
     if (textFields.length === 1) {
       for (let node = f.nextElementSibling; node?.matches('p,small,aside') && !node.querySelector(selector.fields);
         node = node.nextElementSibling) {
@@ -202,14 +208,16 @@ async function describeForms(page) {
       }
     }
     const fields = inputs.map((e,index) => {
-      const lbl = e.labels?.[0];
-      const descriptions = (e.getAttribute('aria-describedby') || '').split(/\s+/)
-        .filter(Boolean).map(id => document.getElementById(id));
-      const examples = [exampleTail(e.placeholder || ''), ...examplesIn(lbl), ...descriptions.flatMap(examplesIn),
+      const labels = [...(e.labels || [])].filter(visible);
+      const descriptions = referenced(e,'aria-describedby');
+      const examples = [exampleTail(e.placeholder || ''), ...labels.flatMap(examplesIn), ...descriptions.flatMap(examplesIn),
         ...(textFields[0] === e ? adjacentHelp.flatMap(examplesIn) : [])]
         .filter(Boolean).map(value => value.replace(/\s+/g,' '));
       return { index, tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
-               placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : e.getAttribute('aria-label') || '', hidden: e.type === 'hidden',
+               placeholder: e.placeholder || '', label: e.labels?.[0]?.innerText.replace(/\s+/g, ' ').trim() ?? e.getAttribute('aria-label') ?? '',
+               associatedLabel: visibleText([...labels,...referenced(e,'aria-labelledby')]),
+               hidden: e.type === 'hidden',
+               help: visibleText(descriptions),
                value: e.value, min: e.min, max: e.max,
                options: e.tagName === 'SELECT' ? [...e.options].filter(o => o.value && !o.matches(':disabled')).map(o => ({ value:o.value, selected:o.selected })) : [],
                suggestions: [...(e.list?.options || [])].filter(o => !o.disabled).map(o => o.value),
@@ -240,6 +248,10 @@ async function describeForms(page) {
              method: (f.getAttribute('method') || 'GET').toUpperCase(), action: new URL(f.getAttribute('action') || '', location.href).href,
              target: f.target, submitCount: controls.length, id: f.getAttribute('id') || f.getAttribute('name') || '',
              search: f.matches('[role=search]') || !!f.closest('search,[role=search]'),
+             context: [f.getAttribute('aria-label'), visibleText(referenced(f,'aria-labelledby')),
+               visibleText(referenced(f,'aria-describedby')),visibleText(adjacentHelp),
+               heading?.matches('h1,h2,h3,h4,h5,h6,[role=heading]') && visible(heading) ? heading.innerText.trim() : '']
+               .filter(Boolean).join(' '),
              fields, submits: [...new Set([...f.querySelectorAll(selector.all + ',button,input[type=button]')].map(label).filter(Boolean))],
              buttons, hasPassword: fields.some(x => x.type === 'password') };
   }), {all:CONTROLS,native:SUBMIT,fields:FIELDS,js:JS_CONTROLS,postback:POSTBACK});
@@ -261,6 +273,31 @@ function* linkedValues(button, field, links) {
 function searchFields(form) {
   return form.fields.filter(f => f.editable && f.name && form.fields.filter(other => other.name === f.name).length === 1 &&
     ['select-one','date','search','text','number'].includes(f.type));
+}
+
+function selectSearchForms(candidates, objective) {
+  const ranked = candidates.map(candidate => {
+    const {form,button} = candidate;
+    const fields = form.fields.filter(f => f.editable && ['search','text','number','date','select-one'].includes(f.type));
+    const text = [button.label, form.context, ...fields.flatMap(f => [f.name,f.label,f.associatedLabel,f.placeholder,f.help])]
+      .filter(Boolean).join(' ').replace(/([a-z\d])([A-Z])/g,'$1 $2');
+    const topics = taskMatches(tokens(text), objective);
+    const simple = fields.length === 1 && ['search','text'].includes(fields[0].type);
+    const semantic = SAFE_FORM.test(button.label) || form.search || fields.some(f => f.type === 'search');
+    return {candidate:{...candidate,taskRelevant:topics.size > 0}, topics, score:[topics.size, Number(simple), Number(semantic),
+      Number(fields.some(f => f.help || f.examples?.some(searchValue)) || Boolean(form.context))]};
+  });
+  const compare = (a,b) => {
+    for (let i = 0; i < a.score.length; i++) if (a.score[i] !== b.score[i]) return b.score[i] - a.score[i];
+    return 0;
+  };
+  const topics = new Set(ranked.flatMap(r => [...r.topics]));
+  const winners = new Set();
+  for (const topic of topics.size ? topics : [null]) {
+    const group = ranked.filter(r => topic === null || r.topics.has(topic)).sort(compare);
+    if (group.length && (group.length === 1 || compare(group[0],group[1]))) winners.add(group[0]);
+  }
+  return [...winners].sort(compare).map(r => r.candidate);
 }
 
 function initialSearch(form, button, links) {
@@ -725,8 +762,15 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
         if (button && (frame === page.mainFrame() || origin(button.action) === origin(page.url())))
           candidates.push({ frame, form, sig, record, safe, button, text, loadedUrl: frame.url(), loadedNavigation: navigations.get(frame) });
       }
-      candidates.sort((a, b) => Number(Boolean(b.safe)) - Number(Boolean(a.safe)) ||
-        relevance(b.text, objective) - relevance(a.text, objective));
+      const ready = candidates.flatMap(candidate => {
+        const {form,button,safe,loadedUrl} = candidate;
+        const field = button.js && form.fields.find(f => f.index === button.field);
+        const searchForm = field ? {...form,fields:[{...field,name:button.input}]} : form;
+        const first = safe ? initialSearch(searchForm,button,[{href:loadedUrl},...links]) : null;
+        const grounded = field ? Boolean(first[button.input]) : !safe || !searchFields(searchForm).length || Object.keys(first).length;
+        return grounded || attempted.has(candidate.sig) ? [{...candidate,first,field}] : [];
+      });
+      const selectedForms = selectSearchForms(ready.filter(c => c.safe), objective);
       const submit = async ({frame, form, sig, record, safe, button, loadedUrl}, values, reload) => {
         if (frame.isDetached() || !sameOriginFrame(frame) || await blocked() || timeLeft() <= PAUSE_MS ||
             !takeStep(reload ? 2 : 1)) return null;
@@ -768,15 +812,11 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
           allowedFormAction = null;
         }
       };
-      for (const candidate of candidates) {
-        const {frame, form, sig, safe, button, text, loadedUrl, loadedNavigation} = candidate;
+      for (const candidate of [...selectedForms,...ready.filter(c => !c.safe)]) {
+        const {frame, form, sig, safe, button, text, loadedUrl, loadedNavigation, first, field, taskRelevant} = candidate;
         if (attempted.has(sig)) continue;
         if (button.js) {
-          const field = form.fields.find(field => field.index === button.field);
-          const searchForm = {...form,fields:[{...field,name:button.input}]};
-          const first = initialSearch(searchForm,button,[{href:loadedUrl},...links]);
           const value = first[button.input];
-          if (!value) continue;
           const response = await submit(candidate,first,loadedNavigation !== navigations.get(frame));
           if (response && !await blocked() && sameOriginFrame(frame) && origin(frame.url()) === origin(loadedUrl)) {
             const wireKey = matchingQuery(new URL(response.url()),value);
@@ -788,10 +828,8 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
           if (await blocked()) break;
           continue;
         }
-        const first = safe ? initialSearch(form,button,[{href:loadedUrl},...links]) : null;
-        if (safe && searchFields(form).length && !Object.keys(first).length) continue;
         const response = await submit(candidate,first,loadedNavigation !== navigations.get(frame));
-        if (response && safe && taskOverlap(tokens(text),objective) && Object.keys(first).length &&
+        if (response && safe && (taskRelevant || taskOverlap(tokens(text),objective)) && Object.keys(first).length &&
             observedValues(response,first) && !await blocked() && sameOriginFrame(frame) &&
             origin(frame.url()) === origin(loadedUrl)) {
           const evidence = await resultEvidence(frame).catch(() => ({}));

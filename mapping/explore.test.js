@@ -389,6 +389,41 @@ test('fills empty searches only with explicit nearby or field-associated example
   ],stdout);
 });
 
+test('chooses the form with stronger associated task evidence and skips equally supported alternatives', {timeout:30000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    res.setHeader('Content-Type','text/html');
+    if (url.pathname !== '/') {
+      if (url.pathname !== '/favicon.ico') seen.push(req.url);
+      return res.end('<p>Matching results</p>');
+    }
+    res.end(`
+      <form action="/summary"><label>Manuscript <input name="q" value="123"></label><button>Search</button></form>
+      <form action="/details">
+        <input name="q" value="123" aria-labelledby="search-label" aria-describedby="search-help">
+        <button>Search</button>
+      </form>
+      <span id="search-label">Manuscript</span><p id="search-help">Includes digitized records.</p>
+      <form action="/index-a"><label>Photograph <input name="q" value="123"></label><button>Search</button></form>
+      <form action="/index-b"><label>Photograph <input name="q" value="456"></label><button>Search</button></form>
+      <form method="post" action="/save"><label>Digitized manuscript <input name="q" value="123"></label><button>Save</button></form>
+      <form action="/directory"><label>Contacts <input name="q" value="123"></label><button>Search</button></form>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-form-selection-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Find digitized manuscript and photograph records','--max-pages=1'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:27000});
+  assert.deepEqual(seen,['/details?q=123']);
+  const forms = JSON.parse(await readFile(join(dir,'forms.json'),'utf8'));
+  assert.equal(forms.length,6);
+  assert.equal(forms.filter(form => form.executed).length,1);
+});
+
 test('stops a JS search on mutation-like JSON or a challenge response', {timeout:45000}, async t => {
   const server = createServer((req,res) => {
     if (req.url === '/result?q=challenge')
