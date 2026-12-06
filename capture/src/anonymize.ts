@@ -239,20 +239,21 @@ export class Anonymizer {
     let obj: unknown;
     try { obj = JSON.parse(text); } catch { return this.text(text, 'text', loc); }
     let changed = false;
-    const walk = (node: unknown, path: string[]): unknown => {
-      if (Array.isArray(node)) return node.map(x => walk(x, path));
+    const walk = (node: unknown, path: string[], inList = false): unknown => {
+      if (Array.isArray(node)) return node.map(x => walk(x, path, true));
       if (!node || typeof node !== 'object') return node;
       const o = node as Record<string, unknown>, out: Record<string, unknown> = {};
       const cats = new Map<string, ValueCat | null>();
-      if (this.mode === 'collect') for (const k of Object.keys(o)) this.vocab(k);
-      for (const [k, v] of Object.entries(o)) if (typeof v === 'string' || typeof v === 'number') cats.set(k, classifyValue(classifyKey(k, path), String(v)));
+      const keys = Object.keys(o);
+      if (this.mode === 'collect') for (const k of keys) this.vocab(k);
+      for (const [k, v] of Object.entries(o)) if (typeof v === 'string' || typeof v === 'number') cats.set(k, classifyValue(classifyKey(k, path, keys, inList), String(v)));
       const bodies = [...cats.entries()].filter(([, c]) => c === 'RUT').map(([k]) => parseRut(String(o[k]))!.body);
       for (const [k, v] of Object.entries(o)) {
         if (Array.isArray(v) && v.some(x => typeof x === 'string' || typeof x === 'number')) {
           // ["Daniel"] under "nombres": each item is classified by its parent key.
           out[k] = v.map(x => {
             if (typeof x !== 'string' && typeof x !== 'number') return walk(x, [...path, k]);
-            const c = classifyValue(classifyKey(k, path), String(x));
+            const c = classifyValue(classifyKey(k, path, keys, inList), String(x));
             if (!c || c === 'RUT_DV') return x;
             const nx = this.val(c, String(x), loc + ' json', [...path, k].join('.'));
             if (nx !== String(x)) changed = true;

@@ -21,12 +21,28 @@ export function keyWords(k: string): string[] {
 
 const has = (words: string[], re: RegExp) => words.some(w => re.test(w));
 
+// Parent keys that say a record describes a person.
+const PERSON_CTX = /user|usuario|persona|person|people|contact|cliente|client|receptor|emisor|proveedor|titular|perfil|profile|account|cuenta|^me$|(^|\.)me(\.|$)|owner|author|autor|jwt|claims|userinfo|trabajador|empleado|funcionario|socio|representante|beneficiari|afiliad|paciente|alumno|estudiante|contribuyente|firmante|apoderado|solicitante|destinatari|remitente|integrante|miembro|member|employee|customer|patient|student/;
+// Sibling fields that only a person has (a region, a status or a public body has none of them). A RUT counts too:
+// a list of parties with RUTs may be a list of people.
+const PERSON_SIBLING = /^(apellido|apellidos|apellidopaterno|apellidomaterno|paterno|materno|lastname|surname|familyname|firstname|givenname|nombres|fechanacimiento|nacimiento|birthdate|birthday|sexo|genero|gender|rut|run)$/;
+
 // Classify a field by its name (form field, query param, JSON key, header, input name/id/label).
 // `path` holds the parent JSON keys, so {"RolUnico": {"numero": 1}} is a RUT.
-export function classifyKey(rawKey: string, path: string[] = []): KeyClass | null {
+// `siblings` and `inList` describe the JSON object the key sits in: a bare "nombre" inside a list of records
+// ([{"codigo": 1, "nombre": "Publicada"}, ...]) is a catalog label, not a person, unless the record looks like a person.
+export function classifyKey(rawKey: string, path: string[] = [], siblings?: string[], inList = false): KeyClass | null {
   if (!rawKey) return null;
   const n = normKey(rawKey), w = keyWords(rawKey);
   const ctx = path.map(normKey).join('.');
+  if (n === 'nombre' || n === 'name' || n === 'nom') {
+    const personCtx = PERSON_CTX.test(ctx);
+    const personSiblings = !!siblings?.some(k => k !== rawKey && keyWords(k).some(x => PERSON_SIBLING.test(x) || PERSON_SIBLING.test(normKey(k))));
+    if (personCtx || personSiblings) return 'NAME';
+    // "name" alone is everywhere (products, files, events): only with a person context.
+    // "nombre" outside a list (a form field, a profile object) stays a name; inside a list of records it needs evidence.
+    return n !== 'name' && !inList ? 'NAME' : null;
+  }
   if (n === 'viewstategenerator' || n === 'eventtarget' || n === 'eventargument' || n === 'lastfocus') return null;
   if (/^(viewstate|eventvalidation|previouspage|requestdigest|viewstateencrypted|viewstatefieldcount)$/.test(n) || /^viewstate\d+$/.test(n) || n.endsWith('facesviewstate')) return 'VIEWSTATE';
   if (has(w, /^(pass|passwd|password|pwd|contrasena|clave|claveunica|pin|passcode)$/) || /password|contrasena|passwd/.test(n)) return 'PASSWORD';
@@ -47,8 +63,7 @@ export function classifyKey(rawKey: string, path: string[] = []): KeyClass | nul
       || /monto|amount|honorario|remunera|sueldo|salario/.test(n)) return 'AMOUNT';
   const entity = has(w, /^(licitacion|organismo|producto|item|archivo|file|documento|unidad|comuna|region|ciudad|proyecto|servicio|categoria|rubro|banco|tipo|estado|pais|giro|actividad|campo|columna|tabla|reporte|formulario|pagina|menu|plantilla|curso|cargo)$/);
   if (!entity && (has(w, /^(nombre|nombres|apellido|apellidos|apellidopaterno|apellidomaterno|firstname|lastname|fullname|givenname|familyname|displayname|middlename|razonsocial|username|usuario|contribuyente|representante|contacto|receptor|emisor|titular|alias|nickname|nick|preferredusername)$/)
-      || /razonsocial|nombrecompleto|apellido|givenname|familyname|fullname|firstname|lastname|displayname/.test(n)
-      || (n === 'name' && /user|usuario|persona|person|contact|cliente|client|receptor|emisor|proveedor|titular|perfil|profile|account|cuenta|^me$|owner|author|autor|jwt|claims|userinfo/.test(ctx)))) return 'NAME';
+      || /razonsocial|nombrecompleto|apellido|givenname|familyname|fullname|firstname|lastname|displayname/.test(n))) return 'NAME';
   if (has(w, /^(direccion|address|domicilio|calle|street|dir|addr|address1|address2|streetaddress)$/) || /direccion|domicilio|streetaddress/.test(n)) return 'ADDRESS';
   return null;
 }

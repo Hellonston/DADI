@@ -180,3 +180,26 @@ test('universal: route segments, parameter names and field names are never taken
   assert.equal(r.report.namesSkippedAsSiteVocabulary, 1);
   assert.equal(r.report.leakCheck.passed, true);
 });
+
+test('universal: a "nombre" in a list of catalog records is a label, not a person; in a person record it is a name', () => {
+  const catalog = JSON.stringify([{ codigo: -1, nombre: 'Todos los estados' }, { codigo: 5, nombre: 'Publicada' }, { codigo: 6, nombre: 'Cerrada' }]);
+  const regions = JSON.stringify({ items: [{ id: 13, nombre: 'Región Metropolitana de Santiago' }, { id: 12, nombre: 'Región de Magallanes' }] });
+  const people = JSON.stringify({ trabajadores: [{ rut: 12345678, dv: '5', nombre: 'Rosa Fuentes' }], equipo: [{ id: 1, nombre: 'Marta Vidal', apellidos: 'Rojas' }] });
+  const profile = JSON.stringify({ nombre: 'Luis Herrera', perfil: 'admin' });
+  const page = '<p>Estado: Publicada y disponible para ofertar</p><div class="licitacion-publicada">Todos</div><script>var f={todos:"-1",region:1}</script>';
+  const har = { log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [
+    entry(0, 'GET', 'https://site.example.cl/filtros/estados', {}, undefined, 200, {}, { mimeType: 'application/json', text: catalog }),
+    entry(1, 'GET', 'https://site.example.cl/filtros/regiones', {}, undefined, 200, {}, { mimeType: 'application/json', text: regions }),
+    entry(2, 'GET', 'https://site.example.cl/api/equipo', {}, undefined, 200, {}, { mimeType: 'application/json', text: people }),
+    entry(3, 'GET', 'https://site.example.cl/api/me', {}, undefined, 200, {}, { mimeType: 'application/json', text: profile }),
+    entry(4, 'GET', 'https://site.example.cl/resultados', {}, undefined, 200, {}, { mimeType: 'text/html', text: page }),
+  ] } };
+  const r = anonymize({ har: har as any, actions: [], snapshots: [] });
+  const E2 = r.har.log.entries;
+  assert.equal(E2[0].response.content.text, catalog, 'status catalog untouched');
+  assert.equal(E2[1].response.content.text, regions, 'region catalog untouched');
+  assert.equal(E2[4].response.content.text, page, 'results page, CSS classes and JS keys untouched');
+  const t = E2[2].response.content.text! + E2[3].response.content.text!;
+  for (const n of ['Rosa', 'Fuentes', 'Marta', 'Vidal', 'Rojas', 'Luis', 'Herrera']) assert.ok(!t.includes(n), `person name kept: ${n}`);
+  assert.equal(r.report.leakCheck.passed, true);
+});
