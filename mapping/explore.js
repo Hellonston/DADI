@@ -8,27 +8,13 @@ const path = require('path');
 const { INIT } = require('./instrument');
 const { taskObjectives, relevance, runObjectives, formSignature } = require('./explore-planning');
 
-const args = process.argv.slice(2);
-const pos = args.filter(a => !a.startsWith('--'));
-const opt = (k, d) => { const a = args.find(x => x.startsWith(`--${k}=`)); return a ? a.split('=').slice(1).join('=') : d; };
-const startUrl = pos[0];
-const outDir = pos[1] || 'capture';
-const explicitActions = opt('actions', '');
-const objectives = taskObjectives(opt('task', ''), explicitActions);
-const limit = (key, fallback) => {
-  const n = Number(opt(key, fallback));
+const limit = (key, value, fallback) => {
+  const n = Number(value ?? fallback);
   if (n === Infinity && fallback === Infinity) return n;
   if (!Number.isSafeInteger(n) || n < 1) throw new Error(`--${key} must be a positive integer`);
   return n;
 };
-const maxPages = limit('max-pages', 20);
-const maxSteps = limit('max-steps', objectives.length > 1 ? 4 * maxPages : Infinity);
-const maxMs = 1000 * limit('max-seconds', objectives.length > 1 ? 30 * maxPages : Infinity);
-const loginUrl = opt('login-url', null);
-const allowWrites = args.includes('--allow-writes');
-const headless = !args.includes('--headed');
 const tokens = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || [];
-const taskWords = tokens(opt('task', ''));
 
 // Universal safety rules
 const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eliminar|borrar|anular|remove|destroy|unsubscribe|desuscrib/i;
@@ -41,6 +27,15 @@ const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b/i;
 const LANG_QUERY = /^(languageId|lang|language|locale|lng|hl|culture|idioma)$/i;
 const LANG_NAME = /^(english|espa[ñn]ol|spanish|portugu[eê]s|fran[cç]ais|deutsch|italiano|en|es|pt|fr|de|it|eng|esp)$/i;
 const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
+const langOf = u => { try { for (const [k, v] of new URL(u).searchParams) if (LANG_QUERY.test(k) && v) return v.toLowerCase().slice(0, 2); } catch {} return ''; };
+function isLanguageLink(n, text, hreflang, pageLang, startUrl) {
+  if (hreflang || LANG_SWITCH.test(n) || LANG_NAME.test((text || '').trim())) return true;
+  const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
+  const ql = langOf(n), cur = pageLang || langOf(startUrl) || (LANG_SEG.test(startLang) ? startLang.toLowerCase().slice(0, 2) : '');
+  if (ql && cur && ql !== cur) return true;
+  const seg = new URL(n).pathname.split('/')[1] || '';
+  return LANG_SEG.test(seg) && seg.toLowerCase() !== startLang.toLowerCase();
+}
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
@@ -52,11 +47,6 @@ async function pause(page, timeLeft) {
   return Boolean(timeLeft());
 }
 
-const actionsFile = path.join(outDir, 'actions.jsonl');
-const log = a => fs.appendFileSync(actionsFile, JSON.stringify(a) + '\n');
-const intent = (text, extra = {}) => log({ kind: 'intent', t: Date.now(), intent: String(text).replace(/\s+/g, ' ').trim(), ...extra });
-const formsSeen = new Map();
-
 function sameSite(u, base) {
   try { const a = new URL(u), b = new URL(base); return a.hostname.split('.').slice(-2).join('.') === b.hostname.split('.').slice(-2).join('.'); }
   catch { return false; }
@@ -64,6 +54,8 @@ function sameSite(u, base) {
 const normUrl = u => { try { const x = new URL(u); x.hash = ''; return x.toString(); } catch { return null; } };
 
 const SUBMIT = 'button[type=submit],input[type=submit],button:not([type]),input[type=image]';
+const POSTBACK = 'a[href^="javascript:__doPostBack(" i],a[onclick^="__doPostBack(" i],button[type=button][onclick^="__doPostBack(" i],input[type=button][onclick^="__doPostBack(" i]';
+const CONTROLS = SUBMIT + ',' + POSTBACK;
 
 function taskOverlap(words, task) {
   const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
@@ -92,8 +84,9 @@ function selectSubmit(form, start, writes = false) {
         (b.target && b.target !== '_self')) return false;
     let destination;
     try { destination = decodeURI(b.action); } catch { return false; }
+    const semanticSearch = b.method === 'GET' && form.search && editable.some(f => f.type === 'search');
     return !DANGEROUS.test(destination + ' ' + b.label) &&
-      (writes || (SAFE_FORM.test(b.label) && !WRITE_LABEL.test(b.label) &&
+      (writes || ((SAFE_FORM.test(b.label) || semanticSearch) && !WRITE_LABEL.test(b.label) &&
         !WRITE_LABEL.test(new URL(destination).pathname.replace(/[_./-]+/g, ' '))));
   });
   return candidates.length === 1 ? candidates[0] : null;
@@ -114,25 +107,49 @@ async function describeForms(page) {
     const fields = [...f.querySelectorAll('input,select,textarea')].map(e => {
       const lbl = e.labels?.[0];
       return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
-               placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : '', hidden: e.type === 'hidden' };
+               placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : e.getAttribute('aria-label') || '', hidden: e.type === 'hidden',
+               editable: !e.matches(':disabled,[readonly]') && !!e.getClientRects().length };
     });
-    const label = b => (b.innerText || b.value || b.getAttribute('aria-label') || b.alt || b.name || '').replace(/\s+/g, ' ').trim();
-    const submits = [...f.querySelectorAll('button,input[type=submit],input[type=image],input[type=button]')].map(label).filter(Boolean);
-    const buttons = [...f.querySelectorAll(selector)].map((b, index) => ({ index, label: label(b),
+    const label = b => [b.innerText, b.value, b.getAttribute('aria-label'), b.alt, b.title, b.name].map(s => s?.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+    const protocol = ['__VIEWSTATE','__EVENTTARGET','__EVENTARGUMENT'].every(name => f.elements.namedItem(name)?.type === 'hidden');
+    const controls = [...f.querySelectorAll(selector.all)];
+    const buttons = controls.map((b, index) => ({ index, label: label(b),
       action: b.hasAttribute('formaction') ? b.formAction : f.action,
       method: (b.getAttribute('formmethod') || f.method).toUpperCase(),
       target: b.getAttribute('formtarget') || f.target,
+      postback: !b.matches(selector.native),
       usable: !!b.getClientRects().length && getComputedStyle(b).visibility === 'visible' && !b.matches(':disabled') }))
-      .filter(b => b.usable);
+      .filter(b => b.usable && (!b.postback || (protocol && b.method === 'POST')));
     return { index: i, method: (f.getAttribute('method') || 'GET').toUpperCase(), action: new URL(f.getAttribute('action') || '', location.href).href,
-             target: f.target, submitCount: f.querySelectorAll(selector).length, id: f.getAttribute('id') || f.getAttribute('name') || '', fields, submits, buttons, hasPassword: fields.some(x => x.type === 'password') };
-  }), SUBMIT);
+             target: f.target, submitCount: controls.length, id: f.getAttribute('id') || f.getAttribute('name') || '',
+             search: f.matches('[role=search]') || !!f.closest('search,[role=search]'),
+             fields, submits: [...new Set([...f.querySelectorAll(selector.all + ',button,input[type=button]')].map(label).filter(Boolean))],
+             buttons, hasPassword: fields.some(x => x.type === 'password') };
+  }), {all:CONTROLS,native:SUBMIT});
 }
 
-async function fillAndSubmit(page, form, button, timeLeft, blocked, beforeSubmit) {
+function searchCases(form, button, links, relevant) {
+  if (!relevant) return [{}];
+  const field = form.fields.find(f => f.editable && f.name && (f.type === 'search' || SEARCH_FIELD.test(f.name)) &&
+    ['search','text'].includes(f.type));
+  if (!field) return [{}];
+  const target = new URL(button.action);
+  const values = new Set();
+  for (const {href} of links) {
+    let url;
+    try { url = new URL(href); } catch { continue; }
+    if (url.origin !== target.origin || url.pathname !== target.pathname) continue;
+    for (const value of url.searchParams.getAll(field.name)) if (/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(value)) values.add(value);
+  }
+  // Prefer values already exposed by the portal; do not guess opaque IDs from a numeric sample.
+  if (!values.size) return [{[field.name]: 'test'}, {[field.name]: 'test two'}];
+  return [...values].slice(0,2).map(value => ({[field.name]: value}));
+}
+
+async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, beforeSubmit, values) {
   const timeout = ms => Math.max(1, Math.min(ms, timeLeft()));
-  const loc = page.locator('form').nth(form.index);
-  const control = button.implicit ? loc.locator('input[type=search]').first() : loc.locator(SUBMIT).nth(button.index);
+  const loc = frame.locator('form').nth(form.index);
+  const control = button.implicit ? loc.locator('input[type=search]').first() : loc.locator(CONTROLS).nth(button.index);
   if (!(await control.isVisible()) || await blocked()) return false;
   for (const f of form.fields) {
     if (!timeLeft() || await blocked()) return false;
@@ -153,16 +170,25 @@ async function fillAndSubmit(page, form, button, timeLeft, blocked, beforeSubmit
           await el.fill(dummyValue(f), { timeout: timeout(1500) });
         } else {
           await el.fill('', { timeout: timeout(1500) });
-          if (timeLeft() && !(await blocked())) await el.pressSequentially(dummyValue(f), { delay: 70, timeout: timeout(1500) });
+          if (timeLeft() && !(await blocked())) await el.pressSequentially(Object.hasOwn(values,f.name) ? values[f.name] : dummyValue(f), { delay: 70, timeout: timeout(4000) });
         }
       }
     } catch { /* field not interactable: skipped */ }
   }
   if (!(await pause(page, timeLeft)) || await blocked()) return false;
+  const target = new URL(button.action);
+  const response = page.waitForResponse(res => {
+    const request = res.request();
+    const url = new URL(request.url());
+    return request.frame() === frame && request.method() === button.method &&
+      (button.method === 'POST' ? normUrl(url.href) === normUrl(target.href) :
+        url.origin === target.origin && url.pathname === target.pathname);
+  }, {timeout:timeout(4500)}).catch(() => null);
   beforeSubmit();
   if (button.implicit) await control.press('Enter', { timeout: timeout(3000) });
   else await control.click({ timeout: timeout(3000) });
-  await page.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
+  if (!await response) return false;
+  await frame.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
   return true;
 }
 
@@ -178,7 +204,7 @@ function selectValue(options) {
   return (options.find(o => !o.selected) || options[0])?.value;
 }
 
-async function selectCalendar(page, blocked, task, takeStep, timeLeft) {
+async function selectCalendar(page, blocked, task, takeStep, timeLeft, intent) {
   const toggles = page.locator('button:visible,[role=button]:visible,a:visible').filter({ hasNotText: WRITE_LABEL });
   const candidates = await toggles.evaluateAll(nodes => nodes.flatMap((e, index) => {
     const href = e.getAttribute('href') || '';
@@ -224,13 +250,13 @@ async function selectCalendar(page, blocked, task, takeStep, timeLeft) {
   return observed;
 }
 
-async function login(page, blocked) {
+async function login(page, blocked, startUrl, loginUrl, intent, say) {
   const user = process.env.DADI_USER, pass = process.env.DADI_PASS;
   if (!user || !pass) return false;
   await page.goto(loginUrl || startUrl, { waitUntil: 'domcontentloaded' });
   if (await blocked()) return false;
   const pwd = page.locator('input[type=password]').first();
-  if (!(await pwd.count())) { console.log('No password field found; continuing without login.'); return false; }
+  if (!(await pwd.count())) { say('No password field found; continuing without login.'); return false; }
   intent('log in');
   const form = pwd.locator('xpath=ancestor::form[1]');
   const scope = (await form.count()) ? form : page;
@@ -243,23 +269,37 @@ async function login(page, blocked) {
   await Promise.all([page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}),
     (await btn.count()) ? btn.click() : pwd.press('Enter')]);
   await page.waitForTimeout(1000);
-  console.log('Login submitted. Current page:', page.url());
+  say('Login submitted. Current page: ' + page.url());
   return true;
 }
 
-async function explore() {
+async function explore({url:startUrl, outDir = 'capture', task = '', actions:explicitActions = '',
+  loginUrl, allowWrites = false, headed = false, log:say = console.log, ...options}, playwright) {
   if (!startUrl) throw new Error('usage: node explore.js <url> [outDir] [--max-pages=20] [--max-steps=N] [--max-seconds=N] [--login-url=URL] [--allow-writes] [--headed] [--task="text"] [--actions="a,b"]');
+  const objectives = taskObjectives(task, explicitActions);
+  const taskWords = tokens(task);
+  const maxPages = limit('max-pages',options.maxPages,20);
+  const maxSteps = limit('max-steps',options.maxSteps,objectives.length > 1 ? 4 * maxPages : Infinity);
+  const maxMs = 1000 * limit('max-seconds',options.maxSeconds,objectives.length > 1 ? 30 * maxPages : Infinity);
+  const actionsFile = path.join(outDir, 'actions.jsonl');
+  const log = a => fs.appendFileSync(actionsFile, JSON.stringify(a) + '\n');
+  const intent = (text, extra = {}) => log({ kind: 'intent', t: Date.now(), intent: String(text).replace(/\s+/g, ' ').trim(), ...extra });
+  const formsSeen = new Map();
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(actionsFile, '');
-  const { chromium } = require('playwright');
-  const browser = await chromium.launch({ headless });
+  const { chromium } = playwright ?? require('playwright');
+  const browser = await chromium.launch({ headless: !headed });
+  try {
   const context = await browser.newContext({ recordHar: { path: path.join(outDir, 'network.har'), content: 'embed' },
                                              ignoreHTTPSErrors: true, locale: 'es-CL' });
   await context.exposeBinding('__dadiLog', (_s, a) => log(a));
   await context.addInitScript(INIT);
   const page = await context.newPage();
-  let navigation = 0;
-  page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigation++; });
+  const navigations = new WeakMap();
+  const origin = (url) => { try { return new URL(url).origin; } catch { return null; } };
+  const sameOriginFrame = frame => !!frame && (frame === page.mainFrame() ||
+    (origin(frame.url()) === origin(page.url()) && sameOriginFrame(frame.parentFrame())));
+  page.on('framenavigated', frame => navigations.set(frame, (navigations.get(frame) || 0) + 1));
   page.on('dialog', d => d.dismiss().catch(() => {}));
   let stopReason, allowedFormAction = null, authenticating = Boolean(process.env.DADI_USER && process.env.DADI_PASS);
   const stop = (reason, url) => {
@@ -283,27 +323,33 @@ async function explore() {
         }
       } catch { return route.abort(); }
     }
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method()) && !(authenticating && sameSite(req.url(), startUrl)) &&
-        !(allowedFormAction && req.method() === 'POST' && normUrl(req.url()) === allowedFormAction)) {
-      return route.abort();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method()) && !(authenticating && sameSite(req.url(), startUrl))) {
+      try {
+        if (!allowedFormAction || req.method() !== 'POST' || normUrl(req.url()) !== allowedFormAction.url) return route.abort();
+        // The destination may be a cross-document navigation; the initiating frame is fixed at selection.
+        if (req.frame() !== allowedFormAction.frame) return route.abort();
+      } catch { return route.abort(); }
+      allowedFormAction = null;
     }
     return route.continue();
   });
   context.on('page', popup => { if (popup !== page) popup.close().catch(() => {}); });
   const blocked = async () => {
     if (stopReason) return true;
-    if (await page.$(CAPTCHA_SELECTOR).catch(() => null)) stop('captcha', page.url());
+    for (const frame of page.frames().filter(sameOriginFrame)) {
+      if (await frame.$(CAPTCHA_SELECTOR).catch(() => null)) stop('captcha', frame.url());
+    }
     return Boolean(stopReason);
   };
   log({ kind: 'start', t: Date.now(), page: startUrl });
 
+  let loggedIn = false;
   if (authenticating) {
-    await login(page, blocked);
+    loggedIn = await login(page, blocked, startUrl, loginUrl, intent, say) ?? false;
     authenticating = false;
   }
   // Priority instead of plain breadth-first: pages with data or forms first, institutional pages last,
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
-  const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
   const queue = [], queued = new Map(), visited = new Set(), attempted = new Set(), sections = new Map();
   let order = 0, pageCount = 0, widgetSelected = false;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
@@ -334,14 +380,6 @@ async function explore() {
       }
     });
     return { url: queue.splice(best, 1)[0].url, depth };
-  };
-  const langOf = u => { try { for (const [k, v] of new URL(u).searchParams) if (LANG_QUERY.test(k) && v) return v.toLowerCase().slice(0, 2); } catch {} return ''; };
-  const isLanguageLink = (n, text, hreflang, pageLang = '') => {
-    if (hreflang || LANG_SWITCH.test(n) || LANG_NAME.test((text || '').trim())) return true;
-    const ql = langOf(n), cur = pageLang || langOf(startUrl) || (LANG_SEG.test(startLang) ? startLang.toLowerCase().slice(0, 2) : '');
-    if (ql && cur && ql !== cur) return true;
-    const seg = new URL(n).pathname.split('/')[1] || '';
-    return LANG_SEG.test(seg) && seg.toLowerCase() !== startLang.toLowerCase();
   };
   if (page.url() !== 'about:blank') push(normUrl(page.url()), 0);
   push(normUrl(startUrl), 0);
@@ -375,28 +413,38 @@ async function explore() {
       if (!timeLeft() || await blocked()) return;
       await page.mouse.wheel(0, 350);
       const title = (await page.title()).trim() || new URL(url).pathname;
-      console.log(`[${pageCount}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
+      say(`[${pageCount}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
 
       const pageUrl = normUrl(page.url());
       visited.add(pageUrl);
-      const forms = await describeForms(page);
+      const surfaces = [];
+      for (const frame of page.frames().filter(sameOriginFrame)) {
+        if (frame !== page.mainFrame() && !await frame.frameElement().then(el => el.isVisible()).catch(() => false)) continue;
+        const forms = await describeForms(frame).catch(() => []);
+        if (forms.some(f => f.hasPassword)) {
+          if (frame === page.mainFrame()) return;
+          continue;
+        }
+        surfaces.push({frame,forms});
+      }
       const editable = f => f.fields.filter(x => x.name && !x.hidden && !['submit', 'button', 'image', 'reset'].includes(x.type));
-      if (forms.some(f => f.hasPassword)) return;
       const pageLang = langOf(page.url()) || String(await page.evaluate(() => document.documentElement.lang || '').catch(() => '')).toLowerCase().slice(0, 2);
-      const links = await page.$$eval('a[href]:visible', as => as.map(a => ({ href: a.href, text: (a.innerText || a.title || '').trim().slice(0, 120),
-        hreflang: a.getAttribute('hreflang') || '', global: !!a.closest('header,nav,footer,[role=navigation]') })));
+      const links = (await Promise.all(surfaces.map(({frame}) => frame.$$eval('a[href]:visible', as => as.map(a => ({
+        href: a.href, text: (a.innerText || a.title || '').trim().slice(0, 120),
+        hreflang: a.getAttribute('hreflang') || '', global: !!a.closest('header,nav,footer,[role=navigation]')
+      }))).catch(() => [])))).flat();
       for (const l of links) {
         const n = normUrl(l.href);
         if (n && /^https?:/.test(n) && !visited.has(n) && sameSite(n, startUrl) && !DANGEROUS.test(n + ' ' + l.text) && !WRITE_LABEL.test(l.text) && !FILE_EXT.test(n)
-            && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, depth + 1, page.url(), l);
+            && !isLanguageLink(n, l.text, l.hreflang, pageLang, startUrl)) push(n, depth + 1, page.url(), l);
       }
 
       if (!widgetSelected) {
-        widgetSelected = await selectCalendar(page, blocked, objective, takeStep, timeLeft);
+        widgetSelected = await selectCalendar(page, blocked, objective, takeStep, timeLeft, intent);
         if (widgetSelected || !timeLeft() || await blocked() || normUrl(page.url()) !== pageUrl) return;
       }
       const candidates = [];
-      for (const form of forms) {
+      for (const {frame,forms} of surfaces) for (const form of forms) {
         // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
         if (form.hasPassword || !editable(form).length) continue;
         const sig = formSignature(form);
@@ -408,53 +456,67 @@ async function explore() {
                          hidden_fields: form.fields.filter(f => f.hidden).map(f => f.name), executed: false };
         if (!record.pages.includes(pageUrl)) record.pages.push(pageUrl);
         formsSeen.set(sig, record);
-        if (button) candidates.push({ form, sig, record, safe, button, text });
+        if (button && (frame === page.mainFrame() || origin(button.action) === origin(page.url())))
+          candidates.push({ frame, form, sig, record, safe, button, text, loadedUrl: frame.url(), loadedNavigation: navigations.get(frame) });
       }
       candidates.sort((a, b) => Number(Boolean(b.safe)) - Number(Boolean(a.safe)) ||
         relevance(b.text, objective) - relevance(a.text, objective));
-      const loadedUrl = page.url();
-      let loadedNavigation = navigation;
-      for (const { form, sig, record, safe, button } of candidates) {
+      for (const { frame, form, sig, record, safe, button, text, loadedUrl, loadedNavigation } of candidates) {
         if (attempted.has(sig)) continue;
-        if (await blocked() || timeLeft() <= PAUSE_MS || !takeStep()) break;
-        if (navigation !== loadedNavigation) {
-          if (!takeStep() || !(await pause(page, timeLeft)) || stopReason) break;
-          intent(`view ${u0.pathname}`);
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeout(20000) });
-          if (await blocked() || page.url() !== loadedUrl) break;
-          loadedNavigation = navigation;
-        }
-        const current = (await describeForms(page))[form.index];
-        if (!current || formSignature(current) !== sig || current.submits.join(' ') !== form.submits.join(' ')) continue;
-        const selected = selectSubmit(current, startUrl, !safe && allowWrites);
-        if (JSON.stringify(selected) !== JSON.stringify(button)) continue;
-        attempted.add(sig);
-        try {
-          record.executed = await fillAndSubmit(page, current, selected, timeLeft, blocked, () => {
-            intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
-              safe ? { effect: 'read', form_method: selected.method, form_action: selected.action } : {});
-            allowedFormAction = selected.method === 'POST' ? normUrl(selected.action) : null;
-          });
-          if (record.executed) Object.assign(record, { action: selected.action, method: selected.method });
-          else attempted.delete(sig);
-        } finally {
-          allowedFormAction = null;
+        let loaded = loadedNavigation;
+        for (const values of searchCases(form, button, links, Boolean(safe && taskOverlap(tokens(text), objective)))) {
+          if (frame.isDetached() || !sameOriginFrame(frame) || await blocked() || timeLeft() <= PAUSE_MS) break;
+          const reload = loaded !== navigations.get(frame);
+          if (!takeStep(reload ? 2 : 1)) break;
+          if (reload) {
+            if (!(await pause(page, timeLeft)) || stopReason) break;
+            intent(`view ${new URL(loadedUrl).pathname}`);
+            await frame.goto(loadedUrl, { waitUntil: 'domcontentloaded', timeout: timeout(20000) });
+            if (await blocked() || frame.url() !== loadedUrl || !sameOriginFrame(frame)) break;
+            loaded = navigations.get(frame);
+          }
+          const current = (await describeForms(frame).catch(() => []))[form.index];
+          if (!current || formSignature(current) !== sig || current.submits.join(' ') !== form.submits.join(' ')) break;
+          const selected = selectSubmit(current, startUrl, !safe && allowWrites);
+          if (JSON.stringify(selected) !== JSON.stringify(button)) break;
+          try {
+            const executed = await fillAndSubmit(page, frame, current, selected, timeLeft, blocked, () => {
+              intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
+                safe ? { effect: 'read', form_method: selected.method, form_action: selected.action } : {});
+              allowedFormAction = selected.method === 'POST' ? {url:normUrl(selected.action),frame} : null;
+            }, values);
+            if (!executed) break;
+            attempted.add(sig);
+            Object.assign(record, { executed:true, action:selected.action, method:selected.method });
+          } finally {
+            allowedFormAction = null;
+          }
         }
         if (await blocked()) break;
       }
     } catch (e) {
-      console.log(`  error on ${url}: ${e.message.split('\n')[0]}`);
+      say(`  error on ${url}: ${e.message.split('\n')[0]}`);
     }
   }, { minMs: PAUSE_MS });
-  if (stopReason) console.log(`Stopped exploration: ${stopReason}`);
+  if (stopReason) say(`Stopped exploration: ${stopReason}`);
   const records = [...formsSeen.values()];
   fs.writeFileSync(path.join(outDir, 'forms.json'), JSON.stringify(records, null, 1));
   await context.close();
-  await browser.close();
-  require('./scrub').scrubRun(outDir);
+  const scrubbed = require('./scrub').scrubRun(outDir);
   const unsubmitted = records.filter(f => !f.executed).length;
-  console.log(`Done: ${pageCount} pages, ${records.length} forms (${unsubmitted} forms not submitted, see forms.json) -> ${outDir}`);
+  say(`Done: ${pageCount} pages, ${records.length} forms (${unsubmitted} forms not submitted, see forms.json) -> ${outDir}`);
+  return {outDir,pages:pageCount,visited:[...visited],forms:records.length,unsubmitted,loggedIn,scrubbed};
+  } finally {
+    await browser.close();
+  }
 }
 
-module.exports = { linkScore, selectSubmit, tokens };
-if (require.main === module) explore().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { explore, langOf, isLanguageLink, linkScore, selectSubmit, tokens };
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  const [url,outDir] = args.filter(a => !a.startsWith('--'));
+  const opt = key => args.find(a => a.startsWith(`--${key}=`))?.slice(key.length + 3);
+  explore({url,outDir,task:opt('task'),actions:opt('actions'),maxPages:opt('max-pages'),maxSteps:opt('max-steps'),
+    maxSeconds:opt('max-seconds'),loginUrl:opt('login-url'),headed:args.includes('--headed'),allowWrites:args.includes('--allow-writes')})
+    .catch(error => { console.error(error); process.exitCode = 1; });
+}

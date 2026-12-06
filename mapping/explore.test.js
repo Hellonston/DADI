@@ -186,6 +186,51 @@ test('implicit search stays available without accepting an implicit POST or hidd
   assert.equal(selectSubmit({ ...implicit, action: new URL('/save.php', start).href }, start), null);
 });
 
+test('a same-origin frame submits two paced read-only postbacks using current hidden form state', {timeout:35000}, async t => {
+  const bodies = [];
+  let state = 0;
+  const server = createServer(async (req,res) => {
+    res.setHeader('Content-Type','text/html');
+    if (req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      bodies.push([req.url,new URLSearchParams(body),Date.now()]);
+      return res.end('<p>Results</p>');
+    }
+    if (req.url === '/frame') return res.end(`
+      <form method="post" action="/frame">
+        <input name="__VIEWSTATE" type="hidden" value="${++state}">
+        <input name="__EVENTTARGET" type="hidden">
+        <input name="__EVENTARGUMENT" type="hidden">
+        <label>Catalog object <input type="search" name="q"></label>
+        <a href="javascript:__doPostBack('lookup','')">Search catalog</a>
+        <a href="javascript:__doPostBack('save','')">Save catalog</a>
+      </form>
+      <script>function __doPostBack(target,arg) {
+        const f = document.forms[0];
+        f.elements.namedItem('__EVENTTARGET').value = target;
+        f.elements.namedItem('__EVENTARGUMENT').value = arg;
+        f.submit();
+      }</script>`);
+    res.end('<iframe src="/frame"></iframe><iframe style="display:none" src="/frame"></iframe>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-frame-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search the catalog for an object','--max-pages=1','--max-steps=4'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.deepEqual(bodies.map(([url,body]) => [url,body.get('__EVENTTARGET'),body.get('q')]),
+    [['/frame','lookup','test'],['/frame','lookup','test two']],
+    stdout + await readFile(join(dir,'actions.jsonl'),'utf8'));
+  assert.notEqual(bodies[0][1].get('__VIEWSTATE'),bodies[1][1].get('__VIEWSTATE'));
+  assert.ok(bodies[1][2] - bodies[0][2] >= 1000);
+  const har = JSON.parse(await readFile(join(dir,'network.har'),'utf8'));
+  assert.equal(har.log.entries.filter(e => e.request.method === 'POST' && e.response.status === 200).length,2);
+});
+
 test('a block during page load stops before submitting or visiting another page', { timeout: 30000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dadi-explorer-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

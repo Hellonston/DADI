@@ -45,10 +45,10 @@ async function runObjectives(total, objectives, hasWork, visit, { now = () => pe
     const started = now();
     const timeLeft = () => Math.max(0, budget.ms - Math.ceil(now() - started));
     let stepsLeft = Math.min(budget.steps, stepLimit);
-    const takeStep = () => {
-      if (!stepsLeft || !timeLeft()) return false;
-      budget.steps--;
-      stepsLeft--;
+    const takeStep = (count = 1) => {
+      if (stepsLeft < count || !timeLeft()) return false;
+      budget.steps -= count;
+      stepsLeft -= count;
       return true;
     };
     if (!takeStep()) return;
