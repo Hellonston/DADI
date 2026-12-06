@@ -229,6 +229,7 @@ export type Call = {
   ui_effect?: string | null;
   capture_pass?: string | null; resource_type?: string | null; targeted_ui?: boolean;
   html_evidence?: ReturnType<typeof htmlEvidence>; target_links?: Set<string>;
+  partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
 };
@@ -377,6 +378,48 @@ const queryPath = (path: string) => QUERY_POST.test(path) && !U.DESTRUCTIVE.test
 
 const bodyKeys = (c: Call) => (isDict(c.req_body) ? Object.keys(c.req_body) : []);
 
+function partialInteraction(c: Call): string | undefined {
+  const body = c.req_body;
+  if (c.method !== "POST" || !isDict(body)) return;
+  for (const prefix of ["javax.faces.", "jakarta.faces."]) {
+    const source = body[prefix + "source"];
+    if (body[prefix + "partial.ajax"] !== "true" || typeof source !== "string" || !source) continue;
+    const event = body[prefix + "behavior.event"];
+    if (Object.hasOwn(body, source + "_query") && body[prefix + "partial.render"] === source) return "autocomplete";
+    if (Object.hasOwn(body, source + "_pagination") && body[prefix + "partial.render"] === source) return "pagination";
+    if (event === "rowSelect" && Object.hasOwn(body, source + "_instantSelection")) return "row_selection";
+    if ((event === "change" || event === "valueChange") &&
+        /^\s*<select\b[^>]*>.*?<\/select>\s*[^<>]*$/is.test(U.partialFragments(c.res_text))) return "dependent_select";
+    if (/^poll(?:[A-Z_]|$)/.test(source.split(":").at(-1)!)) return "timer";
+  }
+  const target = body.__EVENTTARGET;
+  if (body.__ASYNCPOST === "true" && typeof target === "string") {
+    if (/^tmr(?:[A-Z_]|$)/.test(target.split("$").at(-1)!)) return "timer";
+    const panel = /\|updatePanel\|[^|]+\|([^|]*)\|/.exec(c.res_text);
+    if (Object.hasOwn(body, target) && panel &&
+        /^\s*<select\b[^>]*>.*?<\/select>\s*$/is.test(panel[1])) return "dependent_select";
+  }
+}
+
+const DIALOG = /^\s*<[\w-]+\s+[^>]*\b(?:class=["'][^"']*\b(?:ui-dialog|modal)\b|role=["'](?:alertdialog|dialog)["'])/i;
+
+function opensDialog(c: Call): boolean {
+  const body = c.req_body, text = c.res_text;
+  if (c.method !== "POST" || !(c.status >= 200 && c.status < 300) || !isDict(body)) return false;
+  if (["javax.faces.partial.ajax", "jakarta.faces.partial.ajax"].some((k) => body[k] === "true")) {
+    if (!/<partial-response\b/.test(text) || /<(?:redirect|error|insert|delete|attributes)\b/.test(text)) return false;
+    const content = [...text.matchAll(/<update\b[^>]*\bid=["']([^"']+)["'][^>]*>(.*?)<\/update>/gs)]
+      .filter((m) => !/(?:javax|jakarta)\.faces\.ViewState/.test(m[1]));
+    return content.length === 1 && (DIALOG.test(U.partialFragments(content[0][2])) ||
+      /^(?:dlg|dialog)(?:[A-Z_]|$)/.test(content[0][1].split(":").at(-1)!));
+  }
+  if (body.__ASYNCPOST === "true") {
+    const panels = [...text.matchAll(/\|updatePanel\|[^|]+\|([^|]*)/g)];
+    return panels.length === 1 && DIALOG.test(panels[0][1]);
+  }
+  return false;
+}
+
 /** A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that page
  *  again with data and no message: paging, a year or a filter picked on the page, not a write. Universal. */
 export function imagePostback(c: Call): boolean {
@@ -387,15 +430,40 @@ export function imagePostback(c: Call): boolean {
   return U.htmlTables(c.res_text).length > 0 && !U.userMessages(U.htmlMessages(c.res_text)).length;
 }
 
+function commandEffect(c: Call): string | undefined {
+  const body = c.req_body;
+  if (c.method !== "POST" || !isDict(body)) return;
+  const argument = body.__EVENTARGUMENT;
+  const grid = typeof argument === "string" ? /^(Edit|Update|Delete)\$\d+$/i.exec(argument) : null;
+  if (grid && truthy(body.__EVENTTARGET)) return grid[1].toLowerCase() === "edit" ? "prepare" : grid[1].toLowerCase();
+  const source = ["__EVENTTARGET", "javax.faces.source", "jakarta.faces.source"]
+    .map((key) => body[key]).find((value): value is string => typeof value === "string" && !!value) || "";
+  const base = source.split(/[$:]/).at(-1)!;
+  const prefix = /^(btn|cmd|lnk|link|button|imgbtn|ibtn|bt)/i.exec(base)?.[0] || "";
+  const control = (prefix && /[A-Z0-9_]/.test(base[prefix.length] || "") ? base.slice(prefix.length) : base.replace(/^(btn|lnk)/, "")) ||
+    urlsplit(c.url).path.split("/").at(-1)!.split(".")[0];
+  const tokens = U.snake(control.replace(/([a-z0-9])([A-Z])/g, "$1_$2")).split("_");
+  const verb = tokens.find((t) => !["confirm", "confirmar", "yes", "si"].includes(t)) || "";
+  if (/^(?:delete|remove|void|cancel\w*|anula\w*|elimin\w*|borrar)$/.test(verb)) return "delete";
+  if (/^(?:update|change|edit|reschedule|actualiza\w*|modifica\w*|cambiar|reagend\w*)$/.test(verb)) return "update";
+  if (["save", "guardar"].includes(verb) && c.status >= 200 && c.status < 300 &&
+      />[^<>]*\b(?:updated|actualizad[oa]s?|modificad[oa]s?)\s*[.!]?\s*</i.test(U.partialFragments(c.res_text))) return "update";
+  if (/^(?:search|find|query|lookup|filter|buscar|consultar|download|print|export\w*|descargar|imprimir)$/.test(verb)) return "read";
+  if (["create", "add", "crear", "agregar", "register", "registrar", "upload", "subir"].includes(verb)) return "create";
+}
+
 /** Universal HTTP rules only. This is the baseline the deciders are compared against. */
 export function baseline(c: Call, businessActions: string[]) {
   const m = c.method, path = urlsplit(c.url).path.toLowerCase();
+  const effect = c.command_effect;
   let role: string, verb: string;
   if (c.polling) [role, verb] = ["noise", "none"];
   else if (/login|logout|signin|signout|auth|session|token|ingreso|salir/.test(path) || c.sends_secret) [role, verb] = ["auth", "auth"];
   else if (m === "DELETE") [role, verb] = ["business_write", "delete"];
   else if (m === "PUT" || m === "PATCH") [role, verb] = ["business_write", "update"];
-  else if (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k)))) [role, verb] = ["ui_support", "none"];
+  else if (c.partial_interaction || (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k))))) [role, verb] = ["ui_support", "none"];
+  else if (c.opens_dialog || effect === "prepare") [role, verb] = ["form_page", "none"];
+  else if (effect) [role, verb] = [effect === "read" ? "business_read" : "business_write", effect];
   else if (m === "POST" && (queryPath(path) || RESOURCE_PHASE.test(urlsplit(c.url).query || "") || bodyKeys(c).some((k) => QUERY_KEY.test(k))))
     [role, verb] = ["business_read", "read"];
   else if (m === "POST" && (c.ui_effect === "read" || imagePostback(c))) [role, verb] = ["business_read", "read"]; // filters/navigation, not writes
@@ -409,9 +477,9 @@ export function baseline(c: Call, businessActions: string[]) {
   const text = [c.ui_action, c.url, truthy(c.req_body) ? pyDumps(c.req_body, { ensureAscii: false }) : ""].filter(Boolean).join(" ");
   const act = guessAction(text, businessActions);
   const av = actionVerb(act);
-  if (av && (role === "business_write" || role === "business_read") && m === "POST") {
-    verb = av !== "auth" ? av : verb; // a POST does not say what it does; the person's action name does
-    role = av === "read" ? "business_read" : role;
+  if (av && av !== "auth" && !effect && role === "business_write" && m === "POST") {
+    verb = av;
+    role = av === "read" ? "business_read" : "business_write";
   }
   const crit = ({ business_write: 0.85, business_read: 0.7, auth: 0.8, form_page: 0.3, ui_support: 0.2, noise: 0.05 } as any)[role];
   return { role, critical: crit, verb, business_action: act, source: "baseline" } as Record<string, any>;
@@ -431,6 +499,9 @@ export function requestState(c: Call) {
     triggering_ui_action: c.ui_action,
     capture: { resource_type: c.resource_type ?? null, pass: c.capture_pass ?? null, targeted_ui: !!c.targeted_ui },
     html_evidence: c.html_evidence || {},
+    ...(c.partial_interaction ? { partial_interaction: c.partial_interaction } : {}),
+    ...(c.command_effect ? { command_effect: c.command_effect } : {}),
+    ...(c.opens_dialog ? { opens_dialog: true } : {}),
     consumed_fields: (c.depends_on || []).map((d) => d.field),
     ...(c.ui_effect ? { explorer_verdict: "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed" } : {}),
     prev_request: c.prev, next_request: c.next,
@@ -960,6 +1031,9 @@ export async function mapCapture(o: MapOptions) {
   for (const c of calls) {
     c.path = templates.get(U.pathKey(scope(c), c.path))!;
     c.html_evidence = htmlEvidence(c, [task, ...biz].join(" "));
+    c.partial_interaction = partialInteraction(c);
+    c.command_effect = commandEffect(c);
+    c.opens_dialog = opensDialog(c);
   }
   // polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
   const groups = new Map<string, Call[]>();

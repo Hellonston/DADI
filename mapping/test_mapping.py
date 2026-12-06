@@ -8,6 +8,60 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_dialog_only_response_prepares_a_command(self):
+        start = "<partial-response><changes>"
+        end = '<update id="javax.faces.ViewState"><![CDATA[state]]></update></changes></partial-response>'
+        dialog = '<update id="page:prompt"><![CDATA[<div role="alertdialog">Proceed?</div>]]></update>'
+        call = dict(method="POST", url="https://example.com/records", polling=False, sends_secret=False,
+                    ui_action=None, status=200, res_text=start + dialog + end, command_effect="delete",
+                    req_body={"javax.faces.partial.ajax": "true"})
+        call["opens_dialog"] = mapper.opens_dialog(call)
+        self.assertTrue(call["opens_dialog"])
+        self.assertEqual(mapper.baseline(call, [])["role"], "form_page")
+        call["res_text"] = start + dialog + '<update id="page:records">Updated records</update>' + end
+        call["opens_dialog"] = mapper.opens_dialog(call)
+        self.assertFalse(call["opens_dialog"])
+        self.assertEqual(mapper.baseline(call, [])["verb"], "delete")
+
+    def test_postback_verb_uses_invoked_command_not_page_or_input_names(self):
+        call = dict(method="POST", url="https://example.com/search", polling=False, sends_secret=False,
+                    ui_action=None, status=200, res_text="",
+                    req_body={"__EVENTTARGET": "root$btnDeleteRecord", "filter": "red"})
+        call["command_effect"] = mapper.command_effect(call)
+        decision = mapper.baseline(call, ["search records"])
+        self.assertEqual((decision["role"], decision["verb"]), ("business_write", "delete"))
+
+        call["req_body"] = {"__EVENTTARGET": "root$grid", "__EVENTARGUMENT": "Edit$2"}
+        call["command_effect"] = mapper.command_effect(call)
+        self.assertEqual(mapper.baseline(call, [])["role"], "form_page")
+
+        call["req_body"] = {"jakarta.faces.source": "page:btnSearchCancellationRequests"}
+        call["command_effect"] = mapper.command_effect(call)
+        decision = mapper.baseline(call, [])
+        self.assertEqual((decision["role"], decision["verb"]), ("business_read", "read"))
+
+    def test_partial_ui_events_are_not_business_actions(self):
+        src = "page:field"
+        base = {"jakarta.faces.partial.ajax": "true", "jakarta.faces.source": src,
+                "jakarta.faces.partial.render": src}
+        call = dict(method="POST", url="https://example.com/search", polling=False, sends_secret=False,
+                    ui_action=None, res_text="", req_body={**base, src + "_query": "pear"})
+        call["partial_interaction"] = mapper.partial_interaction(call)
+        self.assertEqual(call["partial_interaction"], "autocomplete")
+        self.assertEqual(mapper.baseline(call, [])["role"], "ui_support")
+
+        call.update(req_body={**base, "jakarta.faces.behavior.event": "change"},
+                    res_text="<update><![CDATA[<span>Saved</span>]]></update>")
+        self.assertIsNone(mapper.partial_interaction(call))
+        call["res_text"] = "<update><![CDATA[<select><option>Available</option></select>]]></update>"
+        self.assertEqual(mapper.partial_interaction(call), "dependent_select")
+
+        call.update(req_body={"__ASYNCPOST": "true", "__EVENTTARGET": "page$selector", "page$selector": "1"},
+                    res_text="|updatePanel|panel|<select><option>Available</option></select>|")
+        self.assertEqual(mapper.partial_interaction(call), "dependent_select")
+        call["req_body"]["__ASYNCPOST"] = "false"
+        self.assertIsNone(mapper.partial_interaction(call))
+
     def test_dependencies_require_same_run_and_a_consumed_value(self):
         url = "https://portal.example.com"
 

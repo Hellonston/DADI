@@ -418,6 +418,58 @@ def body_keys(c):
     return list(c["req_body"].keys()) if isinstance(c["req_body"], dict) else []
 
 
+def partial_interaction(c):
+    """Recognize UI mechanics from structured postback events, not the page URL."""
+    body = c["req_body"]
+    if c["method"] != "POST" or not isinstance(body, dict):
+        return None
+    for prefix in ("javax.faces.", "jakarta.faces."):
+        source = body.get(prefix + "source")
+        if body.get(prefix + "partial.ajax") != "true" or not isinstance(source, str) or not source:
+            continue
+        event = body.get(prefix + "behavior.event")
+        if source + "_query" in body and body.get(prefix + "partial.render") == source:
+            return "autocomplete"
+        if source + "_pagination" in body and body.get(prefix + "partial.render") == source:
+            return "pagination"
+        if event == "rowSelect" and source + "_instantSelection" in body:
+            return "row_selection"
+        if event in ("change", "valueChange") and re.fullmatch(
+                r"\s*<select\b[^>]*>.*?</select>\s*[^<>]*", U.partial_fragments(c["res_text"]), re.I | re.S):
+            return "dependent_select"
+        if re.match(r"poll(?:[A-Z_]|$)", source.rsplit(":", 1)[-1]):
+            return "timer"
+    target = body.get("__EVENTTARGET")
+    if body.get("__ASYNCPOST") == "true" and isinstance(target, str):
+        if re.match(r"tmr(?:[A-Z_]|$)", target.rsplit("$", 1)[-1]):
+            return "timer"
+        panel = re.search(r"\|updatePanel\|[^|]+\|([^|]*)\|", c["res_text"])
+        if target in body and panel and re.fullmatch(r"\s*<select\b[^>]*>.*?</select>\s*", panel[1], re.I | re.S):
+            return "dependent_select"
+    return None
+
+
+DIALOG = re.compile(r"""^\s*<[\w-]+\s+[^>]*\b(?:class=["'][^"']*\b(?:ui-dialog|modal)\b|role=["'](?:alertdialog|dialog)["'])""", re.I)
+
+
+def opens_dialog(c):
+    """Distinguish a dialog-only partial response from a command that returned a result."""
+    body, text = c["req_body"], c["res_text"]
+    if c["method"] != "POST" or not 200 <= (c["status"] or 0) < 300 or not isinstance(body, dict):
+        return False
+    if any(body.get(prefix + "partial.ajax") == "true" for prefix in ("javax.faces.", "jakarta.faces.")):
+        if not re.search(r"<partial-response\b", text) or re.search(r"<(?:redirect|error|insert|delete|attributes)\b", text):
+            return False
+        updates = re.findall(r"""<update\b[^>]*\bid=["']([^"']+)["'][^>]*>(.*?)</update>""", text, re.S)
+        content = [(key, value) for key, value in updates if not re.search(r"(?:javax|jakarta)\.faces\.ViewState", key)]
+        return len(content) == 1 and (bool(DIALOG.search(U.partial_fragments(content[0][1]))) or
+                                      bool(re.match(r"(?:dlg|dialog)(?:[A-Z_]|$)", content[0][0].rsplit(":", 1)[-1])))
+    if body.get("__ASYNCPOST") == "true":
+        panels = re.findall(r"\|updatePanel\|[^|]+\|([^|]*)", text)
+        return len(panels) == 1 and bool(DIALOG.search(panels[0]))
+    return False
+
+
 def image_postback(c):
     """A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that
     page again with data and no message: paging, a year or a filter picked on the page, not a write. Universal."""
@@ -431,9 +483,41 @@ def image_postback(c):
     return len(U.html_tables(c["res_text"])) > 0 and not U.user_messages(U.html_messages(c["res_text"]))
 
 
+def command_effect(c):
+    """Read the invoked command rather than unrelated fields submitted with it."""
+    body = c["req_body"]
+    if c["method"] != "POST" or not isinstance(body, dict):
+        return None
+    argument = body.get("__EVENTARGUMENT")
+    grid_command = re.fullmatch(r"(Edit|Update|Delete)\$\d+", argument, re.I) if isinstance(argument, str) else None
+    if grid_command and body.get("__EVENTTARGET"):
+        return {"edit": "prepare", "update": "update", "delete": "delete"}[grid_command[1].lower()]
+    source = next((body.get(key) for key in ("__EVENTTARGET", "javax.faces.source", "jakarta.faces.source")
+                   if isinstance(body.get(key), str) and body[key]), "")
+    control = U.CONTROL_PREFIX.sub("", re.split(r"[$:]", source)[-1])
+    if not control:
+        control = urlsplit(c["url"]).path.rsplit("/", 1)[-1].split(".", 1)[0]
+    tokens = U._snake(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", control)).split("_")
+    verb = next((t for t in tokens if t not in ("confirm", "confirmar", "yes", "si")), "")
+    if re.fullmatch(r"delete|remove|void|cancel\w*|anula\w*|elimin\w*|borrar", verb):
+        return "delete"
+    if re.fullmatch(r"update|change|edit|reschedule|actualiza\w*|modifica\w*|cambiar|reagend\w*", verb):
+        return "update"
+    if verb in ("save", "guardar") and 200 <= (c.get("status") or 0) < 300:
+        fragments = U.partial_fragments(c["res_text"])
+        if re.search(r">[^<>]*\b(?:updated|actualizad[oa]s?|modificad[oa]s?)\s*[.!]?\s*<", fragments, re.I):
+            return "update"
+    if re.fullmatch(r"search|find|query|lookup|filter|buscar|consultar|download|print|export\w*|descargar|imprimir", verb):
+        return "read"
+    if verb in ("create", "add", "crear", "agregar", "register", "registrar", "upload", "subir"):
+        return "create"
+    return None
+
+
 def baseline(c, business_actions):
     """Universal HTTP rules only. This is the baseline the deciders are compared against."""
     m, path = c["method"], urlsplit(c["url"]).path.lower()
+    effect = c.get("command_effect")
     if c["polling"]:
         role, verb = "noise", "none"
     elif re.search(r"login|logout|signin|signout|auth|session|token|ingreso|salir", path) or c["sends_secret"]:
@@ -442,8 +526,12 @@ def baseline(c, business_actions):
         role, verb = "business_write", "delete"
     elif m in ("PUT", "PATCH"):
         role, verb = "business_write", "update"
-    elif m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c))):
+    elif c.get("partial_interaction") or (m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c)))):
         role, verb = "ui_support", "none"   # suggestions / autocomplete while typing
+    elif c.get("opens_dialog") or effect == "prepare":
+        role, verb = "form_page", "none"
+    elif effect:
+        role, verb = ("business_read" if effect == "read" else "business_write"), effect
     elif m == "POST" and (query_path(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
                           or any(QUERY_KEY.search(k) for k in body_keys(c))):
         role, verb = "business_read", "read"   # a POST that only queries: search, filter, calculate, resource phase
@@ -465,9 +553,9 @@ def baseline(c, business_actions):
     text = " ".join(filter(None, [c["ui_action"], c["url"], json.dumps(c["req_body"], ensure_ascii=False) if c["req_body"] else ""]))
     act = guess_action(text, business_actions)
     av = action_verb(act)
-    if av and role in ("business_write", "business_read") and m == "POST":
-        verb = av if av != "auth" else verb   # a POST does not say what it does; the person's action name does
-        role = "business_read" if av == "read" else role
+    if av and av != "auth" and not effect and role == "business_write" and m == "POST":
+        verb = av
+        role = "business_read" if av == "read" else "business_write"
     crit = {"business_write": 0.85, "business_read": 0.7, "auth": 0.8, "form_page": 0.3, "ui_support": 0.2, "noise": 0.05}[role]
     return {"role": role, "critical": crit, "verb": verb, "business_action": act, "source": "baseline"}
 
@@ -484,6 +572,9 @@ def request_state(c):
         "triggering_ui_action": c["ui_action"],
         "capture": {"resource_type": c.get("resource_type"), "pass": c.get("capture_pass"), "targeted_ui": c.get("targeted_ui", False)},
         "html_evidence": c.get("html_evidence", {}),
+        **({"partial_interaction": c["partial_interaction"]} if c.get("partial_interaction") else {}),
+        **({"command_effect": c["command_effect"]} if c.get("command_effect") else {}),
+        **({"opens_dialog": True} if c.get("opens_dialog") else {}),
         "consumed_fields": [d["field"] for d in c["depends_on"]],
         **({"explorer_verdict": "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed"}
            if c.get("ui_effect") else {}),
@@ -760,6 +851,9 @@ def main():
     for c in calls:
         c["path"] = templates[((c["method"], c["host"]), c["request_path"])]
         c["html_evidence"] = html_evidence(c, " ".join([task, *biz]))
+        c["partial_interaction"] = partial_interaction(c)
+        c["command_effect"] = command_effect(c)
+        c["opens_dialog"] = opens_dialog(c)
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
     for c in calls:
