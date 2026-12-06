@@ -8,6 +8,7 @@ import { startCapture } from './recorder.ts';
 import { anonymize, type AnonymizeInput, type AnonymizeResult } from './anonymize.ts';
 import { writeCapture } from './output.ts';
 import { startControl } from './control.ts';
+import { Cua } from './cua.ts';
 import { auditDir } from './audit.ts';
 import type { Har } from './har.ts';
 
@@ -15,9 +16,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = `usage:
   dadi capture <url> [--task "..." | --task-file task.md] [--portal name] [--out dir]
                      [--redact-file file] [--channel chrome] [--no-screenshots] [--headless]
-                     [--control dir | --no-control]
+                     [--control dir | --no-control] [--driver playwright|cua]
   dadi anonymize <file.har> [--out dir] [--redact-file file] [--delete-input]
   dadi audit <capture dir>      re-check a capture: no live cookies, tokens, passwords, e-mails, phones
+
+--driver cua: the agent's clicks and typing go through Cua Driver (github.com/trycua/cua) and the OS accessibility
+layer, in the background; Playwright still records. Needs cua-driver installed (or DADI_CUA_BIN) and a visible window.
 
 Terms to hide everywhere (your name, RUT, e-mail, phone, address), one per line:
   ~/.dadi/redact.txt (default), --redact-file, or DADI_REDACT="a;b;c"`;
@@ -80,8 +84,18 @@ async function capture(url: string, o: Record<string, string | boolean>) {
   console.log(`  ${terms.length} extra terms to hide${terms.length ? '' : ' (add your name, RUT, e-mail... to ~/.dadi/redact.txt)'}`);
   console.log('  Log in yourself. Use the DADI bar (bottom left): Next pass, Error pass, Mark step, Finish. Or close the window, or Ctrl+C.');
   const started = new Date().toISOString();
+  const driver = (o.driver as string) || 'playwright';
+  if (!['playwright', 'cua'].includes(driver)) throw new Error(`unknown --driver ${driver} (playwright or cua)`);
+  if (driver === 'cua' && o['no-control']) throw new Error('--driver cua drives through the control channel: drop --no-control');
+  let cua: Cua | undefined, stopDaemon = async () => {};
+  if (driver === 'cua') {
+    if (o.headless) console.log('  warning: Cua Driver acts on visible windows; --headless will not work with it');
+    cua = new Cua(o['cua-bin'] as string | undefined);
+    stopDaemon = await cua.ensureDaemon(m => console.log(`  ${m}`));
+    console.log(`  Agent driver: Cua Driver (${cua.bin}), session ${cua.session}`);
+  }
   const h = await startCapture({ url, headless: !!o.headless, channel: o.channel as string | undefined, screenshots: !o['no-screenshots'], log: m => console.log(`  ${m}`) });
-  const stopControl = o['no-control'] ? () => {} : startControl(path.resolve((o.control as string) || path.join(ROOT, 'out', '.control')), { ...h, terms, log: m => console.log(`  ${m}`) });
+  const stopControl = o['no-control'] ? () => {} : startControl(path.resolve((o.control as string) || path.join(ROOT, 'out', '.control')), { ...h, terms, log: m => console.log(`  ${m}`), cua });
   let sigints = 0;
   const onSignal = (sig: string) => { if (++sigints > 1) { console.error('\nAborted: nothing written.'); process.exit(130); } console.log(`\nFinishing (${sig})...`); h.finish(sig === 'SIGINT' ? 'ctrl+c' : sig.toLowerCase()); };
   process.on('SIGINT', () => onSignal('SIGINT'));
@@ -91,6 +105,7 @@ async function capture(url: string, o: Record<string, string | boolean>) {
   console.log(`Finishing (${reason}): anonymizing...`);
   stopControl();
   const raw = await h.stop();
+  await stopDaemon().catch(() => {});
   const res = safeAnonymize({ har: raw.har, actions: raw.actions, snapshots: raw.snapshots, terms, task });
   await writeCapture(dir, res, { url: res.actions[0]?.page || url, portal, passes: raw.passes, finishedBy: raw.finishedBy, started, ended: new Date().toISOString() });
   summary(dir, res);

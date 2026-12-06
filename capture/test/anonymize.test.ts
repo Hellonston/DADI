@@ -212,3 +212,17 @@ test('a $ inside a token (analytics cookies, ids) is not an amount', () => {
   assert.ok(t.includes('10$123456789_42h7'));
   assert.ok(!t.includes('1.234.567'));
 });
+
+test('phones in any format the detector matches are replaced everywhere, including older 8-digit numbers', () => {
+  const js = 'var m = "Mesa de Ayuda al: 600 0061 211 \u00f3 +56 2 2904400"; var n = "+56 2 2290 4400";';
+  const json = JSON.stringify({ html: '<svg><use href="#i"></use></svg>+56 2 2904400' });
+  const har = { log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [
+    entry(0, 'GET', 'https://x.example.cl/a.js', {}, undefined, 200, {}, { mimeType: 'application/javascript', text: js }),
+    entry(1, 'GET', 'https://x.example.cl/b', {}, undefined, 200, {}, { mimeType: 'application/json', text: json }),
+  ] } };
+  const r = anonymize({ har: har as any, actions: [], snapshots: [] });
+  const out = r.har.log.entries.map(e => e.response.content.text).join('\n');
+  assert.ok(!out.includes('2904400') && !out.includes('2290 4400'), out);
+  assert.match(out, /\+56 2 \d{7}/);
+  assert.equal(r.report.leakCheck.passed, true);
+});

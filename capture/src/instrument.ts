@@ -34,6 +34,12 @@ export const INIT_SCRIPT = `(() => {
     send('click', el);
   }, true);
   document.addEventListener('submit', e => send('submit', e.target), true);
+  // Enter in a field often submits through JavaScript with no submit event: log it as its own step.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || fromToolbar(e) || e.isComposing) return;
+    const el = e.target;
+    if (el && /^(INPUT|SELECT)$/.test(el.tagName || '')) send('key', el, { key: 'Enter' });
+  }, true);
   document.addEventListener('change', e => {
     if (fromToolbar(e)) return;
     const el = e.target;

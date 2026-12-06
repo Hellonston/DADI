@@ -66,9 +66,19 @@ While recording, an agent (or a script) can drive the browser through files in `
 
 It never fills a password field, and it refuses to click anything that looks final (emitir, firmar, enviar, pagar, confirmar...) unless the command carries `"force": true`, which the agent sends only after the person says yes. `--no-control` turns it off.
 
+### Cua Driver as the hands (`--driver cua`)
+
+With `--driver cua`, the same commands go through [Cua Driver](https://github.com/trycua/cua) (MIT): clicks and typing travel through the operating system's accessibility layer, in the background, without taking the mouse, the way a person's would. Playwright keeps recording the network. Because Cua works on any window, the same driver serves other browsers and desktop apps.
+
+- `view` reads the window's accessibility tree and writes it anonymized: `[104] TextField "¿Qué desea buscar?" = "computadores"`, `[33] Button "Iniciar Sesión"`, `[56] CheckBox "Publicado" checked`. Browser UI (address bar, tabs, menus) is left out unless the command carries `"chrome": true`; `"query": "buscar|monto"` narrows a large tree.
+- Refs are element numbers of the last read. Read again after the page changes.
+- `fill` types with `type_text`, `select` uses `set_value`, `click`/`check` press the element, `press {key}` sends a key. `goto`, `back`, `tab`, `wait`, `pass`, `mark` and `finish` work as with Playwright.
+- Same guards: password fields (secure text fields) are refused, and final-looking buttons are blocked without `"force": true`.
+- Needs `cua-driver` on the PATH (or `DADI_CUA_BIN` / `--cua-bin`) with Accessibility and Screen Recording granted. dadi starts the Cua daemon if it is not running and stops it at the end. It does not change your Claude Code settings.
+
 ## Options
 
-`--portal name`, `--out dir`, `--task "..."` or `--task-file f`, `--redact-file f`, `--channel chrome` (use the installed Chrome instead of Playwright's Chromium), `--no-screenshots`, `--headless`.
+`--portal name`, `--out dir`, `--task "..."` or `--task-file f`, `--redact-file f`, `--channel chrome` (use the installed Chrome instead of Playwright's Chromium), `--no-screenshots`, `--headless`, `--driver playwright|cua`, `--cua-bin path`.
 
 ## Tests
 

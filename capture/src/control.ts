@@ -14,6 +14,7 @@ import { Anonymizer } from './anonymize.ts';
 import { COLLECT_SCRIPT, HIDE_TOOLBAR_CSS } from './instrument.ts';
 import { classifyKey } from './rules.ts';
 import { redactPngs } from './screens.ts';
+import { Cua, cuaKey, fieldValue, isSecret, elementLabel, type CuaElement } from './cua.ts';
 
 export const FINAL_RE = /\b(emitir|firmar|enviar|confirmar|pagar|ofertar|publicar|aceptar|presentar|declarar|transferir|submit|send|sign|pay|confirm)\b/i;
 
@@ -46,12 +47,14 @@ const OUTLINE_SCRIPT = `(fi) => {
 }`;
 
 interface Item { ref: string; tag: string; type: string; name: string; label: string; field: string; placeholder: string; value: string | null; options: string[] | null; href: string; disabled: boolean; inView: boolean }
-interface Cmd { id: number; op: string; ref?: string; text?: string; value?: string; url?: string; key?: string; dy?: number; index?: number; kind?: string; ms?: number; shot?: boolean; force?: boolean }
+interface Cmd { id: number; op: string; ref?: string; text?: string; value?: string; url?: string; key?: string; dy?: number; index?: number; kind?: string; ms?: number; shot?: boolean; force?: boolean; query?: string; chrome?: boolean }
 
 export interface ControlDeps {
   currentPage(): Page | null; pages(): Page[]; setCurrent(p: Page): void;
   actions(): UiAction[]; pass(): string; setPass(kind: 'next-pass' | 'error-pass'): string; mark(): void; finish(reason: string): void;
   terms: string[]; log(m: string): void;
+  browserPid?(): Promise<number | null>;
+  cua?: Cua;                              // set: clicks, typing and reading go through Cua Driver (OS accessibility)
 }
 
 export function startControl(dir: string, d: ControlDeps): () => void {
@@ -66,6 +69,24 @@ export function startControl(dir: string, d: ControlDeps): () => void {
     const frame: Frame = page.frames()[Number(fi)] || page.mainFrame();
     return frame.locator(`[data-dadi-ref="${ref}"]`).first();
   };
+
+  // Screenshot with every sensitive box blacked out, written to view.png.
+  const shotTo = async (page: Page, an: Anonymizer | null) => {
+    const raw = await page.screenshot({ style: HIDE_TOOLBAR_CSS, timeout: 8000 }).catch(() => null);
+    const boxes = await page.mainFrame().evaluate(`(${COLLECT_SCRIPT})()`).catch(() => null) as { texts: RawSnapshot['texts']; inputs: RawSnapshot['inputs']; dpr: number } | null;
+    if (!raw || !boxes) return;
+    if (!an) {
+      an = new Anonymizer();
+      const snap: RawSnapshot = { i: 0, pass: d.pass(), trigger: 'view', url: page.url(), title: '', t: Date.now(), dpr: boxes.dpr, opaque: [], texts: boxes.texts, inputs: boxes.inputs };
+      an.learn({ har: { log: { version: '1.2', creator: { name: '', version: '' }, pages: [], entries: [] } }, actions: d.actions().slice(), snapshots: [snap], terms: d.terms });
+    }
+    const a = an;
+    const rects = [...boxes.texts.filter(t => a.reg.sensitive(t.t)).flatMap(t => t.r),
+      ...boxes.inputs.filter(i => i.type === 'password' || (i.v && (classifyKey(i.name) !== 'SEARCH' || a.reg.sensitive(i.v)))).map(i => i.r)];
+    const [png] = await redactPngs([{ png: raw, rects, dpr: boxes.dpr }]).catch(() => [undefined]);
+    if (png) write('view.png', png);
+  };
+  const shotOnly = (page: Page) => shotTo(page, null);
 
   const view = async (page: Page, shot: boolean): Promise<string> => {
     const frames = page.frames();
@@ -102,17 +123,89 @@ export function startControl(dir: string, d: ControlDeps): () => void {
       }
       L.push('text:', an.clean(p.text));
     }
-    if (shot) {
-      const raw = await page.screenshot({ style: HIDE_TOOLBAR_CSS, timeout: 8000 }).catch(() => null);
-      const boxes = await page.mainFrame().evaluate(`(${COLLECT_SCRIPT})()`).catch(() => null) as { texts: RawSnapshot['texts']; inputs: RawSnapshot['inputs']; dpr: number } | null;
-      if (raw && boxes) {
-        const rects = [...boxes.texts.filter(t => an.reg.sensitive(t.t)).flatMap(t => t.r),
-          ...boxes.inputs.filter(i => i.type === 'password' || (i.v && (classifyKey(i.name) !== 'SEARCH' || an.reg.sensitive(i.v)))).map(i => i.r)];
-        const [png] = await redactPngs([{ png: raw, rects, dpr: boxes.dpr }]).catch(() => [undefined]);
-        if (png) write('view.png', png);
-      }
+    if (shot) await shotTo(page, an);
+    return L.join('\n');
+  };
+
+  // ---------------- Cua Driver: read the window's accessibility tree, act on its elements ----------------
+  let cuaLast: { snapshot: string; byIndex: Map<number, CuaElement>; pid: number; window: number } | null = null;
+  const cuaTarget = async (page: Page) => {
+    const pid = await d.browserPid?.();
+    if (!pid) throw new Error('cannot find the browser process for Cua Driver');
+    const w = await d.cua!.window(pid, await page.title().catch(() => ''));
+    return { pid, window: w.window_id };
+  };
+  const cuaView = async (page: Page, c: Cmd): Promise<string> => {
+    const t = await cuaTarget(page);
+    const { snapshot, elements, truncated } = await d.cua!.elements(t.pid, t.window, c.query);
+    cuaLast = { snapshot, byIndex: new Map(elements.map(e => [e.element_index, e])), pid: t.pid, window: t.window };
+    // Browser UI (address bar with OAuth state, tabs, menus) is left out unless asked: the page is what matters.
+    const shown = elements.filter(e => c.chrome || e.in_web_content);
+    const snap: RawSnapshot = { i: 0, pass: d.pass(), trigger: 'view', url: page.url(), title: '', t: Date.now(), dpr: 1, opaque: [],
+      texts: shown.map(e => ({ t: [elementLabel(e), isSecret(e) ? '' : fieldValue(e)].filter(Boolean).join(' '), r: [] })),
+      inputs: shown.filter(e => fieldValue(e) && !isSecret(e)).map(e => ({ name: elementLabel(e), id: '', type: e.role, ph: e.placeholder || '', label: elementLabel(e), v: fieldValue(e), r: { x: 0, y: 0, w: 0, h: 0 } })) };
+    const an = new Anonymizer();
+    an.learn({ har: { log: { version: '1.2', creator: { name: '', version: '' }, pages: [], entries: [] } }, actions: d.actions().slice(), snapshots: [snap], terms: d.terms });
+    const base = Math.min(...shown.map(e => e.depth ?? 0));
+    const L: string[] = [`url: ${an.cleanUrl(page.url())}`, `title: ${an.clean(await page.title().catch(() => ''))}`, `pass: ${d.pass()}`,
+      `tabs: ${d.pages().map((p, i) => `${i}${p === page ? '*' : ''} ${an.cleanUrl(p.url()).slice(0, 80)}`).join(' | ')}`,
+      `driver: cua (refs are element numbers of this read; read again after the page changes)${truncated ? '; tree truncated, pass "query" to narrow' : ''}`, '', 'elements:'];
+    for (const e of shown) {
+      const label = elementLabel(e), v = fieldValue(e);
+      const bits = [`${'  '.repeat(Math.max(0, (e.depth ?? base) - base))}[${e.element_index}]`, e.role.replace(/^AX/, '')];
+      if (label) bits.push(`"${an.clean(label).slice(0, 120)}"`);
+      if (e.role === 'AXCheckBox' || e.role === 'AXRadioButton') bits.push(e.value === '1' ? 'checked' : 'unchecked');
+      else if (isSecret(e)) bits.push(`password${v ? ' (filled)' : ''}`);
+      else if (v) bits.push(`= "${an.clean(v).slice(0, 160)}"`);
+      if (e.placeholder && e.placeholder !== label) bits.push(`placeholder="${an.clean(e.placeholder).slice(0, 80)}"`);
+      if (e.enabled === false) bits.push('disabled');
+      if (FINAL_RE.test(label)) bits.push('FINAL?');
+      L.push(bits.join(' '));
     }
     return L.join('\n');
+  };
+  const cuaEl = (ref?: string): CuaElement => {
+    const e = cuaLast?.byIndex.get(Number(ref));
+    if (!e) throw new Error(`unknown ref ${ref}: send {"op":"view"} and use a ref from the new view`);
+    return e;
+  };
+  const cuaDo = async (tool: string, args: Record<string, unknown>) => {
+    const r = await d.cua!.call(tool, args);
+    if (!r.ok) throw new Error(r.error);
+    return { effect: r.json?.effect, route: r.json?.route };
+  };
+  const cuaExec = async (c: Cmd, page: Page): Promise<Record<string, unknown> | null> => {
+    switch (c.op) {
+      case 'click': case 'check': {
+        const e = c.ref ? cuaEl(c.ref) : [...(cuaLast?.byIndex.values() || [])].find(x => elementLabel(x).toLowerCase().includes((c.text || '').toLowerCase()) && (x.actions || []).some(a => /press/i.test(a)));
+        if (!e) throw new Error(`no element with text "${c.text}" in the last view`);
+        const label = elementLabel(e);
+        if (FINAL_RE.test(label) && !c.force) return { ok: false, blocked: true, error: `blocked: "${label.slice(0, 60)}" looks like a final action; ask the person first` };
+        if (e.role === 'AXPopUpButton') return { ok: false, error: 'this is a select: use {"op":"select","ref":...,"value":"<option text>"}' };
+        return { ok: true, cua: await cuaDo('click', { element_token: e.element_token }) };
+      }
+      case 'fill': {
+        const e = cuaEl(c.ref);
+        if (isSecret(e)) return { ok: false, error: 'refused: password fields are for the person only' };
+        if (fieldValue(e)) await d.cua!.call('set_value', { element_token: e.element_token, value: '' });
+        return { ok: true, cua: await cuaDo('type_text', { element_token: e.element_token, text: c.value ?? '' }) };
+      }
+      case 'select': {
+        const e = cuaEl(c.ref);
+        return { ok: true, cua: await cuaDo('set_value', { element_token: e.element_token, value: c.value ?? '' }) };
+      }
+      case 'press': {
+        const args: Record<string, unknown> = { key: cuaKey(c.key || 'Enter') };
+        if (c.ref) args.element_token = cuaEl(c.ref).element_token; else Object.assign(args, { pid: cuaLast?.pid ?? (await cuaTarget(page)).pid });
+        return { ok: true, cua: await cuaDo('press_key', args) };
+      }
+      case 'scroll': {
+        const area = [...(cuaLast?.byIndex.values() || [])].find(x => x.role === 'AXWebArea');
+        if (!area) return null;   // fall back to the browser's own wheel
+        return { ok: true, cua: await cuaDo('scroll', { element_token: area.element_token, direction: (c.dy ?? 600) >= 0 ? 'down' : 'up', amount: Math.max(1, Math.round(Math.abs(c.dy ?? 600) / 300)), by: 'page' }) };
+      }
+      default: return null;       // goto, back, wait, tab, view: same as the Playwright driver
+    }
   };
 
   const exec = async (c: Cmd): Promise<Record<string, unknown>> => {
@@ -122,6 +215,18 @@ export function startControl(dir: string, d: ControlDeps): () => void {
     if (c.op === 'mark') { d.mark(); return { ok: true }; }
     if (c.op === 'tab') { const p = d.pages()[c.index ?? 0]; if (!p) throw new Error('no such tab'); d.setCurrent(p); page = p; await p.bringToFront().catch(() => {}); }
     if (!page) throw new Error('no open page');
+    if (d.cua) {
+      const r = c.op === 'view' ? null : await cuaExec(c, page);
+      if (r && !r.ok) return r;
+      if (r || c.op === 'view') {
+        if (r) await page.waitForTimeout(1500);
+        await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
+        const cur = d.currentPage() || page;
+        write('view.txt', await cuaView(cur, c));
+        if (c.shot) await shotOnly(cur);
+        return r || { ok: true };
+      }
+    }
     switch (c.op) {
       case 'view': case 'tab': break;
       case 'goto': await page.goto(c.url!, { timeout: 45000 }); break;
@@ -152,7 +257,8 @@ export function startControl(dir: string, d: ControlDeps): () => void {
     await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(c.op === 'view' ? 100 : 900);
     const cur = d.currentPage() || page;
-    write('view.txt', await view(cur, !!c.shot));
+    if (d.cua) { write('view.txt', await cuaView(cur, c)); if (c.shot) await shotOnly(cur); }
+    else write('view.txt', await view(cur, !!c.shot));
     return { ok: true };
   };
 

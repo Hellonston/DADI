@@ -10,6 +10,7 @@ const TEXT_MIME = /^text\/|json|javascript|ecmascript|xml|x-www-form-urlencoded|
 export interface CaptureOptions {
   url: string; headless?: boolean; channel?: string; screenshots?: boolean;
   log?: (msg: string) => void;
+  args?: string[];                        // extra browser flags (tests use a DevTools port)
 }
 export interface RawCapture { har: Har; actions: UiAction[]; snapshots: RawSnapshot[]; passes: string[]; finishedBy: string }
 export interface CaptureHandle {
@@ -23,6 +24,7 @@ export interface CaptureHandle {
   pages(): Page[];
   currentPage(): Page | null;
   setCurrent(p: Page): void;
+  browserPid(): Promise<number | null>;    // OS process of the browser (for drivers that act through the OS, like Cua Driver)
   stop(): Promise<RawCapture>;
 }
 
@@ -36,7 +38,7 @@ const header = (hs: NameValue[], n: string) => hs.find(h => h.name.toLowerCase()
 export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle> {
   const log = opts.log || (() => {});
   // Our own Ctrl+C handler finishes the capture; Playwright's would exit(130) before the anonymized copy is written.
-  const browser: Browser = await chromium.launch({ headless: !!opts.headless, channel: opts.channel, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  const browser: Browser = await chromium.launch({ headless: !!opts.headless, channel: opts.channel, args: opts.args, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
   const browserVersion = browser.version();
   const context = await browser.newContext({ viewport: opts.headless ? { width: 1366, height: 900 } : null, acceptDownloads: true });
   const entries: HarEntry[] = [], actions: UiAction[] = [], snapshots: RawSnapshot[] = [];
@@ -59,7 +61,7 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
 
   await context.exposeBinding('__dadiLog', (src, a: UiAction) => {
     pushAction(a);
-    if (a.kind === 'click' || a.kind === 'change' || a.kind === 'submit') schedule(src.page, `${a.kind}`, 1200);
+    if (a.kind === 'click' || a.kind === 'change' || a.kind === 'submit' || a.kind === 'key') schedule(src.page, `${a.kind}`, 1200);
   });
   await context.exposeBinding('__dadiControl', (src, cmd: string) => {
     if (cmd === 'next-pass' || cmd === 'error-pass') { setPass(cmd); schedule(src.page, 'pass', 300); }
@@ -192,5 +194,13 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
     mark: () => mark(current), pass: () => pass, actions: () => actions,
     pages: () => context.pages(), currentPage: () => (current && !current.isClosed() ? current : context.pages().at(-1) ?? null),
     setCurrent: (p: Page) => { current = p; },
+    browserPid: async () => {
+      try {
+        const cdp = await browser.newBrowserCDPSession();
+        const info = await cdp.send('SystemInfo.getProcessInfo') as { processInfo: { type: string; id: number }[] };
+        await cdp.detach().catch(() => {});
+        return info.processInfo.find(p => p.type === 'browser')?.id ?? null;
+      } catch { return null; }
+    },
   };
 }

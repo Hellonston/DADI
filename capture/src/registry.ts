@@ -18,6 +18,13 @@ const B_AFTER = '(?:(?![\\p{L}\\p{N}])(?![.,]\\d)|(?=%[0-9A-Fa-f]{2}))';
 const S_BEFORE = '(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))';
 const S_AFTER = '(?:(?![A-Za-z0-9])|(?=%[0-9A-Fa-f]{2}))';
 
+// Chilean national number without the 56 country code: 8 digits (older fixed lines), 9 (today) or 10 (area code + 8).
+function nationalPhone(v: string): string | null {
+  let d = digitsOf(v);
+  if (d.startsWith('56') && d.length >= 10) d = d.slice(2);
+  return d.length >= 8 && d.length <= 10 ? d : null;
+}
+
 const dotted = (d: string) => d.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 export type Kind = 'text' | 'script' | 'url';
@@ -63,8 +70,8 @@ export class Registry {
   rut(body: string, src?: string): Entry { const b = body.replace(/^0+/, ''); this.originals.rut.add(b); return this.add('RUT', b, b, src); }
   email(v: string, src?: string): Entry { const k = canon(v); return this.add('EMAIL', k, k, src); }
   phone(v: string, src?: string): Entry | null {
-    let d = digitsOf(v); if (d.length === 11 && d.startsWith('56')) d = d.slice(2);
-    if (d.length !== 9) return null;
+    const d = nationalPhone(v);
+    if (!d) return null;
     this.originals.phone.add(d); return this.add('PHONE', d, d, src);
   }
   amount(v: string, src?: string): Entry | null {
@@ -93,7 +100,7 @@ export class Registry {
       }
       case 'PHONE': {
         let i = e.n, f = '';
-        do { f = e.original[0] + String(i).padStart(8, '0'); i += 1000; } while (this.originals.phone.has(f) || this.fakes.phone.has(f));
+        do { f = e.original[0] + String(i).padStart(e.original.length - 1, '0'); i += 1000; } while (this.originals.phone.has(f) || this.fakes.phone.has(f));
         this.fakes.phone.add(f); e.fake = f; e.placeholder = f; break;
       }
       case 'EMAIL': e.placeholder = `user${e.n}@example.com`; break;
@@ -224,7 +231,7 @@ export class Registry {
     switch (e.cat) {
       case 'RUT': return this.renderRut(e, m, v.fmt);
       case 'AMOUNT': case 'PHONE': {
-        const fake = e.cat === 'PHONE' && digitsOf(m).length === 11 ? '56' + e.fake : e.fake!;
+        const fake = e.cat === 'PHONE' && digitsOf(m).length === e.fake!.length + 2 ? '56' + e.fake : e.fake!;
         return mapDigits(m, fake);
       }
       case 'EMAIL': return /%40/i.test(m) ? e.placeholder.replace('@', '%40') : e.placeholder;
@@ -254,11 +261,11 @@ export class Registry {
       this.count('EMAIL', loc, e); return /%40/i.test(m) ? e.placeholder.replace('@', '%40') : e.placeholder;
     });
     const phone = (m: string, onlyKnown: boolean) => {
-      let d = digitsOf(m); if (d.length === 11) d = d.slice(2);
+      const d = nationalPhone(m) ?? digitsOf(m);
       if (this.fakes.phone.has(d)) return m;
       if (onlyKnown && !this.find('PHONE', d)) return m;
       const e = this.phone(m); if (!e) return m; if (!e.fake) this.assign(e);
-      this.count('PHONE', loc, e); return mapDigits(m, digitsOf(m).length === 11 ? '56' + e.fake : e.fake!);
+      this.count('PHONE', loc, e); return mapDigits(m, digitsOf(m).length === e.fake!.length + 2 ? '56' + e.fake : e.fake!);
     };
     t = t.replace(PHONE_RE, m => phone(m, false));
     t = t.replace(MOBILE_RE, m => phone(m, true));
@@ -302,7 +309,7 @@ export class Registry {
     if (new RegExp(JWT_RE.source).test(text)) return true;
     for (const m of text.matchAll(RUT_RE)) { const b = m[1].replace(/\./g, '').replace(/^0+/, ''); if (rutDv(b) === m[2].toUpperCase() && !this.fakes.rut.has(b)) return true; }
     for (const m of text.matchAll(EMAIL_RE)) if (isEmailMatch(m[0], m[1]) && !/^user\d+(@|%40)example\.com$/i.test(m[0])) return true;
-    for (const m of text.matchAll(PHONE_RE)) { let d = digitsOf(m[0]); if (d.length === 11) d = d.slice(2); if (!this.fakes.phone.has(d)) return true; }
+    for (const m of text.matchAll(PHONE_RE)) { const d = nationalPhone(m[0]); if (d && !this.fakes.phone.has(d)) return true; }
     for (const m of text.matchAll(AMOUNT_RE)) if (!this.fakes.amount.has(digitsOf(m[1]).replace(/^0+/, ''))) return true;
     return false;
   }
@@ -328,6 +335,7 @@ export class Registry {
     if (new RegExp(JWT_RE.source).test(text)) found.add('TOKEN');
     for (const m of text.matchAll(RUT_RE)) { const b = m[1].replace(/\./g, '').replace(/^0+/, ''); if (rutDv(b) === m[2].toUpperCase() && !this.fakes.rut.has(b)) found.add('RUT'); }
     for (const m of text.matchAll(EMAIL_RE)) if (isEmailMatch(m[0], m[1]) && !/^user\d+(@|%40)example\.com$/i.test(m[0])) found.add('EMAIL');
+    for (const m of text.matchAll(PHONE_RE)) { const d = nationalPhone(m[0]); if (d && !this.fakes.phone.has(d)) found.add('PHONE'); }
     return [...found];
   }
 
