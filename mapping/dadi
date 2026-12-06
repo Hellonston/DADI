@@ -18,6 +18,8 @@ while [ $# -gt 0 ]; do
     --actions|--acciones) MAPPER+=(--actions "$2"); shift 2;;
     --decider) MAPPER+=(--decider "$2"); shift 2;;
     --decider=*) MAPPER+=(--decider "${1#--decider=}"); shift;;
+    --no-decision-cache) MAPPER+=("$1"); shift;;
+    --decision-cache-dir) MAPPER+=("$1" "$2"); shift 2;;
     --registry) MAPPER+=(--registry "$2"); shift 2;;
     --out=*) OUT="${1#--out=}"; shift;;
     *) EXPLORE+=("$1"); shift;;

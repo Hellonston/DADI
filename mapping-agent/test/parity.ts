@@ -2,7 +2,8 @@
 // integration_definition.json, handoff.json, decisions_per_request.json and the act_N registry) on the captures in the repo.
 // Uses the rules decider (no network). Run: npm test
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { strict as assert } from "node:assert";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../src/core/envfile.js";
@@ -18,7 +19,8 @@ const CASES = [
     taskFile: join(M, "dataset2", "task_admissions.md") },
   { name: "portal_php", files: [[join(REPO, "connector", "catalog", "portal_php", "network.har"), "network.har"],
     [join(REPO, "connector", "catalog", "portal_php", "forms.json"), "forms.json"]] },
-] as { name: string; files: string[][]; site?: string; taskFile?: string }[];
+  { name: "literal-pages", files: [], task: "Consult the supervised institution directory" },
+] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
 
 function diff(a: any, b: any, path = "", out: string[] = [], limit = 12): string[] {
@@ -46,19 +48,48 @@ if (!python) {
 const base = join(tmpdir(), `dadi_parity_${process.pid}`);
 let failures = 0;
 for (const impl of ["py", "ts"]) mkdirSync(join(base, impl), { recursive: true });
+
+function writeLiteralPages(dir: string) {
+  const table = "<table><tr><th>Institution</th><th>Status</th></tr><tr><td>Example bank</td><td>Active</td></tr></table>";
+  const page = (title: string, body: string) => `<!doctype html><title>${title}</title><main>${body}</main>`;
+  const paths = [
+    ["/article-1234.html", page("About us", "<p>Website terms and history.</p>")],
+    ["/entidad.php", page("Supervised institution directory", table)],
+    ["/records/company-1234.html", page("Institution record", table)],
+    ["/records/company-5678.html", page("Institution record", table)],
+    ["/article-5678.html", page("Partners", "<p>Our community.</p>")],
+    ["/layout.css", "body { color: red }"],
+  ];
+  const entries = paths.map(([path, text], i) => ({
+    startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    _resourceType: i === 5 ? "stylesheet" : "document", _dadiPass: "pass1", _dadiAction: i === 1 ? 1 : 0,
+    request: { method: "GET", url: "https://portal.example.com" + path, headers: i ? [{ name: "Cookie", value: "browser=sample-value" }] : [] },
+    response: { status: 200, headers: i ? [] : [{ name: "Set-Cookie", value: "browser=sample-value; Path=/" }],
+      content: { mimeType: i === 5 ? "text/css" : "text/html", text } },
+  }));
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  const start = Date.UTC(2026, 0, 1);
+  const actions = [{ i: 0, t: start, pass: "pass1", kind: "start", page: "https://portal.example.com/article-1234.html" },
+    { i: 1, t: start + 980, pass: "pass1", kind: "click", page: "https://portal.example.com/article-1234.html",
+      el: { tag: "a", text: "Directory", href: "/entidad.php" } }];
+  writeFileSync(join(dir, "actions.jsonl"), actions.map((a) => JSON.stringify(a)).join("\n"));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
-  const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : undefined;
+  const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
   const actions = c.taskFile ? lastLine(c.taskFile) : undefined;
   for (const impl of ["py", "ts"]) {
     const dir = join(base, impl, c.name);
     mkdirSync(dir, { recursive: true });
     for (const [src, dst] of c.files) copyFileSync(src, join(dir, dst));
+    if (c.name === "literal-pages") writeLiteralPages(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
       if (c.site) args.push("--site", c.site);
       if (c.taskFile) args.push("--task-file", c.taskFile, "--actions", actions!);
+      else if (task) args.push("--task", task);
       const p = spawnSync("python3", args, { encoding: "utf8", env: { ...process.env, OPENAI_API_KEY: "", OPENROUTER_API_KEY: "" } });
       if (p.status !== 0) { console.log(`${c.name}: python mapper failed\n${p.stderr.slice(-800)}`); failures++; }
     } else {
@@ -68,6 +99,17 @@ for (const c of CASES) {
   for (const f of FILES) {
     const a = JSON.parse(readFileSync(join(base, "py", c.name, f), "utf8"));
     const b = JSON.parse(readFileSync(join(base, "ts", c.name, f), "utf8"));
+    if (c.name === "literal-pages" && f === "decisions_per_request.json") {
+      assert.deepEqual(a.map((r: any) => [r.path_template ?? "", r.critical, r.role]), [
+        ["/article-1234.html", false, "form_page"],
+        ["/entidad.php", true, "business_read"],
+        ["/records/{id}", true, "business_read"],
+        ["/records/{id}", true, "business_read"],
+        ["/article-5678.html", false, "form_page"],
+        ["", false, "filtered"],
+      ]);
+      assert.equal(a[5].reason, "static");
+    }
     if (f === "mapping.json") { delete a.registry; delete b.registry; }
     const ds = diff(a, b);
     failures += ds.length ? 1 : 0;

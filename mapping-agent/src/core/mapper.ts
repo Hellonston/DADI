@@ -9,7 +9,9 @@
 //   5. Fields are classified with universal rules (parameter, page_state, dependency, session, button, ...).
 //   6. Steps are grouped into business actions; each gets its act_N id and revision from the registry.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { decodeHTML } from "entities";
 import * as U from "./universal.js";
 import * as D from "./deciders.js";
 import { asciiFold, finditer, isDict, isScalar, isStr, parseQsl, pyDumps, pyStr, urlsplit } from "./py.js";
@@ -138,8 +140,8 @@ function beaconBody(req: any): Record<string, any> {
 export function universalFilter(entries: Entry[], siteHost: string): [Entry[], Record<string, number>] {
   const kept: Entry[] = [];
   const dropped: Record<string, number> = {};
-  const drop = (k: string) => (dropped[k] = (dropped[k] || 0) + 1);
   for (const e of entries) {
+    const drop = (k: string) => { e._filter_reason = k; dropped[k] = (dropped[k] || 0) + 1; };
     const req = e.request, res = e.response;
     const url: string = req.url, method = String(req.method).toUpperCase();
     const sp = urlsplit(url);
@@ -183,7 +185,7 @@ export function summarizeResponse(c: Call): string {
   const t = c.res_text;
   if (c.res_mime.includes("html") || c.res_mime.includes("xml")) {
     const title = /<title>([\s\S]*?)<\/title>/i.exec(t);
-    let visible = t.replace(/<input[^>]*type=["']?hidden[^>]*>/gi, "").replace(/<[^>]+>/g, " ");
+    let visible = t.replace(/<(script|style)\b[^>]*>.*?<\/\1>/gis, " ").replace(/<[^>]+>/g, " ");
     visible = visible.replace(/<!\[CDATA\[|\]\]>/g, " ").replace(/\s+/g, " ").trim();
     const hidden = finditer(/<input[^>]*type=["']?hidden[^>]*name=["']([^"']+)/i, t).map((m) => m[1]);
     return pyDumps({ title: title ? title[1].trim() : null, visible_text: visible.slice(0, 400), hidden_inputs: hidden.slice(0, 10) }, { ensureAscii: false });
@@ -225,41 +227,125 @@ export type Call = {
   res_text: string; res_size: number; sends_secret: boolean; ui_action: string | null; ui_event: string | null;
   /** "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator). */
   ui_effect?: string | null;
+  capture_pass?: string | null; resource_type?: string | null; targeted_ui?: boolean;
+  html_evidence?: ReturnType<typeof htmlEvidence>; target_links?: Set<string>;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
 };
 
 function requestValues(c: Call): [string, string][] {
   const sp = urlsplit(c.url);
-  const vals: [string, string][] = sp.path.split("/").filter((s) => s && U.isValueSegment(s)).map((s) => ["path", s]);
+  const route = c.path.split("/");
+  const vals: [string, string][] = sp.path.split("/").flatMap((s, i) => route[i] === "{id}" ? [[`path.${i}`, s]] : []);
   for (const [k, v] of parseQsl(sp.query)) vals.push(["query." + k, v]);
   if (c.req_body && typeof c.req_body === "object") for (const [p, v] of U.leafValues(c.req_body)) vals.push(["body." + p, v]);
   for (const [h, v] of Object.entries(c.req_headers)) if (TOKEN_HEADER.test(h)) vals.push(["header." + h, v.replace(/^(Bearer|Token|Basic)\s+/, "")]);
   return vals;
 }
 
+function withoutFragment(url: string, base?: string) {
+  try { const u = new URL(url, base); u.hash = ""; return u.href; } catch { return null; }
+}
+
+function consumes(field: string, rpath: string, value: string, source: Call, consumer: Call) {
+  if (rpath.startsWith("html.link.") || rpath.startsWith("location.")) {
+    return /^(query|path)\./.test(field) && source.target_links!.has(withoutFragment(consumer.url) || "") &&
+      (!rpath.startsWith("location.") || (source.status >= 300 && source.status < 400)) &&
+      (!rpath.startsWith("html.link.") || !consumer.referer || consumer.referer === source.url) &&
+      (field.startsWith("path.") || field.slice(6) === rpath.replace(/^(html\.link|location)\./, ""));
+  }
+  if (rpath === "set-cookie") return false;
+  const fieldName = field.replace(/^(body|query|header)\./, "").toLowerCase();
+  if (/^(html\.input|xml\.update|delta)\./.test(rpath)) {
+    const name = rpath.replace(/^(html\.input|xml\.update|delta)\./, "").toLowerCase();
+    return /^(body|query)\./.test(field) && fieldName === name &&
+      (TOKEN_HEADER.test(name) || /^(?:__|javax\.faces\.|jakarta\.faces\.)/.test(name) ||
+        ((source.url === consumer.referer || urlsplit(source.url).path === urlsplit(consumer.url).path) &&
+          U.parseControls(source.res_text).some((control) => control.name.toLowerCase() === name && control.type === "hidden")));
+  }
+  const name = rpath.replace(/\]+$/, "").split(/[.\[\]]/).at(-1)!.toLowerCase();
+  const identifier = /(?:^|[_-])(?:id|key|rut|uuid|guid)$|(?:Id|ID)$|token|csrf|xsrf/.test(rpath);
+  return (identifier || TOKEN_HEADER.test(name)) &&
+    (fieldName === name || field.startsWith("path.") || (field.startsWith("header.") && TOKEN_HEADER.test(name))) &&
+    (/^\d+$/.test(value) || plen(value) >= 8);
+}
+
 export function findDependencies(calls: Call[]) {
-  const seen: [number, string, string][] = [];
+  const seen = new Map<string, [number, string][]>();
   calls.forEach((c, i) => {
     const deps: Call["depends_on"] = [];
+    const links = [...c.res_text.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((m) => m[2]);
+    if (c.res_hdr.location) links.push(c.res_hdr.location);
+    c.target_links = new Set(links.map((link) => withoutFragment(decodeHTML(link), c.url)).filter((u): u is string => u !== null));
+    const scope = (v: string) => JSON.stringify([c.run, c.capture_pass ?? null, v]);
     for (const [field, v] of requestValues(c)) {
       if (plen(v) < 4 || ["true", "false", "null", "none"].includes(v.toLowerCase()) || v === U.SECRET_MARK || v === U.USER_MARK) continue;
-      for (let k = seen.length - 1; k >= 0; k--) {
-        const [j, rpath, rv] = seen[k];
-        if (rv === v) {
+      const providers = seen.get(scope(v)) || [];
+      for (let k = providers.length - 1; k >= 0; k--) {
+        const [j, rpath] = providers[k];
+        if (consumes(field, rpath, v, calls[j], c)) {
           deps.push({ field, from_call: j, from_response_path: rpath });
           break;
         }
       }
     }
     c.depends_on = deps;
-    for (const [p, v] of U.responseValues(c.res_text, c.res_mime, c.res_headers)) seen.push([i, p, v]);
+    for (const [p, v] of U.responseValues(c.res_text, c.res_mime, c.res_headers)) {
+      const key = scope(v);
+      if (!seen.has(key)) seen.set(key, []);
+      seen.get(key)!.push([i, p]);
+    }
   });
   return calls;
 }
 
 // ---------------------------------------------------------------- decision: Decisions API or universal baseline
 const words = (t: string | null | undefined) => new Set((t || "").toLowerCase().match(/[a-záéíóúñ]{4,}/g) || []);
+const titleOf = (html: string) => Array.from(decodeHTML(/<title\b[^>]*>(.*?)<\/title>/is.exec(html)?.[1] || "").trim()).slice(0, 200).join("");
+const NON_TASK = new Set("https porta pagin page para from with busca consu searc list mostr resul cargo datos using sobre duran".split(" "));
+const taskTerms = (text: string) => new Set([...words(decodeHTML(text))].map((w) => w.slice(0, 5)).filter((w) => !NON_TASK.has(w)));
+
+function htmlEvidence(c: Call, task: string) {
+  if (c.method !== "GET" || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
+  const html = c.res_text.replace(/<(script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
+  const title = titleOf(c.res_text), heading = /<h1\b[^>]*>(.*?)<\/h1>/is.exec(html)?.[1] || "";
+  const tables = U.htmlTables(html, 2);
+  const lists = [...html.matchAll(/<(?:ul|ol)\b[^>]*>(.*?)<\/(?:ul|ol)>/gis)].filter((m) => {
+    const items = [...m[1].matchAll(/<li\b[^>]*>(.*?)<\/li>/gis)];
+    const linked = new Map<string, Set<string>>();
+    for (const h of m[1].matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi)) {
+      const href = decodeHTML(h[1]), i = href.indexOf("?");
+      if (i < 0) continue;
+      const query = href.slice(i + 1);
+      const key = JSON.stringify([href.slice(0, i), parseQsl(query).map(([k]) => k)]);
+      if (!linked.has(key)) linked.set(key, new Set());
+      linked.get(key)!.add(query);
+    }
+    const descriptive = items.filter((item) => item[1].replace(/<a\b[^>]*>.*?<\/a>/gis, "").replace(/<[^>]+>/g, "").trim()).length;
+    return items.length >= 2 && (descriptive >= 2 || [...linked.values()].some((vs) => vs.size >= 2));
+  }).map((m) => m[0]);
+  const sp = urlsplit(c.url), terms = taskTerms(task);
+  const matching = (text: string) => [...taskTerms(text.replace(/<[^>]+>/g, " "))].filter((x) => terms.has(x)).sort();
+  const context = [title, heading, sp.path, parseQsl(sp.query).map(([k]) => k).join(" ")].join(" ");
+  const matched = matching([context, ...tables.map((t) => Object.keys(t[0]).join(" ")), ...lists.slice(0, 3).map((x) => x.slice(0, 1000))].join(" "));
+  const has_form = /<form\b/i.test(html), targeted = !!c.targeted_ui, structured = !!(tables.length || lists.length);
+  const query = Object.fromEntries(parseQsl(sp.query));
+  const record_selector = !!(Object.keys(query).length && has_form && (title || heading) &&
+    U.parseControls(html).some((control) => control?.type === "hidden" && control.value && query[control.name] === control.value));
+  const columns = [...html.matchAll(/<th\b[^>]*>(.*?)<\/th>/gis)].map((x) => decodeHTML(x[1].replace(/<[^>]+>/g, "")).trim().toLowerCase());
+  const document_index = !!(tables.length && columns.some((x) => /^(?:file|archivo|attachment|adjunto|download|descarga)$/.test(x)) &&
+    columns.some((x) => /^(?:date|fecha)$/.test(x)));
+  const task_result = !!((structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
+    (targeted && (structured || matched.length) && !(has_form && !structured)) ||
+    (!task.trim() && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
+  return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result };
+}
+
+function incidentalForm(f: any, task: string) {
+  const purpose = [f.id, f.title, ...(f.submits || [])].filter(Boolean).join(" ").replace(/[_-]+/g, " ");
+  return /\b(?:feedback|satisfaction|satisfacci[oó]n|opini[oó]n|site\s+survey|encuesta\s+(?:del?\s+)?(?:sitio|web))\b/i.test(purpose) &&
+    !/\b(?:feedback|survey|encuesta|satisfaction|satisfacci[oó]n)\b/i.test(task);
+}
 
 function guessAction(text: string, businessActions: string[]): string | null {
   let best: string | null = null, score = 0;
@@ -316,6 +402,7 @@ export function baseline(c: Call, businessActions: string[]) {
   else if (m === "POST") [role, verb] = ["business_write", "create"];
   else if ((c.res_json !== null && c.res_json !== undefined) || (c.res_hdr["content-disposition"] || "").includes("attachment") ||
     /pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream/.test(c.res_mime)) [role, verb] = ["business_read", "read"];
+  else if (c.html_evidence?.task_result) [role, verb] = ["business_read", "read"];
   else if (c.res_mime.includes("html") && urlsplit(c.url).query) [role, verb] = ["business_read", "read"];
   else if (c.res_mime.includes("html")) [role, verb] = ["form_page", "read"];
   else [role, verb] = ["noise", "none"];
@@ -338,22 +425,47 @@ export function requestState(c: Call) {
     if (k === "content-type" || k === "accept" || k.startsWith("x-") || k.startsWith("faces")) rh[k] = plen(v) < OPAQUE ? v : "<opaque>";
   }
   return {
-    request: { method: c.method, url: `${sp.netloc}${U.templatePath(sp.path)}`, query: Object.fromEntries(parseQsl(sp.query)),
+    request: { method: c.method, url: `${sp.netloc}${c.path}`, query: redact(Object.fromEntries(parseQsl(sp.query))),
       relevant_headers: rh, body: redact(c.req_body) },
     response: { status: c.status, summary: summarizeResponse(c) },
     triggering_ui_action: c.ui_action,
+    capture: { resource_type: c.resource_type ?? null, pass: c.capture_pass ?? null, targeted_ui: !!c.targeted_ui },
+    html_evidence: c.html_evidence || {},
+    consumed_fields: (c.depends_on || []).map((d) => d.field),
     ...(c.ui_effect ? { explorer_verdict: "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed" } : {}),
     prev_request: c.prev, next_request: c.next,
   };
 }
 
 /** The decider answers; any question it declines (or answers out of range) keeps the baseline answer. */
-export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string) {
-  const out = baseline(c, businessActions);
+function fallback(c: Call, actions: string[], reason: string) {
+  const out = baseline(c, actions);
+  out.field_sources = Object.fromEntries(D.fieldNames(actions).map((name) => [name, { source: "baseline", reason }]));
+  return out;
+}
+
+export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
+  const out = fallback(c, businessActions, c.polling ? "polling" : "rules_requested");
   if (decider === "rules" || c.polling) return out;
-  const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site);
-  for (const k of ["role", "critical", "verb", "business_action", "cost", "usage"]) if (k in ans) out[k] = ans[k];
-  out.source = decider;
+  const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site, cacheDir);
+  const evidence = c.html_evidence || {};
+  const ungroundedNavigation = !!(evidence.title !== undefined && c.resource_type && !evidence.task_result &&
+    !evidence.targeted_ui && !urlsplit(c.url).query && out.role === "form_page");
+  for (const [name, meta] of Object.entries(ans.fields as Record<string, any>)) {
+    let guarded = evidence.task_result && ["role", "verb", "critical"].includes(name) && out.role === "business_read" &&
+      (name === "critical" ? (ans[name] ?? out[name]) < 0.5 : (ans[name] ?? out[name]) !== out[name]);
+    guarded ||= ungroundedNavigation && ((name === "critical" && (ans[name] || 0) >= 0.5) ||
+      (name === "role" && ["business_read", "business_write"].includes(ans[name])) ||
+      (name === "verb" && ["create", "update", "delete"].includes(ans[name])));
+    if (guarded) out.field_sources[name] = { ...meta, source: "baseline", reason: evidence.task_result ? "task_result" : "navigation_without_result" };
+    else if (name in ans) {
+      out[name] = ans[name];
+      out.field_sources[name] = { ...meta, source: decider };
+    } else out.field_sources[name] = { ...meta, source: "baseline" };
+  }
+  for (const k of ["cost", "usage", "cache_hit"]) if (k in ans) out[k] = ans[k];
+  const sources = new Set(Object.values(out.field_sources).map((m: any) => m.source));
+  out.source = sources.size > 1 ? "mixed" : sources.values().next().value;
   return out;
 }
 
@@ -464,14 +576,14 @@ export function classifyFields(c: Call, ctrls: U.Control[], sigValues: SigValues
     out["query." + k] = info;
   }
 
-  const segs = urlsplit(c.url).path.split("/");
+  const segs = urlsplit(c.url).path.split("/"), route = c.path.split("/");
   segs.forEach((s, i) => {
-    if (s && U.isValueSegment(s, i ? segs[i - 1] : null)) {
-      const dk = depKind("path");
+    if (route[i] === "{id}") {
+      const dk = depKind(`path.${i}`);
       const prev = i ? segs[i - 1].replace(/s$/, "") : "id";
       const info: Record<string, any> = { field: `${prev || "id"}_id`, location: "path", position: i, sample: s,
         kind: dk === "dependency" || dk === "session" ? dk : "parameter", label: "" };
-      if (dk === "dependency" || dk === "session") info.source = deps.path.from_response_path;
+      if (dk === "dependency" || dk === "session") info.source = deps[`path.${i}`].from_response_path;
       out[`path.${i}`] = info;
     }
   });
@@ -744,7 +856,7 @@ const pyNum = (x: number) => (Number.isInteger(x) ? `${x}.0` : String(x));
 // ---------------------------------------------------------------- the whole pipeline on one capture folder
 export type MapOptions = {
   captureDir: string; task?: string; taskFile?: string; actions?: string | string[]; site?: string; windowMs?: number;
-  minCritical?: number; decider?: string; workers?: number; dump?: string;
+  minCritical?: number; decider?: string; workers?: number; dump?: string; noDecisionCache?: boolean; decisionCacheDir?: string;
   secretValues?: string[]; userValues?: string[]; log?: (msg: string) => void;
 };
 
@@ -783,6 +895,7 @@ export async function mapCapture(o: MapOptions) {
   const windowMs = o.windowMs ?? 3000;
 
   const calls: Call[] = [];
+  const captureActions = new Map(actions.filter((a) => "i" in a).map((a) => [JSON.stringify([a._run, a.i]), a]));
   for (const e of kept) {
     const req = e.request, res = e.response;
     const t = isoMs(e.startedDateTime);
@@ -800,29 +913,43 @@ export async function mapCapture(o: MapOptions) {
       const n = String(h.name).toLowerCase();
       if (n !== "cookie" && n !== "user-agent") qh[n] = h.value;
     }
-    const ev = correlate(t, e._run, actions, windowMs);
+    const pass = e._dadiPass ?? null;
+    let recorded = captureActions.get(JSON.stringify([e._run, e._dadiAction]));
+    if (recorded && pass && recorded.pass != null && recorded.pass !== pass) recorded = null;
+    const ev = recorded || correlate(t, e._run, actions, windowMs);
+    const target = ev && (ev.el?.href || ev.href || (ev.kind === "navigate" ? ev.page : null));
+    const targeted = !!(ev && ["click", "submit", "navigate"].includes(ev.kind) &&
+      ((target && withoutFragment(target, ev.page || req.url) === withoutFragment(req.url)) ||
+        (recorded && e._resourceType === "document" && ["click", "submit"].includes(ev.kind) &&
+          ev.page === qh.referer && t - ev.t >= -150 && t - ev.t <= windowMs)));
     calls.push({
       t, idx: e._idx, run: e._run, method: String(req.method).toUpperCase(), url: req.url, scheme: sp.scheme,
-      host: sp.netloc, path: U.templatePath(sp.path), req_headers: qh, referer: qh.referer ?? null,
+      host: sp.netloc, path: sp.path, req_headers: qh, referer: qh.referer ?? null,
       content_type: req.postData?.mimeType || qh["content-type"] || null,
       req_kind: kind, req_body: b, status: res.status, res_headers: rh,
       res_hdr: Object.fromEntries(rh.map(([k, v]) => [k.toLowerCase(), v])), res_mime: res.content?.mimeType || "",
       res_json: rj, res_text: rtxt, res_size: rraw.length,
       sends_secret: truthy(b) ? pyDumps(b, { ensureAscii: false }).includes(U.SECRET_MARK) : false,
       ui_action: actionLabel(ev), ui_event: ev ? JSON.stringify([e._run, ev.t, ev.kind]) : null,
+      capture_pass: pass, resource_type: e._resourceType ?? null, targeted_ui: targeted,
       ui_effect: ev && ev.kind === "intent" && ev.effect === "read" ? "read" : null,
     });
   }
+  const scope = (c: Call) => JSON.stringify([c.method, c.host]);
+  const templates = U.observedPathTemplates(calls.map((c) => [scope(c), c.path, titleOf(c.res_text)]));
+  for (const c of calls) {
+    c.path = templates.get(U.pathKey(scope(c), c.path))!;
+    c.html_evidence = htmlEvidence(c, [task, ...biz].join(" "));
+  }
   // polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
-  const groups = new Map<string, { third: string; cs: Call[] }>();
+  const groups = new Map<string, Call[]>();
   for (const c of calls) {
     const sig = c.req_body !== null && c.req_body !== undefined ? pyDumps(redact(c.req_body), { sortKeys: true }) : "";
-    const third = sig && sig !== "{}" ? sig : c.path;
-    const key = JSON.stringify([c.method, c.host, sig && sig !== "{}" ? "b" : "p", third]);
-    if (!groups.has(key)) groups.set(key, { third, cs: [] });
-    groups.get(key)!.cs.push(c);
+    const key = JSON.stringify([c.method, c.host, c.path, sig]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(c);
   }
-  for (const { third, cs } of groups.values()) {
+  for (const cs of groups.values()) {
     if (cs.every((c) => /<html|<!doctype/i.test(c.res_text.slice(0, 500)))) {
       for (const c of cs) c.polling = false; // a full page opened again is navigation, not polling
       continue;
@@ -830,14 +957,13 @@ export async function mapCapture(o: MapOptions) {
     const ts = cs.map((c) => c.t);
     const gaps = ts.slice(1).map((y, i) => y - ts[i]);
     const regular = cs.length >= 4 && Math.max(...gaps) - Math.min(...gaps) < 0.6 * (gaps.reduce((a, b) => a + b, 0) / gaps.length) + 500;
-    const polling = regular || (cs.length >= 4 && !cs.some((c) => c.path === third));
     const busted = cs.length >= 2 && cs.every((c) => c.method === "GET" && parseQsl(urlsplit(c.url).query).length > 0 &&
       parseQsl(urlsplit(c.url).query).every(([k, v]) => isTimestamp(k, v, c.t)));
-    for (const c of cs) c.polling = polling || busted;
+    for (const c of cs) c.polling = regular || busted;
   }
   calls.forEach((c, i) => {
-    c.prev = i ? `${calls[i - 1].method} ${urlsplit(calls[i - 1].url).path}` : null;
-    c.next = i + 1 < calls.length ? `${calls[i + 1].method} ${urlsplit(calls[i + 1].url).path}` : null;
+    c.prev = i && calls[i - 1].run === c.run ? `${calls[i - 1].method} ${calls[i - 1].path}` : null;
+    c.next = i + 1 < calls.length && calls[i + 1].run === c.run ? `${calls[i + 1].method} ${calls[i + 1].path}` : null;
   });
   findDependencies(calls);
 
@@ -850,16 +976,18 @@ export async function mapCapture(o: MapOptions) {
   log(`decider: ${decider}` + (decider !== "rules" ? ` (${D.modelFor(decider)})` : " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"));
   const failures: string[] = [];
   let answered = 0;
+  const cacheDir = o.noDecisionCache ? undefined : o.decisionCacheDir || join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "dadi", "decisions");
   const decisions = await pool(calls, o.workers ?? 8, async (c) => {
-    if (failures.length >= 5 && !answered) return baseline(c, biz); // the API is unreachable or the key is wrong
+    if (decider === "rules" || c.polling) return fallback(c, biz, c.polling ? "polling" : "rules_requested");
+    if (failures.length >= 5 && !answered) return fallback(c, biz, "circuit_open");
     try {
-      const d = await decideWith(decider, c, task, biz, site);
-      answered++;
+      const d = await decideWith(decider, c, task, biz, site, cacheDir);
+      if (!d.cache_hit) answered++;
       return d;
     } catch (ex: any) {
       failures.push(String(ex?.message || ex));
       if (failures.length <= 3) log(`${decider} failed on #${c.idx}, using the baseline: ${ex?.message || ex}`);
-      return baseline(c, biz);
+      return fallback(c, biz, "transport_error");
     }
   });
   const minCritical = o.minCritical ?? 0.5;
@@ -877,24 +1005,33 @@ export async function mapCapture(o: MapOptions) {
         const src = calls[d.from_call];
         if (!src.critical) {
           src.critical = changed = true;
-          src.critical_reason = `feeds #${c.idx} ${c.method} ${urlsplit(c.url).path} (${d.field.slice(0, 40)})`;
-          if (!src.decision.business_action) src.decision.business_action = c.decision.business_action;
+          src.critical_reason = `feeds #${c.idx} ${c.method} ${c.path} (${d.field.slice(0, 40)})`;
+          if (!src.decision.business_action) {
+            src.decision.business_action = c.decision.business_action;
+            if (c.decision.business_action) src.decision.field_sources.business_action = { source: "dependency", reason: "inherited_action" };
+          }
         }
       }
     }
   }
   if (failures.length) log(`${decider}: ${failures.length} of ${calls.length} requests fell back to the baseline`);
   const out = buildMapping(calls, site, dropped, entries, kept, decider);
-  const perRequest = calls.map((c) => ({ index: c.idx, critical: c.critical, role: c.decision.role, verb: c.decision.verb,
-    business_action: c.decision.business_action, p_critical: c.decision.critical, decided_by: c.decision.source }))
-    .sort((a, b) => a.index - b.index);
+  const perRequest = [
+    ...calls.map((c) => ({ index: c.idx, critical: c.critical, role: c.decision.role, verb: c.decision.verb,
+      business_action: c.decision.business_action, p_critical: c.decision.critical, decided_by: c.decision.source,
+      path_template: c.path, reason: c.critical_reason || (c.polling ? "polling" : c.critical ? "above_threshold"
+        : c.decision.role === "noise" ? "noise" : "below_threshold"),
+      field_sources: c.decision.field_sources || {}, cache_hit: !!c.decision.cache_hit })),
+    ...entries.filter((e) => e._filter_reason).map((e) => ({ index: e._idx, critical: false, role: "filtered", verb: "none",
+      decided_by: "filter", reason: e._filter_reason })),
+  ].sort((a, b) => a.index - b.index);
 
   const fp = join(o.captureDir, "forms.json");
   if (existsSync(fp)) { // from the explorer: forms seen but not submitted (safe mode)
     out.unexecuted_forms = [];
     for (const f of JSON.parse(readFileSync(fp, "utf8"))) {
       const editable = (f.fields || []).filter((x: any) => x.name && !["submit", "button", "image", "reset", "hidden"].includes(x.type));
-      if (f.executed || !editable.length) continue; // nothing a person types or picks (action="#", hidden-only): not an action
+      if (f.executed || !editable.length || incidentalForm(f, task)) continue; // nothing a person types or picks (action="#", hidden-only): not an action
       f.effect = formEffect(f, editable);
       out.unexecuted_forms.push(f);
     }

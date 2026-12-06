@@ -109,6 +109,8 @@ const EMAIL = /^[^\s@/]+@[^\s@/]+\.[A-Za-z]{2,}$/;
 const PHONE = /^\+\d{7,15}$/;
 const API_WORD = /^(api|apis|rest|version|versions|v)$/i;
 const RUT = /^\d{1,2}\.?\d{3}\.?\d{3}-[\dkK]$/; // not in har2sdk: Chilean RUT/RUN
+const FILENAME = /\.[A-Za-z][A-Za-z0-9]{0,9}$/;
+const FILE_VARIANT = /^(.+?[-_])([0-9]+|[a-f0-9]{12,})(\.[A-Za-z][A-Za-z0-9]{0,9})$/i;
 
 export function looksLikeWords(seg: string): boolean {
   const runs = seg.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) || [];
@@ -120,8 +122,9 @@ export function looksLikeWords(seg: string): boolean {
 /** Is this path segment a value (an id) rather than the name of a resource? */
 export function isValueSegment(seg: string, prev?: string | null): boolean {
   if (!seg || VERSION.test(seg)) return false;
-  if (/\s/.test(seg.trim()) || seg.length > 80) return true;
   if (DATE.test(seg) || EMAIL.test(seg) || PHONE.test(seg) || RUT.test(seg) || UUID.test(seg) || ULID.test(seg)) return true;
+  if (FILENAME.test(seg)) return false;
+  if (/\s/.test(seg.trim()) || Array.from(seg).length > 80) return true;
   if (/^\d$/.test(seg) && prev && API_WORD.test(prev)) return false;
   if (INT.test(seg)) return true;
   if (HEXID.test(seg) && /\d/.test(seg)) return true;
@@ -139,6 +142,30 @@ export function templatePath(path: string): string {
     prev = s || prev;
   }
   return out.join("/") || "/";
+}
+
+export const pathKey = (scope: string, path: string) => JSON.stringify([scope, path]);
+
+export function observedPathTemplates(observations: [string, string, string][]): Map<string, string> {
+  const templates = new Map<string, string[]>();
+  const groups = new Map<string, { i: number; paths: Map<string, string> }>();
+  for (const [scope, path, title] of observations) {
+    const key = pathKey(scope, path);
+    if (!templates.has(key)) templates.set(key, templatePath(path).split("/"));
+    const template = templates.get(key)!;
+    path.split("/").forEach((segment, i) => {
+      const m = segment.match(FILE_VARIANT);
+      if (!m) return;
+      const shape = [...template.slice(0, i), m[1] + "{id}" + m[3], ...template.slice(i + 1)];
+      const group = JSON.stringify([scope, title, i, shape]);
+      if (!groups.has(group)) groups.set(group, { i, paths: new Map() });
+      groups.get(group)!.paths.set(key, segment);
+    });
+  }
+  for (const { i, paths } of groups.values()) {
+    if (new Set(paths.values()).size >= 2) for (const key of paths.keys()) templates.get(key)![i] = "{id}";
+  }
+  return new Map([...templates].map(([key, path]) => [key, path.join("/")]));
 }
 
 // ---------------------------------------------------------------- secrets
