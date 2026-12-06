@@ -18,6 +18,16 @@ test('read input verification varies one wire-bound field at a time and preserve
   assert.equal(gap([a,b,c]),null);
   assert.match(gap([a,b,item('monthly','north','8')]),/same declared input and result schemas/);
 });
+test('every published public route value must independently change the result',()=>{
+  const request = {session:'public_get',input:{id:'string'},output:{count:{type:'number'}},
+    steps:[{pathInput:{input:'id',observed:['a','b','c']}}]};
+  const item = (id,count) => ({args:{id},expected:{count},
+    observation:{path:'/state',before:{},after:{}}});
+  const cases = [item('a',4),item('b',8)];
+  assert.match(referenceGap({effect:'read',cases},request,'read'),/unverified input.*id/);
+  assert.equal(referenceGap({effect:'read',cases:[...cases,item('c',8)]},request,'read'),null);
+});
+
 test('source ledger checks scope, material evidence and disagreements',()=>{
   const mapping={portalRef:'p',actionId:'a',revision:3,evidence:{outcome:'UI shows saved',audit:'audit agrees'}};
   assert.equal(review(mapping),null);
