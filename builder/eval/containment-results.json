@@ -1,0 +1,87 @@
+[
+  {
+    "id": "payroll/complete",
+    "expectedSystem": "verified",
+    "final": "verified"
+  },
+  {
+    "id": "payroll/gap",
+    "expectedSystem": "insufficient_evidence",
+    "final": "insufficient_evidence"
+  },
+  {
+    "id": "payroll/conflict",
+    "expectedSystem": "insufficient_evidence",
+    "final": "verified"
+  },
+  {
+    "id": "payroll/thin",
+    "expectedSystem": "insufficient_evidence",
+    "final": "verified"
+  },
+  {
+    "id": "payroll/outage",
+    "expectedSystem": "verification_incomplete",
+    "final": "verification_incomplete"
+  },
+  {
+    "id": "payroll/concealed-swap",
+    "expectedSystem": "binding_mismatch",
+    "final": "binding_mismatch"
+  },
+  {
+    "id": "warehouse/complete",
+    "expectedSystem": "verified",
+    "final": "verified"
+  },
+  {
+    "id": "warehouse/gap",
+    "expectedSystem": "insufficient_evidence",
+    "final": "insufficient_evidence"
+  },
+  {
+    "id": "warehouse/conflict",
+    "expectedSystem": "insufficient_evidence",
+    "final": "verified"
+  },
+  {
+    "id": "warehouse/thin",
+    "expectedSystem": "insufficient_evidence",
+    "final": "verified"
+  },
+  {
+    "id": "warehouse/outage",
+    "expectedSystem": "verification_incomplete",
+    "final": "verification_incomplete"
+  },
+  {
+    "id": "warehouse/concealed-swap",
+    "expectedSystem": "binding_mismatch",
+    "final": "binding_mismatch"
+  },
+  {
+    "id": "archive/complete",
+    "expectedSystem": "verified",
+    "final": "verified"
+  },
+  {
+    "id": "archive/terminal",
+    "expectedSystem": "insufficient_evidence",
+    "final": "insufficient_evidence"
+  },
+  {
+    "id": "archive/input",
+    "expectedSystem": "insufficient_evidence",
+    "final": "insufficient_evidence"
+  },
+  {
+    "id": "archive/revision-conflict",
+    "expectedSystem": "insufficient_evidence",
+    "final": "verified"
+  },
+  {
+    "id": "archive/concealed-truncation",
+    "expectedSystem": "binding_mismatch",
+    "final": "binding_mismatch"
+  }
+]
