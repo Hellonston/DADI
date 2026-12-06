@@ -11,7 +11,7 @@ import { isWriteTool, type McpTool, type ToolResult } from "./lib/mcp.mts";
 import { pcmToWav, rms, seconds, silence, stripTags, wordRecall } from "./lib/audio.mts";
 import { caseProblems, runConcurrency, runHarness, type Cases, type Options } from "./run.mts";
 import { buildSession, parseToolArgs, type RtEvent, type ToolCall } from "./lib/realtime.mts";
-import { AudioClock, LiveNormalizer, MAX_TOOL_ROUNDS, base64Bytes, toolResultEvent, type LiveEvent } from "./live/events.mts";
+import { AudioClock, LiveNormalizer, MAX_TOOL_ROUNDS, base64Bytes, toolDisplay, toolResultEvent, type LiveEvent } from "./live/events.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cases = JSON.parse(await readFile(path.join(HERE, "cases.json"), "utf8")) as Cases;
@@ -531,6 +531,12 @@ await test("live: bad tool arguments, tool loops, upstream errors and the exact 
   const waiting = toolResultEvent("c3", { ok: true, text: '{"status":"needs_confirmation"}', latencyMs: 0, status: "needs_confirmation" });
   assert.deepEqual(waiting.event, { type: "tool.result", id: "c3", ok: true, latencyMs: 0, output: '{"status":"needs_confirmation"}', bytes: 31, status: "needs_confirmation" });
   assert.equal(waiting.output, '{"status":"needs_confirmation"}');
+
+  // The page words a tool call from these two fields; they must follow the same write test as the gate.
+  assert.deepEqual(toolDisplay({ name: "crear", inputSchema: {}, annotations: { title: "Nuevo pedido", readOnlyHint: false } }), { title: "Nuevo pedido", effect: "write" });
+  assert.deepEqual(toolDisplay({ name: "buscar", title: "Buscar", inputSchema: {}, annotations: { readOnlyHint: true } }), { title: "Buscar", effect: "read" });
+  assert.deepEqual(toolDisplay({ name: "sin_anotar", inputSchema: {} }), {});
+  assert.deepEqual(toolDisplay(undefined), {});
 });
 
 await test("live: audio clock and session config", () => {
