@@ -5,6 +5,9 @@ import { proposal } from './agent.mjs';
 import { invalidDescriptor } from './readiness.mjs';
 export { build, evaluateProposal } from '../../fixtures/legacy/fixture-build.mjs';
 
+const verifiedEntries = new WeakSet();
+export const isVerifiedEntry = entry => verifiedEntries.has(entry);
+
 export function assertRevisionKey(key) {
   if (typeof key?.portalRef !== 'string' || !key.portalRef.trim() ||
       typeof key.actionId !== 'string' || !key.actionId.trim() ||
@@ -29,6 +32,7 @@ export async function buildRevision(key, {loadMapping, designer, sourceSnapshot,
   const source = await loadMapping(identity);
   if (!matches(source)) return {decision:'insufficient_evidence', question:'Where is the exact mapped revision?'};
   const mapping = immutable(structuredClone(source));
+  if (mapping.question) return {decision:'insufficient_evidence', question:mapping.question};
   if (typeof mapping.intent !== 'string' || !mapping.intent.trim() ||
       typeof mapping.requestRef !== 'string' || !mapping.requestRef.trim())
     return {decision:'insufficient_evidence', question:'Which mapped intent and request reference define this action?'};
@@ -43,7 +47,7 @@ export async function buildRevision(key, {loadMapping, designer, sourceSnapshot,
   if (!matches(reference) || typeof reference.open !== 'function')
     return {decision:'insufficient_evidence', question:'Which independent reference covers this exact revision?'};
   const acceptance = {cases:structuredClone(reference.cases), effect:reference.effect, open:reference.open.bind(reference)};
-  const missing = referenceGap(acceptance,mapping.request);
+  const missing = referenceGap(acceptance,mapping.request,mapping.effect);
   if (missing) return {decision:'insufficient_evidence',question:missing};
   const parsed = proposal.safeParse(await designer(structuredClone(mapping)));
   if (!parsed.success) return {decision:'invalid_proposal', issues:parsed.error.issues.map(issue => issue.path)};
@@ -57,5 +61,6 @@ export async function buildRevision(key, {loadMapping, designer, sourceSnapshot,
   const report = await checkReference(entry,acceptance);
   const evidence = {mappingDigest:snapshot.mappingDigest,
     referenceDigest:documentDigest({identity,effect:acceptance.effect,cases:acceptance.cases})};
+  if (report.decision === 'verified') verifiedEntries.add(entry);
   return {...report, draft, evidence, ...(report.decision === 'verified' ? {entry} : {})};
 }

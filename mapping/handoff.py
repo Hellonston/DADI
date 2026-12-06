@@ -103,7 +103,15 @@ def connection(mapping, replay):
 
 
 # ---------------------------------------------------------------- per action
-def build_action(name, act, op_key, rep, mapping, reads):
+def partition_fields(bindings):
+    return {
+        "inputs": [b for b in bindings if b["source"] == "caller"],
+        "constants": [b for b in bindings if b["source"] == "fixed_rule"],
+        "state": [b for b in bindings if b["source"] in ("portal_session", "earlier_response", "runtime_state")],
+    }
+
+
+def build_action(name, act, op_key, rep, reads, providers):
     steps = operation_steps(act)
     rsteps = rep.get("steps") or []
     by_har = {s.get("har_index"): i for i, s in enumerate(rsteps)}
@@ -143,15 +151,30 @@ def build_action(name, act, op_key, rep, mapping, reads):
         for key, f in (st.get("fields") or {}).items():
             kind, tgt = f.get("kind"), target_of(ref, f)
             b = {"target": tgt}
-            if (ri, key) in caller:
+            dep = next((d for d in st.get("depends_on") or [] if d.get("field") == key), {})
+            source_path = dep.get("response_path") or f.get("source")
+            source_index = dep.get("from_har_index")
+            if f.get("origin") == "previous_response" or (source_path or "").startswith(("html.link.", "location.")) or kind == "dependency":
+                local = ref_of_har.get(source_index) if source_index != st.get("har_index") else None
+                provider = providers.get(source_index)
+                b.update({"source": "earlier_response", "response_path": source_path, "from_har_index": source_index})
+                if local and source_path:
+                    b["from"] = f"{local}.response"
+                elif provider and provider[0] != act.get("action_id") and source_path:
+                    b["from_action"] = {"action_id": provider[0], "revision": provider[1]}
+                if not local or not source_path or (source_path or "").startswith(("html.link.", "location.")):
+                    b["question"] = (f"Which result from {provider[0] if provider else local} supplies {tgt}, and how is it selected?"
+                                     if source_path and (local or b.get("from_action")) else
+                                     f"Which recorded response and extraction supply {tgt}?")
+                    gaps.append(b["question"])
+                b["rule"] = f"value at {source_path}" if source_path else "earlier response value"
+            elif (ri, key) in caller:
                 inp, spec = caller[(ri, key)]
                 b.update({"source": "caller", "input": inp, "label": spec.get("label") or None, "type": "string",
                           "required": bool(spec.get("required"))})
                 if spec.get("options"):
                     b["accepts"] = [o.get("text") or o.get("value") for o in spec["options"]][:50]
                     b["rule"] = "the caller passes the visible option text; dadi-run sends the option value"
-                if f.get("origin") == "previous_response":
-                    b["note"] = "a value the portal showed in an earlier screen (e.g. a listing); the caller passes it"
             elif kind == "parameter":
                 b.update({"source": "caller", "input": f.get("label") or f["field"], "type": "string", "required": False})
             elif kind == "file":
@@ -159,11 +182,9 @@ def build_action(name, act, op_key, rep, mapping, reads):
             elif kind == "page_state":
                 b.update({"source": "earlier_response", "from": f"{page_ref or 'the page that holds the form'}.response",
                           "rule": f"current value of form control '{f['field']}' on that page"})
-            elif kind == "dependency":
-                src = next((d for d in st.get("depends_on") or [] if d.get("field") == key), {})
-                b.update({"source": "earlier_response",
-                          "from": f"{ref_of_har.get(src.get('from_har_index'), 'an earlier request')}.response",
-                          "rule": f"value at {f.get('source') or src.get('response_path')}"})
+                if not page_ref:
+                    b["question"] = f"Which recorded form page supplies {tgt}?"
+                    gaps.append(b["question"])
             elif kind in ("session", "secret", "user"):
                 b.update({"source": "portal_session",
                           "rule": {"session": f"issued by the portal at login ({f.get('source') or 'login response'})",
@@ -172,7 +193,7 @@ def build_action(name, act, op_key, rep, mapping, reads):
             elif kind == "button":
                 b.update({"source": "fixed_rule", "rule": f"submit control '{f['field']}' is sent as pressed"})
             elif kind == "timestamp":
-                b.update({"source": "fixed_rule", "rule": "current time (cache buster), any value works"})
+                b.update({"source": "runtime_state", "generator": "timestamp", "rule": "current time (cache buster)"})
             else:   # constant
                 v = f.get("sample")
                 shown = v if isinstance(v, (str, int, float, bool)) and len(str(v)) <= 60 and not str(v).startswith("<opaque") else None
@@ -252,13 +273,19 @@ def build(mapping, replay):
     con = connection(mapping, replay)
     actions_out = []
     reads = [(k, v.get("inputs") or {}) for k, v in ops.items() if v.get("effect") == "read" and v.get("steps") and k.startswith("act_")]
+    providers = {}
+    for action in (mapping.get("actions") or {}).values():
+        for step in operation_steps(action):
+            if action.get("action_id") and action.get("revision") is not None and step.get("har_index") is not None:
+                providers.setdefault(step["har_index"], set()).add((action["action_id"], action["revision"]))
+    providers = {index: next(iter(items)) for index, items in providers.items() if len(items) == 1}
     for name, act in (mapping.get("actions") or {}).items():
         aid = act.get("action_id")
         if not aid or not operation_steps(act):
             continue
         op_key = aid if aid in ops else next((k for k, v in ops.items() if v.get("action") == name), aid)
         rep = ops.get(op_key) or {}
-        requests, bindings, evidence, gaps, effect = build_action(name, act, op_key, rep, mapping, reads)
+        requests, bindings, evidence, gaps, effect = build_action(name, act, op_key, rep, reads, providers)
         named_by = act.get("named_by") or "request"
         is_intent = re.match(r"^(intent|intenci[oó]n):", name or "", re.I)
         if named_by not in ("business_action", "rule") and not is_intent:
@@ -275,7 +302,7 @@ def build(mapping, replay):
                         "summary": f"{'Changes' if effect == 'write' else 'Reads'} portal data ({act.get('verb')}) in "
                                    f"{len(requests)} request(s): " + ", ".join(f"{r['ref']} {r['method']} {r['purpose']}" for r in requests),
                         "named_by": named_by, "usage_pct": act.get("usage_pct")},
-            "requests": requests, "bindings": bindings, "connection": {"ref": ptr("connection"),
+            "requests": requests, "bindings": bindings, "fields": partition_fields(bindings), "connection": {"ref": ptr("connection"),
                                                                         "session": "end user account" if con["login"] else "none (public)"},
             "outcome_evidence": evidence})
     for f in mapping.get("unexecuted_forms") or []:
@@ -314,7 +341,7 @@ def build(mapping, replay):
             "meaning": {"name": rep.get("action") or (f.get("submits") or [f.get("id") or "submit"])[0], "effect": effect,
                         "verb": "write" if effect == "write" else "read", "changes_data": effect == "write",
                         "summary": f"Form on \"{f.get('page_title')}\" ({len(binds) - 1} fields)", "named_by": "form"},
-            "requests": reqs, "bindings": binds, "connection": {"ref": ptr("connection"),
+            "requests": reqs, "bindings": binds, "fields": partition_fields(binds), "connection": {"ref": ptr("connection"),
                                                                "session": "end user account" if con["login"] else "none (public)"},
             "outcome_evidence": {"response": None, "basis": "not executed while mapping"}})
     return {"format": FORMAT, "site": mapping.get("site"), "origin": mapping.get("origin"),

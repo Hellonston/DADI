@@ -97,7 +97,15 @@ function readback(act: any, rep: any, reads: [string, Record<string, any>][]) {
   return best;
 }
 
-function buildAction(name: string, act: any, opKey: string, rep: any, mapping: any, reads: [string, Record<string, any>][]) {
+function partitionFields(bindings: any[]) {
+  return {
+    inputs: bindings.filter(b => b.source === "caller"),
+    constants: bindings.filter(b => b.source === "fixed_rule"),
+    state: bindings.filter(b => ["portal_session", "earlier_response", "runtime_state"].includes(b.source)),
+  };
+}
+
+function buildAction(name: string, act: any, opKey: string, rep: any, reads: [string, Record<string, any>][], providers: Map<number, any>) {
   const steps = operationSteps(act);
   const rsteps = rep.steps || [];
   const byHar = new Map<any, number>();
@@ -138,14 +146,30 @@ function buildAction(name: string, act: any, opKey: string, rep: any, mapping: a
       const kind = f.kind;
       const b: any = { target: targetOf(ref, f) };
       const ck = `${ri}\u0000${key}`;
-      if (caller.has(ck)) {
+      const dep = (st.depends_on || []).find((d: any) => d.field === key) || {};
+      const sourcePath = dep.response_path || f.source || null;
+      const sourceIndex = dep.from_har_index ?? null;
+      const link = /^(html\.link\.|location\.)/.test(sourcePath || "");
+      if (f.origin === "previous_response" || link || kind === "dependency") {
+        const local = sourceIndex !== st.har_index ? refOfHar.get(sourceIndex) : null;
+        const provider = providers.get(sourceIndex);
+        Object.assign(b, { source: "earlier_response", response_path: sourcePath, from_har_index: sourceIndex });
+        if (local && sourcePath) b.from = `${local}.response`;
+        else if (provider && provider.action_id !== act.action_id && sourcePath) b.from_action = provider;
+        if (!local || !sourcePath || link) {
+          b.question = sourcePath && (local || b.from_action)
+            ? `Which result from ${provider?.action_id || local} supplies ${b.target}, and how is it selected?`
+            : `Which recorded response and extraction supply ${b.target}?`;
+          gaps.push(b.question);
+        }
+        b.rule = sourcePath ? `value at ${sourcePath}` : "earlier response value";
+      } else if (caller.has(ck)) {
         const [inp, spec] = caller.get(ck)!;
         Object.assign(b, { source: "caller", input: inp, label: spec.label || null, type: "string", required: !!spec.required });
         if (spec.options && spec.options.length) {
           b.accepts = spec.options.map((o: any) => o.text || o.value).slice(0, 50);
           b.rule = "the caller passes the visible option text; dadi-run sends the option value";
         }
-        if (f.origin === "previous_response") b.note = "a value the portal showed in an earlier screen (e.g. a listing); the caller passes it";
       } else if (kind === "parameter") {
         Object.assign(b, { source: "caller", input: f.label || f.field, type: "string", required: false });
       } else if (kind === "file") {
@@ -153,10 +177,10 @@ function buildAction(name: string, act: any, opKey: string, rep: any, mapping: a
       } else if (kind === "page_state") {
         Object.assign(b, { source: "earlier_response", from: `${pageRef || "the page that holds the form"}.response`,
           rule: `current value of form control '${f.field}' on that page` });
-      } else if (kind === "dependency") {
-        const src = (st.depends_on || []).find((d: any) => d.field === key) || {};
-        Object.assign(b, { source: "earlier_response", from: `${refOfHar.get(src.from_har_index ?? null) || "an earlier request"}.response`,
-          rule: `value at ${f.source || src.response_path || "None"}` });
+        if (!pageRef) {
+          b.question = `Which recorded form page supplies ${b.target}?`;
+          gaps.push(b.question);
+        }
       } else if (kind === "session" || kind === "secret" || kind === "user") {
         const rule = { session: `issued by the portal at login (${f.source || "login response"})`,
           secret: "account password, resolved at runtime; never stored", user: "account user name, resolved at runtime" }[kind as "session"];
@@ -164,7 +188,7 @@ function buildAction(name: string, act: any, opKey: string, rep: any, mapping: a
       } else if (kind === "button") {
         Object.assign(b, { source: "fixed_rule", rule: `submit control '${f.field}' is sent as pressed` });
       } else if (kind === "timestamp") {
-        Object.assign(b, { source: "fixed_rule", rule: "current time (cache buster), any value works" });
+        Object.assign(b, { source: "runtime_state", generator: "timestamp", rule: "current time (cache buster)" });
       } else { // constant
         const v = f.sample;
         const shown = v !== null && v !== undefined && ["string", "number", "boolean"].includes(typeof v) && String(v).length <= 60 && !String(v).startsWith("<opaque") ? v : null;
@@ -230,12 +254,23 @@ export function build(mapping: any, replay: any) {
   const actionsOut: any[] = [];
   const reads: [string, Record<string, any>][] = Object.entries<any>(ops)
     .filter(([k, v]) => v.effect === "read" && (v.steps || []).length && k.startsWith("act_")).map(([k, v]) => [k, v.inputs || {}]);
+  const candidates = new Map<number, Map<string, { action_id: string; revision: number }>>();
+  for (const act of Object.values<any>(mapping.actions || {})) {
+    for (const step of operationSteps(act)) {
+      if (!act.action_id || act.revision == null || step.har_index == null) continue;
+      const items = candidates.get(step.har_index) || new Map();
+      items.set(act.action_id, { action_id: act.action_id, revision: act.revision });
+      candidates.set(step.har_index, items);
+    }
+  }
+  const providers = new Map([...candidates].filter(([, items]) => items.size === 1)
+    .map(([index, items]) => [index, [...items.values()][0]]));
   for (const [name, act] of Object.entries<any>(mapping.actions || {})) {
     const aid = act.action_id;
     if (!aid || !operationSteps(act).length) continue;
     const opKey = aid in ops ? aid : Object.keys(ops).find((k) => ops[k].action === name) || aid;
     const rep = ops[opKey] || {};
-    const { requests, bindings, evidence, gaps, effect } = buildAction(name, act, opKey, rep, mapping, reads);
+    const { requests, bindings, evidence, gaps, effect } = buildAction(name, act, opKey, rep, reads, providers);
     const namedBy = act.named_by || "request";
     const isIntent = /^(intent|intenci[oó]n):/i.test(name || "");
     if (namedBy !== "business_action" && namedBy !== "rule" && !isIntent) {
@@ -250,7 +285,7 @@ export function build(mapping: any, replay: any) {
         summary: `${effect === "write" ? "Changes" : "Reads"} portal data (${act.verb}) in ${requests.length} request(s): ` +
           requests.map((r) => `${r.ref} ${r.method} ${r.purpose}`).join(", "),
         named_by: namedBy, usage_pct: act.usage_pct ?? null },
-      requests, bindings, connection: { ref: ptr("connection"), session: con.login ? "end user account" : "none (public)" },
+      requests, bindings, fields: partitionFields(bindings), connection: { ref: ptr("connection"), session: con.login ? "end user account" : "none (public)" },
       outcome_evidence: evidence,
     });
   }
@@ -284,7 +319,7 @@ export function build(mapping: any, replay: any) {
       gaps: ["form seen but never submitted while mapping (safe mode): the request is inferred from the HTML form, with no recorded response, so the outcome evidence is unknown"],
       meaning: { name: rep.action || (f.submits && f.submits.length ? f.submits : [f.id || "submit"])[0], effect, verb: effect === "write" ? "write" : "read",
         changes_data: effect === "write", summary: `Form on "${f.page_title ?? "None"}" (${binds.length - 1} fields)`, named_by: "form" },
-      requests: reqs, bindings: binds, connection: { ref: ptr("connection"), session: con.login ? "end user account" : "none (public)" },
+      requests: reqs, bindings: binds, fields: partitionFields(binds), connection: { ref: ptr("connection"), session: con.login ? "end user account" : "none (public)" },
       outcome_evidence: { response: null, basis: "not executed while mapping" },
     });
   });

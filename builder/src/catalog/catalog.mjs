@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { listen } from './http-listener.mjs';
+import { isVerifiedEntry } from '../build/build.mjs';
 import { legacyOperation } from '../../fixtures/legacy/legacy-operation.mjs';
 
 function content(schema) {
@@ -52,6 +53,12 @@ export async function createCatalog(portalUrl, entries, executeBinding, resultSc
     ...entry, operation: legacyOperation(entry.mapping, executeBinding, resultSchema)
   });
   return createCompiledCatalog(portalUrl, compiled, { context });
+}
+
+export function createVerifiedCatalog(portalUrl, results, options) {
+  const entries = results.filter(result => result.decision === 'verified' && isVerifiedEntry(result.entry))
+    .map(result => result.entry);
+  return createCompiledCatalog(portalUrl, entries, options);
 }
 
 export async function createCompiledCatalog(portalUrl, entries, { context = {} } = {}) {
