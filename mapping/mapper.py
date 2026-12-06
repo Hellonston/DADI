@@ -867,7 +867,8 @@ def main():
         if act["verb"] == "auth" or not H.operation_steps(act):
             act["action_id"] = act["revision"] = None   # login: the connection, not a business action
             continue
-        named = act["named_by"] == "business_action" or bool(re.match(r"^(intent|intenci[oó]n):", name, re.I))
+        # a route kept apart from its label's main sequence is found again by its request signature, not by the shared name
+        named = (act["named_by"] == "business_action" or bool(re.match(r"^(intent|intenci[oó]n):", name, re.I))) and not act.get("variant_of")
         items.append({"name": name, "verb": act["verb"], "named": named, "signature": act["signature"],
                       "fingerprint": R.fingerprint(R.action_shape(act["verb"], H.operation_steps(act)))})
         owners.append(act)
@@ -1006,12 +1007,34 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
     for inst in instances:
         by_action.setdefault(inst["action"], []).append(inst)
 
-    actions = OrderedDict()
+    # one business label can cover different routes (the decider gave two listings the same action): the most frequent
+    # sequence is the action, a sequence that reaches a route it does not carry is kept as its own action, never dropped
+    def route(i):
+        return (calls[i]["method"], calls[i]["host"], calls[i]["path"])
+    variants = []
     for name, insts in by_action.items():
         seqs = Counter(tuple(sig(calls[i]) for i in inst["ids"]) for inst in insts)
-        best_seq, _ = max(seqs.items(), key=lambda kv: (kv[1], len(kv[0])))
-        canon = next(inst for inst in insts if tuple(sig(calls[i]) for i in inst["ids"]) == best_seq)
-        ids = canon["ids"]
+        groups = []
+        for seq, _ in sorted(seqs.items(), key=lambda kv: (-kv[1], -len(kv[0]))):
+            members = [inst for inst in insts if tuple(sig(calls[i]) for i in inst["ids"]) == seq]
+            routes = [route(i) for i in members[0]["ids"]]
+            home = next((g for g in groups if set(routes) <= g["routes"]), None)
+            if home:
+                home["insts"].extend(members)
+            else:
+                groups.append({"insts": members, "ids": members[0]["ids"], "routes": set(routes), "order": routes})
+        for k, g in enumerate(groups):
+            label = name
+            if k:
+                new_path = next(r[2] for r in g["order"] if r not in groups[0]["routes"])
+                label = base = f"{name} ({new_path.rstrip('/').rsplit('/', 1)[-1] or new_path})"
+                n = 2
+                while label in by_action or any(v[0] == label for v in variants):
+                    label, n = f"{base} {n}", n + 1
+            variants.append((label, g["insts"], g["ids"], name if k else None))
+
+    actions = OrderedDict()
+    for name, insts, ids, variant_of in variants:
         # a GET that only follows the previous step's redirect is not a step: the runner does it
         steps_ids = []
         for i in ids:
@@ -1059,6 +1082,8 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
                          "named_by": insts[0]["named_by"],
                          "usage_pct": round(100 * len(insts) / total, 1), "count": len(insts),
                          "passes": len({calls[i]["run"] for inst in insts for i in inst["ids"]}), "verb": verb, "steps": steps_out}
+        if variant_of:
+            actions[name]["variant_of"] = variant_of
 
     login = None
     if login_ids:

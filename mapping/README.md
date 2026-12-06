@@ -105,7 +105,7 @@ The code only has rules that hold for any site and stack. Everything that depend
 | 2. Compact description | code | Per request: method, URL with generic ids, body with opaque tokens cut, summarized response (JSON, visible text of the HTML/XML), previous and next request, the click that triggered it. |
 | 3. Decision | **decider** | Per request, 4 typed questions: `role`, `critical`, the real `verb` and `business_action` (see Deciders). |
 | 4. Dependencies | code | If a critical request uses a value that came from another response (token, id, ViewState, hidden input, Set-Cookie, Location), that other one becomes critical too. |
-| 5. Catalog | code | Groups consecutive critical steps by action, computes `usage_pct` (times it appears / total), gives each action its `action_id` and `revision` from the registry, and writes the handoff. |
+| 5. Catalog | code | Groups consecutive critical steps by action, computes `usage_pct` (times it appears / total), gives each action its `action_id` and `revision` from the registry, and writes the handoff. When one business label covers sequences that reach different routes, the most frequent sequence is the action and every sequence with a route it does not carry stays as its own action (`<name> (<file>)`, `variant_of` in `mapping.json`, partial in the handoff with the gap to confirm), so no critical route is lost. |
 
 The request state every decider gets has these keys: `request` (`method`, `url`, `query`, `relevant_headers`, `body`), `response` (`status`, `summary`), `triggering_ui_action`, `prev_request`, `next_request`, plus the person's task.
 
@@ -125,7 +125,7 @@ node capture.js https://portal.example.cl capture/
 
 python3 mapper.py capture/ --task-file task.md --actions "action 1,action 2,..." [--decider openai|jev|rules]
 python3 mapper.py capture/ ... --dump-decisions bodies.jsonl   # see exactly what is sent to the decider
-python3 evaluate.py capture/decisions_per_request.json labels.json
+python3 evaluate.py capture/decisions_per_request.json labels.json   # labels optional: catalog coverage alone (LOST ROUTE lines)
 python3 handoff.py capture/                                    # rebuild handoff.json from mapping.json + replay.json
 ```
 

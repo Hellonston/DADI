@@ -75,6 +75,40 @@ class MappingTests(unittest.TestCase):
             self.assertFalse(ask("result A").get("cache_hit", False))
             self.assertEqual(post.call_count, 5)
 
+    def test_shared_label_keeps_every_critical_route(self):
+        import json, subprocess, sys
+        table = lambda h: f"<table><tr><th>{h}</th><th>Date</th></tr><tr><td>Example</td><td>2026-01-01</td></tr></table>"
+        page = lambda t, b: f"<!doctype html><title>{t}</title><main><h1>{t}</h1>{b}</main>"
+        paths = [("/regulations/search.php?type=law", page("Regulations", table("Regulation"))),
+                 ("/records/view.php?id=7", page("Record", table("Field"))),
+                 ("/regulations/search.php?type=decree", page("Regulations", table("Regulation"))),
+                 ("/records/view.php?id=9", page("Record", table("Field"))),
+                 ("/regulations/resolutions.php?year=2025", page("Resolutions", table("Resolution")))]
+        entries = [{"startedDateTime": f"2026-01-01T00:00:0{i}.000Z", "_resourceType": "document", "_dadiPass": "pass1",
+                    "_dadiAction": 0, "request": {"method": "GET", "url": "https://portal.example.com" + p, "headers": []},
+                    "response": {"status": 200, "headers": [], "content": {"mimeType": "text/html", "text": t}}}
+                   for i, (p, t) in enumerate(paths)]
+        here = os.path.dirname(os.path.abspath(__file__))
+        with tempfile.TemporaryDirectory() as d:
+            json.dump({"log": {"entries": entries}}, open(os.path.join(d, "network.har"), "w"))
+            open(os.path.join(d, "actions.jsonl"), "w").write(json.dumps(
+                {"i": 0, "t": 1767225600000, "pass": "pass1", "kind": "start", "page": "https://portal.example.com/"}))
+            env = {**os.environ, "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": ""}
+            subprocess.run([sys.executable, os.path.join(here, "mapper.py"), d, "--task", "Search regulations and view records",
+                            "--actions", "search regulations,view record", "--decider", "rules", "--quiet",
+                            "--registry", os.path.join(d, "registry.json")], check=True, capture_output=True, env=env)
+            acts = json.load(open(os.path.join(d, "mapping.json")))["actions"]
+            self.assertEqual({n: [s["path_template"] for s in a["steps"]] for n, a in acts.items()}, {
+                "search regulations": ["/regulations/search.php"],
+                "search regulations (resolutions.php)": ["/regulations/resolutions.php"],
+                "view record": ["/records/view.php"]})
+            self.assertEqual(acts["search regulations (resolutions.php)"]["variant_of"], "search regulations")
+            handoff = {a["meaning"]["name"]: a for a in json.load(open(os.path.join(d, "handoff.json")))["actions"]}
+            self.assertEqual(handoff["search regulations (resolutions.php)"]["status"], "partial")
+            self.assertEqual(handoff["search regulations"]["status"], "complete")
+            out = subprocess.run([sys.executable, os.path.join(here, "evaluate.py"), os.path.join(d, "decisions_per_request.json")],
+                                 check=True, capture_output=True, text=True).stdout
+            self.assertIn("catalog coverage 3/3 critical routes reach an action", out)
 
 if __name__ == "__main__":
     unittest.main()
