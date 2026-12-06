@@ -1,0 +1,331 @@
+{
+  "schema": "dadi.mapping-handoff/1",
+  "identity": {
+    "portalRef": "draft-submit-portal",
+    "actionId": "act_1",
+    "revision": 1,
+    "previousRevision": null,
+    "contentHash": "sha256:cd534321f5e3e63e6b1bfb2671b16a73a69cca9ad2fbd92c09347854a533fce8",
+    "createdAt": "2026-12-06T12:00:10.000Z",
+    "submittedVia": "direct"
+  },
+  "meaning": {
+    "businessAction": "submit form",
+    "verb": "submit",
+    "intent": "send the record for processing (not just save it)",
+    "effect": {
+      "claim": "completed",
+      "description": "the record is submitted: a submission receipt exists for it and its status is submitted"
+    }
+  },
+  "binding": {
+    "steps": [
+      {
+        "index": 0,
+        "template": {
+          "id": "tpl_9faedbdd9849e9d3",
+          "version": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e"
+        },
+        "purpose": "open the record's edit form (fresh csrf)"
+      },
+      {
+        "index": 1,
+        "template": {
+          "id": "tpl_c0ea996274d98310",
+          "version": "sha256:c0ea996274d98310cef24db2b86361159b8781397e79bc7fa6aea9d982166a0c"
+        },
+        "purpose": "post the edit form"
+      }
+    ],
+    "variables": [
+      {
+        "name": "recordId",
+        "required": true,
+        "destination": "step[0].url.recordId",
+        "source": {
+          "kind": "caller_input",
+          "input": "recordId"
+        }
+      },
+      {
+        "name": "tenant",
+        "required": true,
+        "destination": "step[0].header.x-tenant",
+        "source": {
+          "kind": "authenticated_context",
+          "key": "tenant"
+        }
+      },
+      {
+        "name": "recordId",
+        "required": true,
+        "destination": "step[1].body.recordId",
+        "source": {
+          "kind": "caller_input",
+          "input": "recordId"
+        }
+      },
+      {
+        "name": "tenant",
+        "required": true,
+        "destination": "step[1].header.x-tenant",
+        "source": {
+          "kind": "authenticated_context",
+          "key": "tenant"
+        }
+      },
+      {
+        "name": "csrf",
+        "required": true,
+        "destination": "step[1].body.csrf",
+        "source": {
+          "kind": "previous_step",
+          "step": 0,
+          "extract": {
+            "from": "html_input",
+            "path": "csrf"
+          }
+        }
+      }
+    ]
+  },
+  "authority": {
+    "accountContext": "a clerk account acting in the record's company (tenant)",
+    "role": "clerk",
+    "tenantScope": "actor_tenant",
+    "dependencies": {
+      "browser": null,
+      "device": null,
+      "network": null
+    }
+  },
+  "outcome": {
+    "observable": "a submission receipt for the record and status=submitted on readback",
+    "targetRecord": {
+      "type": "record",
+      "keyInput": "recordId"
+    },
+    "lookAlikes": [
+      {
+        "name": "save draft",
+        "actionId": null,
+        "template": {
+          "id": "tpl_170826ec679b96b6",
+          "version": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+        },
+        "difference": "same URL, same page and echo, but no receipt and status stays draft"
+      }
+    ],
+    "afterLostResponse": {
+      "verifiable": true,
+      "how": "read back the record: a submission receipt exists only if Submit went through"
+    }
+  },
+  "evidence": {
+    "refs": [
+      {
+        "id": "ev_cf29d0c989ef9051",
+        "version": "sha256:cf29d0c989ef905183c50e2fe103d44182012d252a73905626d79cac934d2d63"
+      }
+    ],
+    "acceptanceCase": {
+      "id": "ac_submit_A",
+      "initialState": {
+        "fixture": {
+          "id": "draft-submit",
+          "version": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace"
+        },
+        "seed": "default",
+        "description": "records A and B of t1 and A of t2 in draft, no receipts"
+      },
+      "actorAndTarget": {
+        "actor": {
+          "account": "clerk",
+          "role": "clerk",
+          "tenant": "t1"
+        },
+        "target": {
+          "recordType": "record",
+          "recordInput": "recordId",
+          "tenant": "t1"
+        }
+      },
+      "input": {
+        "recordId": "A"
+      },
+      "expectedObservation": {
+        "assertions": [
+          {
+            "kind": "response_status",
+            "equals": 200
+          },
+          {
+            "kind": "response_echo",
+            "input": "recordId"
+          },
+          {
+            "kind": "record_unchanged",
+            "recordId": "B"
+          }
+        ]
+      },
+      "observationSource": {
+        "kind": "fixture_provenance",
+        "evidence": [
+          {
+            "id": "ev_cf29d0c989ef9051",
+            "version": "sha256:cf29d0c989ef905183c50e2fe103d44182012d252a73905626d79cac934d2d63"
+          }
+        ],
+        "note": "expected before the candidate runs, from the fixture spec"
+      },
+      "contrastCase": {
+        "name": "save draft",
+        "actionId": null,
+        "binding": {
+          "steps": [
+            {
+              "index": 0,
+              "template": {
+                "id": "tpl_9faedbdd9849e9d3",
+                "version": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e"
+              },
+              "purpose": "open the record's edit form (fresh csrf)"
+            },
+            {
+              "index": 1,
+              "template": {
+                "id": "tpl_170826ec679b96b6",
+                "version": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+              },
+              "purpose": "post the edit form"
+            }
+          ],
+          "variables": [
+            {
+              "name": "recordId",
+              "required": true,
+              "destination": "step[0].url.recordId",
+              "source": {
+                "kind": "caller_input",
+                "input": "recordId"
+              }
+            },
+            {
+              "name": "tenant",
+              "required": true,
+              "destination": "step[0].header.x-tenant",
+              "source": {
+                "kind": "authenticated_context",
+                "key": "tenant"
+              }
+            },
+            {
+              "name": "recordId",
+              "required": true,
+              "destination": "step[1].body.recordId",
+              "source": {
+                "kind": "caller_input",
+                "input": "recordId"
+              }
+            },
+            {
+              "name": "tenant",
+              "required": true,
+              "destination": "step[1].header.x-tenant",
+              "source": {
+                "kind": "authenticated_context",
+                "key": "tenant"
+              }
+            },
+            {
+              "name": "csrf",
+              "required": true,
+              "destination": "step[1].body.csrf",
+              "source": {
+                "kind": "previous_step",
+                "step": 0,
+                "extract": {
+                  "from": "html_input",
+                  "path": "csrf"
+                }
+              }
+            }
+          ]
+        },
+        "why": "same URL, same HTTP 200 page, same echo: a plausible mistake for submit"
+      },
+      "resetOrIsolationMethod": {
+        "kind": "fixture_reset",
+        "detail": "POST /__fixture/reset seed=default before the candidate and before each contrast"
+      }
+    }
+  },
+  "proposedBy": {
+    "kind": "person",
+    "model": null,
+    "confidence": null,
+    "note": "fixture mapping"
+  },
+  "assessment": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "effect_overstated",
+        "detail": "the meaning claims \"completed\" but the grounded observations establish \"none\"",
+        "expected": "completion",
+        "observed": "none"
+      },
+      {
+        "code": "contrast_case_passes",
+        "detail": "\"save draft\" passes the same check, so the check cannot tell it from \"submit form\"",
+        "observed": [
+          "HTTP 200",
+          "the response names A",
+          "B unchanged on readback"
+        ]
+      }
+    ],
+    "gaps": [
+      {
+        "gapId": "gap_db75be74328e24d0",
+        "kind": "missing_fact",
+        "code": "effect_overstated",
+        "question": "What shows that \"submit form\" was carried out for A, beyond an HTTP status, an echo or an acknowledgement?",
+        "neededToClose": {
+          "description": "a completion observation: a completed receipt or a readback of the target's new state (or claim only acceptance)",
+          "assertion": {
+            "kind": "receipt_exists",
+            "input": "recordId",
+            "receiptType": "submit",
+            "stage": "completed"
+          }
+        },
+        "evidenceRefs": []
+      },
+      {
+        "gapId": "gap_07ec17a94f79d8ea",
+        "kind": "missing_fact",
+        "code": "not_decisive",
+        "question": "From the same starting state, \"submit form\" and \"save draft\" both produce: HTTP 200; the response names A; B unchanged on readback. Which observation does \"submit form\" produce for A that \"save draft\" does not?",
+        "neededToClose": {
+          "description": "an observation that \"save draft\" does not produce, e.g. a new submit receipt (completed) for A",
+          "assertion": {
+            "kind": "receipt_exists",
+            "input": "recordId",
+            "receiptType": "submit",
+            "stage": "completed"
+          }
+        },
+        "evidenceRefs": [
+          {
+            "id": "ev_cf29d0c989ef9051",
+            "version": "sha256:cf29d0c989ef905183c50e2fe103d44182012d252a73905626d79cac934d2d63"
+          }
+        ]
+      }
+    ],
+    "verificationRecord": "ver_ca73ec1737f9532e",
+    "readyForBuilderTest": false
+  }
+}

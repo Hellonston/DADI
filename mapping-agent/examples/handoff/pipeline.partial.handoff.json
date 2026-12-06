@@ -1,0 +1,105 @@
+{
+  "schema": "dadi.mapping-handoff/1",
+  "identity": {
+    "portalRef": "127.0.0.1-8770",
+    "actionId": "act_1",
+    "revision": 1,
+    "previousRevision": null,
+    "contentHash": "sha256:6ada9fe61ecfab13fbd4552e35d94dccaca2c32a80669b4cc342c601bb4bb5b2",
+    "createdAt": "2026-12-06T12:00:20.000Z",
+    "submittedVia": "pipeline"
+  },
+  "meaning": {
+    "businessAction": "read /buscar.php",
+    "verb": "read",
+    "intent": "Reads portal data (read) in 1 request(s): req.1 GET fetch_data",
+    "effect": {
+      "claim": "read",
+      "description": "only the page title/status; no table, JSON or file was found in the recorded response"
+    }
+  },
+  "binding": {
+    "steps": [
+      {
+        "index": 0,
+        "template": {
+          "id": "tpl_dbef9b8e34b5649a",
+          "version": "sha256:dbef9b8e34b5649a96ab0aa9bf5da11491f6a939a9890c167c3c765c95bee56f"
+        },
+        "purpose": "fetch_data"
+      }
+    ],
+    "variables": [
+      {
+        "name": "nombre_o_rut",
+        "required": false,
+        "destination": "step[0].query.q",
+        "source": {
+          "kind": "caller_input",
+          "input": "nombre_o_rut"
+        }
+      }
+    ]
+  },
+  "authority": {
+    "accountContext": "portal session of the end user's own account, opened at runtime with that account's credential (the mapping never stores it)",
+    "role": "the role of the account used while mapping (the portal exposes no roles over HTTP)",
+    "tenantScope": "none",
+    "dependencies": {
+      "browser": null,
+      "device": null,
+      "network": null
+    }
+  },
+  "outcome": {
+    "observable": "only the page title/status; no table, JSON or file was found in the recorded response",
+    "targetRecord": {
+      "type": "record",
+      "keyInput": "nombre_o_rut"
+    },
+    "lookAlikes": [],
+    "afterLostResponse": {
+      "verifiable": false,
+      "how": "only the page title/status; no table, JSON or file was found in the recorded response"
+    }
+  },
+  "evidence": {
+    "refs": [
+      {
+        "id": "ev_c5b8f77797cffb5d",
+        "version": "sha256:c5b8f77797cffb5d606b22690ba134fbec1dc8fa41028ff7a3d200f9afe34c02"
+      }
+    ],
+    "acceptanceCase": null
+  },
+  "proposedBy": {
+    "kind": "pipeline",
+    "model": "baseline",
+    "confidence": null,
+    "note": "converted from 127.0.0.1:8770/handoff.json (dadi.handoff/1) act_1 r1"
+  },
+  "assessment": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "acceptance_case_missing",
+        "detail": "no acceptance case"
+      }
+    ],
+    "gaps": [
+      {
+        "gapId": "gap_2f0558330650118a",
+        "kind": "missing_fact",
+        "code": "acceptance_case_missing",
+        "question": "What observable result shows that \"read /buscar.php\" happened for one target record, and what is the starting state?",
+        "neededToClose": {
+          "description": "an acceptance case: initial state, actor and target, input, expected observation from an independent source",
+          "assertion": null
+        },
+        "evidenceRefs": []
+      }
+    ],
+    "verificationRecord": null,
+    "readyForBuilderTest": false
+  }
+}

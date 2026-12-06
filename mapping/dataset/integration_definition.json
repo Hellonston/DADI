@@ -26,29 +26,29 @@
     "label": "User and password for intranet.transportes-ejemplo.cl (format user:password)",
     "guideUrl": "https://intranet.transportes-ejemplo.cl",
     "permissions": [
-      "read: transportes_ejemplo__read_sgt_inicio",
-      "read: transportes_ejemplo__read_sgt_handlers_avisos",
-      "write: transportes_ejemplo__create_sgt_inicio_tmrmensajes",
-      "read: transportes_ejemplo__read_sgt_ot_buscarot",
-      "write: transportes_ejemplo__create_sgt_ot_buscarot_buscar",
-      "read: transportes_ejemplo__read_sgt_ot_detalleot",
-      "read: transportes_ejemplo__read_sgt_guias_nuevaguia",
-      "write: transportes_ejemplo__create_sgt_servicios_clientes_buscarporrut",
-      "write: transportes_ejemplo__create_sgt_guias_nuevaguia_agregaritem",
-      "read: transportes_ejemplo__read_sgt_handlers_tarifas",
-      "write: transportes_ejemplo__update_sgt_guias_nuevaguia_gvitems",
-      "write: transportes_ejemplo__delete_sgt_guias_nuevaguia_gvitems",
-      "read: transportes_ejemplo__read_sgt_guias_detalleguia",
-      "read: transportes_ejemplo__read_sgt_reportes_guiapdf",
-      "write: transportes_ejemplo__create_sgt_guias_detalleguia_tmrmensajes",
-      "read: transportes_ejemplo__read_sgt_guias_buscarguia",
-      "write: transportes_ejemplo__create_sgt_guias_buscarguia_buscar",
-      "read: transportes_ejemplo__read_sgt_reportes_reporteguias",
-      "write: transportes_ejemplo__create_reporteguias_tmrmensajes_2a2f"
+      "read: act_1",
+      "read: act_2",
+      "write: act_3",
+      "read: act_4",
+      "write: act_5",
+      "read: act_6",
+      "read: act_7",
+      "write: act_8",
+      "write: act_9",
+      "read: act_10",
+      "write: act_11",
+      "write: act_12",
+      "read: act_13",
+      "read: act_14",
+      "write: act_15",
+      "read: act_16",
+      "write: act_17",
+      "read: act_18",
+      "write: act_19"
     ]
   },
   "probe": {
-    "operation": "transportes_ejemplo__read_sgt_inicio",
+    "operation": "act_1",
     "input": {},
     "cost": "Free: logs in to the portal and runs one read-only query"
   },
@@ -73,13 +73,13 @@
     "sgt_servicios_clientes_asmx_buscarporrut.write"
   ],
   "operations": {
-    "transportes_ejemplo__read_sgt_inicio": {
+    "act_1": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_inicio"
+        "act_1"
       ],
       "stdin": "json",
       "effect": "read",
@@ -95,13 +95,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_handlers_avisos": {
+    "act_2": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_handlers_avisos"
+        "act_2"
       ],
       "stdin": "json",
       "effect": "read",
@@ -121,13 +121,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_sgt_inicio_tmrmensajes": {
+    "act_3": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_sgt_inicio_tmrmensajes"
+        "act_3"
       ],
       "stdin": "json",
       "effect": "write",
@@ -150,13 +150,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_ot_buscarot": {
+    "act_4": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_ot_buscarot"
+        "act_4"
       ],
       "stdin": "json",
       "effect": "read",
@@ -172,13 +172,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_sgt_ot_buscarot_buscar": {
+    "act_5": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_sgt_ot_buscarot_buscar"
+        "act_5"
       ],
       "stdin": "json",
       "effect": "write",
@@ -213,13 +213,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_ot_detalleot": {
+    "act_6": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_ot_detalleot"
+        "act_6"
       ],
       "stdin": "json",
       "effect": "read",
@@ -239,13 +239,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_guias_nuevaguia": {
+    "act_7": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_guias_nuevaguia"
+        "act_7"
       ],
       "stdin": "json",
       "effect": "read",
@@ -265,13 +265,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_sgt_servicios_clientes_buscarporrut": {
+    "act_8": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_sgt_servicios_clientes_buscarporrut"
+        "act_8"
       ],
       "stdin": "json",
       "effect": "write",
@@ -294,13 +294,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_sgt_guias_nuevaguia_agregaritem": {
+    "act_9": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_sgt_guias_nuevaguia_agregaritem"
+        "act_9"
       ],
       "stdin": "json",
       "effect": "write",
@@ -343,13 +343,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_handlers_tarifas": {
+    "act_10": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_handlers_tarifas"
+        "act_10"
       ],
       "stdin": "json",
       "effect": "read",
@@ -378,13 +378,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__update_sgt_guias_nuevaguia_gvitems": {
+    "act_11": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__update_sgt_guias_nuevaguia_gvitems"
+        "act_11"
       ],
       "stdin": "json",
       "effect": "write",
@@ -400,13 +400,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__delete_sgt_guias_nuevaguia_gvitems": {
+    "act_12": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__delete_sgt_guias_nuevaguia_gvitems"
+        "act_12"
       ],
       "stdin": "json",
       "effect": "write",
@@ -422,13 +422,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_guias_detalleguia": {
+    "act_13": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_guias_detalleguia"
+        "act_13"
       ],
       "stdin": "json",
       "effect": "read",
@@ -455,13 +455,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_reportes_guiapdf": {
+    "act_14": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_reportes_guiapdf"
+        "act_14"
       ],
       "stdin": "json",
       "effect": "read",
@@ -484,13 +484,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_sgt_guias_detalleguia_tmrmensajes": {
+    "act_15": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_sgt_guias_detalleguia_tmrmensajes"
+        "act_15"
       ],
       "stdin": "json",
       "effect": "write",
@@ -537,13 +537,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_guias_buscarguia": {
+    "act_16": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_guias_buscarguia"
+        "act_16"
       ],
       "stdin": "json",
       "effect": "read",
@@ -559,13 +559,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_sgt_guias_buscarguia_buscar": {
+    "act_17": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_sgt_guias_buscarguia_buscar"
+        "act_17"
       ],
       "stdin": "json",
       "effect": "write",
@@ -592,13 +592,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__read_sgt_reportes_reporteguias": {
+    "act_18": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__read_sgt_reportes_reporteguias"
+        "act_18"
       ],
       "stdin": "json",
       "effect": "read",
@@ -614,13 +614,13 @@
         "additionalProperties": true
       }
     },
-    "transportes_ejemplo__create_reporteguias_tmrmensajes_2a2f": {
+    "act_19": {
       "args": [
         "run",
         "--site",
         "intranet-transportes-ejemplo-cl",
         "--op",
-        "transportes_ejemplo__create_reporteguias_tmrmensajes_2a2f"
+        "act_19"
       ],
       "stdin": "json",
       "effect": "write",

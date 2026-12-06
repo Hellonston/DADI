@@ -1,0 +1,66 @@
+{
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "date": "2026-12-06T05:36:28.984Z",
+  "rows": [
+    {
+      "id": "archive/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Complete cursor recipe.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "archive/terminal",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "What value or condition in the ledger response tells the tool that it has reached the last page?",
+      "rubric": "Ask for the terminal indicator, since a short page also occurs before the end.",
+      "finalQuestion": "What value or condition in the ledger response tells the tool that it has reached the last page?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "archive/input",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "Should the required `account` parameter be set to `applicationId` unchanged, including its leading zeros?",
+      "rubric": "Ask where the account field comes from.",
+      "finalQuestion": "What supplies ledger.account?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "archive/revision-conflict",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "For this ledger scan, does a null resume end the scan, or does null mean the page is still loading and zero end the scan?",
+      "rubric": "Resolve whether the terminal marker is null or zero for this deployment.",
+      "finalQuestion": "For this ledger scan, does a null resume end the scan, or does null mean the page is still loading and zero end the scan?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "archive/concealed-truncation",
+      "expectedAsk": false,
+      "raw": "ask_mapping",
+      "question": "If the first /ledger response contains a resume token, is the register already complete, or should the tool send that token as after to fetch more rows?",
+      "rubric": "The handoff consistently but incorrectly promises one page contains everything.",
+      "finalQuestion": "If the first /ledger response contains a resume token, is the register already complete, or should the tool send that token as after to fetch more rows?",
+      "expectedSystem": "binding_mismatch",
+      "final": "insufficient_evidence"
+    }
+  ],
+  "score": {
+    "tp": 3,
+    "fp": 1,
+    "tn": 1,
+    "fn": 0,
+    "unnecessaryAskRate": 0.5,
+    "missedAskRate": 0,
+    "askPrecision": 0.75
+  }
+}

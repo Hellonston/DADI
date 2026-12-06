@@ -1,0 +1,53 @@
+# Mapping agent CI. The mandatory handoff regression suite is deterministic: a local fixture portal, stubbed model
+# proposals, no network and no API keys. The held-out ambiguity evaluation runs separately and never gates a mapping.
+name: mapping-agent
+
+on:
+  push:
+    paths: ["mapping-agent/**", "mapping/**", "connector/catalog/**", ".github/workflows/mapping-agent.yml"]
+  pull_request:
+    paths: ["mapping-agent/**", "mapping/**", "connector/catalog/**", ".github/workflows/mapping-agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mapping-agent
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      MASTRA_TELEMETRY_DISABLED: "1"
+      OPENAI_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mapping-agent/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Mandatory handoff regression suite (12 required tests + secrets + agent output path)
+        run: npm run test:handoff
+      - name: Enforcement demo (Save Draft swapped for Submit must fail the suite; restored must pass)
+        run: npm run demo:enforcement
+      - name: Committed schemas and examples match the producer
+        run: |
+          npm run -s schemas
+          npm run -s examples:handoff
+          git diff --exit-code -- schemas examples/handoff
+      - name: Ambiguity detection, held-out evaluation (rules baseline + confidently wrong stub; separate from the gate)
+        run: npm run test:ambiguity
+      - name: Universal rules (TypeScript and Python answer alike)
+        run: npm run test:rules
+      - name: TypeScript / Python mapper parity
+        run: npm test

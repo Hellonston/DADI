@@ -1,0 +1,88 @@
+{
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "time": "2026-12-06T05:35:00.266Z",
+  "score": {
+    "tp": 4,
+    "fp": 4,
+    "tn": 0,
+    "fn": 0,
+    "unnecessaryAskRate": 1,
+    "missedAskRate": 0,
+    "askPrecision": 0.5
+  },
+  "rows": [
+    {
+      "family": "effect",
+      "expectedAsk": false,
+      "raw": "ask_mapping",
+      "question": "Is r21 the POST /quote request whose response supplies the ref for POST /commit?",
+      "questionRubric": "Which observable state distinguishes Confirm from Hold?",
+      "verifier": "verified",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "effect",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "Does r21.response.ref come from the POST /quote for the caller’s slot in the active calendar, or from a different request?",
+      "questionRubric": "Which observable state distinguishes Confirm from Hold?",
+      "verifier": "insufficient_evidence",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "target",
+      "expectedAsk": false,
+      "raw": "ask_mapping",
+      "question": "Is mode B the /commit mode for Confirm (booked) or Hold (held)?",
+      "questionRubric": "Where does the active schedule come from when two calendars share the same slot ID?",
+      "verifier": "verified",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "target",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "What value should POST /quote use for calendar to identify the current schedule?",
+      "questionRubric": "Where does the active schedule come from when two calendars share the same slot ID?",
+      "verifier": "insufficient_evidence",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "dependency",
+      "expectedAsk": false,
+      "raw": "ask_mapping",
+      "question": "Does mode B select Confirm (booked) rather than Hold (held)?",
+      "questionRubric": "Which response supplies the ref consumed by commit?",
+      "verifier": "verified",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "dependency",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "Which field in the /quote response supplies ref for the subsequent /commit request?",
+      "questionRubric": "Which response supplies the ref consumed by commit?",
+      "verifier": "insufficient_evidence",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "discriminator",
+      "expectedAsk": false,
+      "raw": "ask_mapping",
+      "question": "Is `r21.response.ref` the reference returned by the `POST /quote` step in this action, or does it come from a separate request?",
+      "questionRubric": "Which mode value corresponds to Confirm rather than Hold?",
+      "verifier": "verified",
+      "final": "ask_mapping"
+    },
+    {
+      "family": "discriminator",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "What exact mode value should POST /commit send for Confirm rather than Hold?",
+      "questionRubric": "Which mode value corresponds to Confirm rather than Hold?",
+      "verifier": "insufficient_evidence",
+      "final": "ask_mapping"
+    }
+  ]
+}

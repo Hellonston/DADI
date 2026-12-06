@@ -1,0 +1,15 @@
+{
+  "schema": "dadi.ask-mapping-reply/1",
+  "gapId": "builder-gap-17",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "sourceRevision": 1,
+  "disposition": "unresolved",
+  "gapStatus": "open",
+  "resolved": null,
+  "mappingConfirmed": null,
+  "unresolved": {
+    "unknown": "a submission receipt for A after Submit",
+    "smallestObservation": "From the initial state \"default\", run \"submit form\" once for A and read back a new submission receipt (completed) for A; run \"save draft\" from the same state and show it does not produce it."
+  }
+}

@@ -1,0 +1,32 @@
+# dadi capture CI: anonymizer unit tests and end-to-end captures against a local portal (headless Chromium, no network,
+# no real portal, no real Cua Driver: a fake with the same CLI and JSON shapes stands in for it).
+name: capture
+
+on:
+  push:
+    paths: ["capture/**", ".github/workflows/capture.yml"]
+  pull_request:
+    paths: ["capture/**", ".github/workflows/capture.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: capture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: capture/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run typecheck
+      - run: npm test

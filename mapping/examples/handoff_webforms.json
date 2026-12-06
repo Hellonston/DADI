@@ -1,0 +1,1112 @@
+{
+  "format": "dadi.handoff/1",
+  "site": "127.0.0.1:8771",
+  "origin": "http://127.0.0.1:8771",
+  "decided_by": "baseline",
+  "rules": {
+    "action_id": "names one business action on this portal; stays when the portal implementation changes",
+    "revision": "goes up when the mapping of that action changes (requests, bindings, evidence shape)",
+    "new_action_id": "only when the business action itself changes",
+    "not_in_id": [
+      "caller inputs",
+      "the account used"
+    ],
+    "registry": "mapping/action_registry.json"
+  },
+  "artifacts": {
+    "templates": "replay.json",
+    "examples": "mapping.json",
+    "recording": "network.har (scrubbed)",
+    "integration_definition": "integration_definition.json"
+  },
+  "connection": {
+    "portal": "http://127.0.0.1:8771",
+    "session": "portal session of the end user's own account, opened at runtime with that account's credential (the mapping never stores it)",
+    "credential": {
+      "env": "DADI_PORTAL_SECRET",
+      "format": "user:password"
+    },
+    "login": {
+      "ref": "mapping.json#/login",
+      "page": "/SGT/Login.aspx",
+      "request": "POST /SGT/Login.aspx",
+      "fields": [
+        {
+          "field": "__EVENTTARGET",
+          "kind": "page_state"
+        },
+        {
+          "field": "__EVENTARGUMENT",
+          "kind": "page_state"
+        },
+        {
+          "field": "__VIEWSTATE",
+          "kind": "page_state"
+        },
+        {
+          "field": "__VIEWSTATEGENERATOR",
+          "kind": "page_state"
+        },
+        {
+          "field": "__EVENTVALIDATION",
+          "kind": "page_state"
+        },
+        {
+          "field": "ctl00$cph$txtUsuario",
+          "kind": "user"
+        },
+        {
+          "field": "ctl00$cph$txtClave",
+          "kind": "secret"
+        },
+        {
+          "field": "ctl00$cph$btnIngresar",
+          "kind": "button"
+        }
+      ]
+    },
+    "cookies": [
+      ".ASPXAUTH",
+      "ASP.NET_SessionId"
+    ],
+    "requirements": [
+      "account role: the same permissions as the account used while mapping (the portal does not expose roles over HTTP; the builder's account owner decides)",
+      "browser: not required; plain HTTP replay with the session cookies (dadi-run falls back to a headless browser if a step fails)",
+      "device: none"
+    ]
+  },
+  "actions": [
+    {
+      "action_id": "act_35",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "search guide",
+        "effect": "read",
+        "verb": "read",
+        "changes_data": false,
+        "summary": "Reads portal data (read) in 2 request(s): req.1 GET load_page, req.2 POST fetch_data",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "load_page",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Guias/BuscarGuias.aspx",
+          "query": [],
+          "content_type": null,
+          "body_kind": null,
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_35/steps/0",
+          "example": "mapping.json#/actions/search guide/steps/0",
+          "har_index": 10,
+          "recorded_status": 200
+        },
+        {
+          "ref": "req.2",
+          "purpose": "fetch_data",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/BuscarGuias.aspx",
+          "query": [],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_35/steps/1",
+          "example": "mapping.json#/actions/search guide/steps/1",
+          "har_index": 14,
+          "recorded_status": 200
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.2.body.__EVENTTARGET",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTTARGET' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$txtFolio",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtFolio' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$txtRutCliente",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtRutCliente' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$ddlEstado",
+          "source": "caller",
+          "input": "estado",
+          "label": "Estado",
+          "type": "string",
+          "required": false,
+          "accepts": [
+            "Todos",
+            "Emitida",
+            "En tránsito",
+            "Entregada",
+            "Anulada"
+          ],
+          "rule": "the caller passes the visible option text; dadi-run sends the option value"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$btnBuscar",
+          "source": "fixed_rule",
+          "rule": "submit control 'ctl00$cph$btnBuscar' is sent as pressed"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.2",
+          "status": 200,
+          "mime": "text/html",
+          "title": "SGT - Buscar guías",
+          "table_columns": [
+            [
+              "Folio",
+              "Fecha",
+              "Cliente",
+              "RUT",
+              "Comuna",
+              "Bultos",
+              "Estado"
+            ]
+          ],
+          "echoes_inputs": [
+            "estado"
+          ]
+        },
+        "basis": "the response carries the data: tables, echoes"
+      }
+    },
+    {
+      "action_id": "act_36",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "view guide detail",
+        "effect": "read",
+        "verb": "read",
+        "changes_data": false,
+        "summary": "Reads portal data (read) in 1 request(s): req.1 GET fetch_data",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "fetch_data",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Guias/DetalleGuia.aspx",
+          "query": [
+            "folio"
+          ],
+          "content_type": null,
+          "body_kind": null,
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_36/steps/0",
+          "example": "mapping.json#/actions/view guide detail/steps/0",
+          "har_index": 18,
+          "recorded_status": 200
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.1.query.folio",
+          "source": "caller",
+          "input": "folio",
+          "label": null,
+          "type": "string",
+          "required": true,
+          "note": "a value the portal showed in an earlier screen (e.g. a listing); the caller passes it"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.1",
+          "status": 200,
+          "mime": "text/html",
+          "title": "SGT - Guía {folio}",
+          "table_columns": [
+            [
+              "Campo",
+              "Valor"
+            ]
+          ],
+          "echoes_inputs": [
+            "folio"
+          ]
+        },
+        "basis": "the response carries the data: tables, echoes"
+      }
+    },
+    {
+      "action_id": "act_37",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "create dispatch guide",
+        "effect": "write",
+        "verb": "create",
+        "changes_data": true,
+        "summary": "Changes portal data (create) in 4 request(s): req.1 GET load_page, req.2 POST submit, req.3 POST submit, req.4 POST submit",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "load_page",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Guias/NuevaGuia.aspx",
+          "query": [],
+          "content_type": null,
+          "body_kind": null,
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_37/steps/0",
+          "example": "mapping.json#/actions/create dispatch guide/steps/0",
+          "har_index": 22,
+          "recorded_status": 200
+        },
+        {
+          "ref": "req.2",
+          "purpose": "submit",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Servicios/Clientes.asmx/BuscarPorRut",
+          "query": [],
+          "content_type": "application/json",
+          "body_kind": "json",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_37/steps/1",
+          "example": "mapping.json#/actions/create dispatch guide/steps/1",
+          "har_index": 26,
+          "recorded_status": 200
+        },
+        {
+          "ref": "req.3",
+          "purpose": "submit",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/NuevaGuia.aspx",
+          "query": [],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_37/steps/2",
+          "example": "mapping.json#/actions/create dispatch guide/steps/2",
+          "har_index": 27,
+          "recorded_status": 200
+        },
+        {
+          "ref": "req.4",
+          "purpose": "submit",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/NuevaGuia.aspx",
+          "query": [],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_37/steps/3",
+          "example": "mapping.json#/actions/create dispatch guide/steps/3",
+          "har_index": 31,
+          "recorded_status": 302
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.2.body.rut",
+          "source": "caller",
+          "input": "rut_cliente",
+          "label": "RUT cliente",
+          "type": "string",
+          "required": true
+        },
+        {
+          "target": "req.3.body.__EVENTTARGET",
+          "source": "fixed_rule",
+          "rule": "constant value \"ctl00$cph$ddlRegion\""
+        },
+        {
+          "target": "req.3.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.3.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.3.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.3.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$txtRutCliente",
+          "source": "caller",
+          "input": "rut_cliente",
+          "label": "RUT cliente",
+          "type": "string",
+          "required": true
+        },
+        {
+          "target": "req.3.body.ctl00$cph$ddlRegion",
+          "source": "caller",
+          "input": "region_destino",
+          "label": "Región destino",
+          "type": "string",
+          "required": true,
+          "accepts": [
+            "-- Seleccione --",
+            "Valparaíso",
+            "Biobío",
+            "Metropolitana"
+          ],
+          "rule": "the caller passes the visible option text; dadi-run sends the option value"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$ddlComuna",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$ddlComuna' on that page"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$txtBultos",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtBultos' on that page"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$txtPeso",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtPeso' on that page"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$txtDescripcion",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtDescripcion' on that page"
+        },
+        {
+          "target": "req.4.body.__EVENTTARGET",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTTARGET' on that page"
+        },
+        {
+          "target": "req.4.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.4.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.4.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.4.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.4.body.ctl00$cph$txtRutCliente",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtRutCliente' on that page"
+        },
+        {
+          "target": "req.4.body.ctl00$cph$ddlRegion",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$ddlRegion' on that page"
+        },
+        {
+          "target": "req.4.body.ctl00$cph$ddlComuna",
+          "source": "caller",
+          "input": "comuna_destino",
+          "label": "Comuna destino",
+          "type": "string",
+          "required": true,
+          "accepts": [
+            "-- Seleccione --",
+            "Santiago",
+            "Providencia",
+            "Maipú",
+            "Puente Alto"
+          ],
+          "rule": "the caller passes the visible option text; dadi-run sends the option value"
+        },
+        {
+          "target": "req.4.body.ctl00$cph$txtBultos",
+          "source": "caller",
+          "input": "bultos",
+          "label": "Bultos",
+          "type": "string",
+          "required": true
+        },
+        {
+          "target": "req.4.body.ctl00$cph$txtPeso",
+          "source": "caller",
+          "input": "peso",
+          "label": "Peso (kg)",
+          "type": "string",
+          "required": true
+        },
+        {
+          "target": "req.4.body.ctl00$cph$txtDescripcion",
+          "source": "caller",
+          "input": "descripcion_de_la_carga",
+          "label": "Descripción de la carga",
+          "type": "string",
+          "required": true
+        },
+        {
+          "target": "req.4.body.ctl00$cph$btnGuardar",
+          "source": "fixed_rule",
+          "rule": "submit control 'ctl00$cph$btnGuardar' is sent as pressed"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.4",
+          "status": 302,
+          "mime": "text/html"
+        },
+        "receipt": {
+          "redirect": "/SGT/Guias/DetalleGuia.aspx?folio={folio}&msg={msg}"
+        },
+        "readback": {
+          "action_id": "act_41",
+          "how": "by_listing"
+        },
+        "confirm_from_receipt": {
+          "action_id": "act_36",
+          "how": "by_id",
+          "id_from": "receipt.redirect.folio"
+        },
+        "verifiable_if_response_lost": true,
+        "basis": "run act_41 (by_listing) and look for the record"
+      }
+    },
+    {
+      "action_id": "act_38",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "change guide status",
+        "effect": "write",
+        "verb": "update",
+        "changes_data": true,
+        "summary": "Changes portal data (update) in 2 request(s): req.1 GET load_page, req.2 POST submit",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "load_page",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Guias/DetalleGuia.aspx?folio={folio}&msg={msg}",
+          "why": "the form's hidden state (tokens, ViewState, defaults) is read fresh from this page",
+          "template": "replay.json#/operations/act_38/steps/0/page"
+        },
+        {
+          "ref": "req.2",
+          "purpose": "submit",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/DetalleGuia.aspx",
+          "query": [
+            "folio"
+          ],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_38/steps/0",
+          "example": "mapping.json#/actions/change guide status/steps/0",
+          "har_index": 36,
+          "recorded_status": 200
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.2.body.__EVENTTARGET",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__EVENTTARGET' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$ddlNuevoEstado",
+          "source": "caller",
+          "input": "nuevo_estado",
+          "label": "Nuevo estado",
+          "type": "string",
+          "required": true,
+          "accepts": [
+            "Emitida",
+            "En tránsito",
+            "Entregada"
+          ],
+          "rule": "the caller passes the visible option text; dadi-run sends the option value"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$btnCambiarEstado",
+          "source": "fixed_rule",
+          "rule": "submit control 'ctl00$cph$btnCambiarEstado' is sent as pressed"
+        },
+        {
+          "target": "req.2.query.folio",
+          "source": "caller",
+          "input": "folio",
+          "label": null,
+          "type": "string",
+          "required": true,
+          "note": "a value the portal showed in an earlier screen (e.g. a listing); the caller passes it"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.2",
+          "status": 200,
+          "mime": "text/html",
+          "title": "SGT - Guía {folio}",
+          "table_columns": [
+            [
+              "Campo",
+              "Valor"
+            ]
+          ],
+          "echoes_inputs": [
+            "folio",
+            "nuevo_estado"
+          ]
+        },
+        "receipt": {
+          "messages": [
+            "Estado actualizado a {nuevo_estado}."
+          ]
+        },
+        "readback": {
+          "action_id": "act_36",
+          "how": "by_id"
+        },
+        "verifiable_if_response_lost": true,
+        "basis": "run act_36 (by_id) and look for the record"
+      }
+    },
+    {
+      "action_id": "act_39",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "print guide",
+        "effect": "read",
+        "verb": "read",
+        "changes_data": false,
+        "summary": "Reads portal data (read) in 1 request(s): req.1 GET fetch_data",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "fetch_data",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Reportes/GuiaPDF.ashx",
+          "query": [
+            "folio"
+          ],
+          "content_type": null,
+          "body_kind": null,
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_39/steps/0",
+          "example": "mapping.json#/actions/print guide/steps/0",
+          "har_index": 40,
+          "recorded_status": 200
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.1.query.folio",
+          "source": "caller",
+          "input": "folio",
+          "label": null,
+          "type": "string",
+          "required": true,
+          "note": "a value the portal showed in an earlier screen (e.g. a listing); the caller passes it"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.1",
+          "status": 200,
+          "mime": "application/pdf",
+          "file": "Guia_10455.pdf",
+          "echoes_inputs": [
+            "folio"
+          ]
+        },
+        "basis": "the response carries the data: file, echoes"
+      }
+    },
+    {
+      "action_id": "act_40",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "void guide",
+        "effect": "write",
+        "verb": "delete",
+        "changes_data": true,
+        "summary": "Changes portal data (delete) in 3 request(s): req.1 GET load_page, req.2 POST submit, req.3 POST submit",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "load_page",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Guias/DetalleGuia.aspx?folio={folio}",
+          "why": "the form's hidden state (tokens, ViewState, defaults) is read fresh from this page",
+          "template": "replay.json#/operations/act_40/steps/0/page"
+        },
+        {
+          "ref": "req.2",
+          "purpose": "submit",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/DetalleGuia.aspx",
+          "query": [
+            "folio"
+          ],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_40/steps/0",
+          "example": "mapping.json#/actions/void guide/steps/0",
+          "har_index": 41,
+          "recorded_status": 200
+        },
+        {
+          "ref": "req.3",
+          "purpose": "submit",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/DetalleGuia.aspx",
+          "query": [
+            "folio"
+          ],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_40/steps/1",
+          "example": "mapping.json#/actions/void guide/steps/1",
+          "har_index": 45,
+          "recorded_status": 200
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.2.body.__EVENTTARGET",
+          "source": "fixed_rule",
+          "rule": "constant value \"ctl00$cph$lnkAnular\""
+        },
+        {
+          "target": "req.2.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$ddlNuevoEstado",
+          "source": "earlier_response",
+          "from": "req.1.response",
+          "rule": "current value of form control 'ctl00$cph$ddlNuevoEstado' on that page"
+        },
+        {
+          "target": "req.2.query.folio",
+          "source": "caller",
+          "input": "folio",
+          "label": null,
+          "type": "string",
+          "required": true,
+          "note": "a value the portal showed in an earlier screen (e.g. a listing); the caller passes it"
+        },
+        {
+          "target": "req.3.body.__EVENTTARGET",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTTARGET' on that page"
+        },
+        {
+          "target": "req.3.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.3.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.3.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.3.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$ddlNuevoEstado",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$ddlNuevoEstado' on that page"
+        },
+        {
+          "target": "req.3.body.ctl00$cph$txtMotivo",
+          "source": "caller",
+          "input": "motivo_de_anulacion",
+          "label": "Motivo de anulación",
+          "type": "string",
+          "required": true
+        },
+        {
+          "target": "req.3.body.ctl00$cph$btnConfirmarAnulacion",
+          "source": "fixed_rule",
+          "rule": "submit control 'ctl00$cph$btnConfirmarAnulacion' is sent as pressed"
+        },
+        {
+          "target": "req.3.query.folio",
+          "source": "earlier_response",
+          "from": "req.2.response",
+          "rule": "value at html.link.folio"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.3",
+          "status": 200,
+          "mime": "text/html",
+          "title": "SGT - Guía {folio}",
+          "table_columns": [
+            [
+              "Campo",
+              "Valor"
+            ]
+          ],
+          "echoes_inputs": [
+            "motivo_de_anulacion"
+          ]
+        },
+        "receipt": {
+          "messages": [
+            "Guía N° {folio} anulada."
+          ]
+        },
+        "readback": {
+          "action_id": "act_36",
+          "how": "by_id"
+        },
+        "verifiable_if_response_lost": true,
+        "basis": "run act_36 (by_id) and look for the record"
+      }
+    },
+    {
+      "action_id": "act_41",
+      "revision": 1,
+      "status": "complete",
+      "gaps": [],
+      "meaning": {
+        "name": "export guides report",
+        "effect": "read",
+        "verb": "read",
+        "changes_data": false,
+        "summary": "Reads portal data (read) in 2 request(s): req.1 GET load_page, req.2 POST fetch_data",
+        "named_by": "business_action",
+        "usage_pct": 14.3
+      },
+      "requests": [
+        {
+          "ref": "req.1",
+          "purpose": "load_page",
+          "method": "GET",
+          "url": "http://127.0.0.1:8771/SGT/Guias/BuscarGuias.aspx",
+          "query": [],
+          "content_type": null,
+          "body_kind": null,
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_41/steps/0",
+          "example": "mapping.json#/actions/export guides report/steps/0",
+          "har_index": 49,
+          "recorded_status": 200
+        },
+        {
+          "ref": "req.2",
+          "purpose": "fetch_data",
+          "method": "POST",
+          "url": "http://127.0.0.1:8771/SGT/Guias/BuscarGuias.aspx",
+          "query": [],
+          "content_type": "application/x-www-form-urlencoded",
+          "body_kind": "form",
+          "headers": [
+            "accept"
+          ],
+          "template": "replay.json#/operations/act_41/steps/1",
+          "example": "mapping.json#/actions/export guides report/steps/1",
+          "har_index": 53,
+          "recorded_status": 200
+        }
+      ],
+      "bindings": [
+        {
+          "target": "req.2.body.__EVENTTARGET",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTTARGET' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTARGUMENT",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTARGUMENT' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATE",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATE' on that page"
+        },
+        {
+          "target": "req.2.body.__VIEWSTATEGENERATOR",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__VIEWSTATEGENERATOR' on that page"
+        },
+        {
+          "target": "req.2.body.__EVENTVALIDATION",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control '__EVENTVALIDATION' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$txtFolio",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtFolio' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$txtRutCliente",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$txtRutCliente' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$ddlEstado",
+          "source": "earlier_response",
+          "from": "the page that holds the form.response",
+          "rule": "current value of form control 'ctl00$cph$ddlEstado' on that page"
+        },
+        {
+          "target": "req.2.body.ctl00$cph$btnExportar",
+          "source": "fixed_rule",
+          "rule": "submit control 'ctl00$cph$btnExportar' is sent as pressed"
+        },
+        {
+          "source": "portal_session",
+          "target": "req.*.header.Cookie",
+          "rule": "session cookies of the account (names only in connection)"
+        }
+      ],
+      "connection": {
+        "ref": "#/connection",
+        "session": "end user account"
+      },
+      "outcome_evidence": {
+        "response": {
+          "ref": "req.2",
+          "status": 200,
+          "mime": "application/vnd.ms-excel",
+          "file": "Guias.xls"
+        },
+        "basis": "the response carries the data: file"
+      }
+    }
+  ]
+}

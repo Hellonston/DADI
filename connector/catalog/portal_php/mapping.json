@@ -10,7 +10,8 @@
     },
     "critical": 8,
     "passes": 1,
-    "jev_cost": 0
+    "decider_cost_usd": 0,
+    "decider_fallbacks": 0
   },
   "login": {
     "har_index": 3,
@@ -38,16 +39,23 @@
       "content-type": "application/x-www-form-urlencoded"
     }
   },
+  "session": {
+    "cookies": [
+      "PHPSESSID"
+    ],
+    "anti_bot": []
+  },
   "actions": {
     "intent: form \"Buscar\" GET /buscar.php": {
-      "action_id": "127_0_0_1_8770__read_buscar",
+      "signature": "127_0_0_1_8770__read_buscar",
+      "named_by": "ui",
       "usage_pct": 50.0,
       "count": 1,
       "passes": 1,
       "verb": "read",
       "steps": [
         {
-          "har_index": 19,
+          "har_index": 13,
           "method": "GET",
           "url": "http://127.0.0.1:8770/buscar.php",
           "recorded_url": "http://127.0.0.1:8770/buscar.php?q=11.111.111-1",
@@ -71,6 +79,7 @@
           "ui_trigger": "intent: form \"Buscar\" GET /buscar.php",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "text/html; charset=ISO-8859-1",
             "bytes": 606,
             "title": "Buscar clientes"
@@ -89,17 +98,21 @@
           },
           "depends_on": []
         }
-      ]
+      ],
+      "action_id": "act_46",
+      "revision": 1,
+      "registry_change": "new"
     },
     "intent: view /cliente.php?id={…}": {
-      "action_id": "127_0_0_1_8770__read_saldo",
+      "signature": "127_0_0_1_8770__read_saldo",
+      "named_by": "ui",
       "usage_pct": 50.0,
       "count": 1,
       "passes": 1,
       "verb": "read",
       "steps": [
         {
-          "har_index": 28,
+          "har_index": 25,
           "method": "GET",
           "url": "http://127.0.0.1:8770/cliente.php",
           "recorded_url": "http://127.0.0.1:8770/cliente.php?id=1",
@@ -123,6 +136,7 @@
           "ui_trigger": "intent: view /cliente.php?id={…}",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "text/html; charset=ISO-8859-1",
             "bytes": 654,
             "title": "Cliente ACME LTDA"
@@ -144,7 +158,7 @@
           "depends_on": []
         },
         {
-          "har_index": 31,
+          "har_index": 28,
           "method": "GET",
           "url": "http://127.0.0.1:8770/api/saldo.php",
           "recorded_url": "http://127.0.0.1:8770/api/saldo.php?id=1",
@@ -168,9 +182,14 @@
           "ui_trigger": "intent: view /cliente.php?id={…}",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "application/json",
             "bytes": 45,
-            "title": null
+            "json_keys": [
+              "id",
+              "saldo",
+              "moneda"
+            ]
           },
           "fields": {
             "query.id": {
@@ -189,7 +208,7 @@
           "depends_on": []
         },
         {
-          "har_index": 32,
+          "har_index": 29,
           "method": "GET",
           "url": "http://127.0.0.1:8770/cliente.php",
           "recorded_url": "http://127.0.0.1:8770/cliente.php?id=2",
@@ -213,6 +232,7 @@
           "ui_trigger": "intent: view /cliente.php?id={…}",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "text/html; charset=ISO-8859-1",
             "bytes": 664,
             "title": "Cliente FERRETERIA SUR"
@@ -234,7 +254,7 @@
           "depends_on": []
         },
         {
-          "har_index": 35,
+          "har_index": 32,
           "method": "GET",
           "url": "http://127.0.0.1:8770/api/saldo.php",
           "recorded_url": "http://127.0.0.1:8770/api/saldo.php?id=2",
@@ -258,9 +278,14 @@
           "ui_trigger": "intent: view /cliente.php?id={…}",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "application/json",
             "bytes": 45,
-            "title": null
+            "json_keys": [
+              "id",
+              "saldo",
+              "moneda"
+            ]
           },
           "fields": {
             "query.id": {
@@ -279,7 +304,7 @@
           "depends_on": []
         },
         {
-          "har_index": 36,
+          "har_index": 33,
           "method": "GET",
           "url": "http://127.0.0.1:8770/cliente.php",
           "recorded_url": "http://127.0.0.1:8770/cliente.php?id=3",
@@ -303,6 +328,7 @@
           "ui_trigger": "intent: view /cliente.php?id={…}",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "text/html; charset=ISO-8859-1",
             "bytes": 664,
             "title": "Cliente AGRICOLA NORTE"
@@ -324,7 +350,7 @@
           "depends_on": []
         },
         {
-          "har_index": 39,
+          "har_index": 36,
           "method": "GET",
           "url": "http://127.0.0.1:8770/api/saldo.php",
           "recorded_url": "http://127.0.0.1:8770/api/saldo.php?id=3",
@@ -348,9 +374,14 @@
           "ui_trigger": "intent: view /cliente.php?id={…}",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "application/json",
             "bytes": 45,
-            "title": null
+            "json_keys": [
+              "id",
+              "saldo",
+              "moneda"
+            ]
           },
           "fields": {
             "query.id": {
@@ -368,10 +399,14 @@
           },
           "depends_on": []
         }
-      ]
+      ],
+      "action_id": "act_47",
+      "revision": 1,
+      "registry_change": "new"
     },
     "log in": {
-      "action_id": "127_0_0_1_8770__auth_login",
+      "signature": "127_0_0_1_8770__auth_login",
+      "named_by": "rule",
       "usage_pct": 0,
       "count": 1,
       "passes": 1,
@@ -417,10 +452,44 @@
           },
           "depends_on": []
         }
-      ]
+      ],
+      "action_id": null,
+      "revision": null
     }
   },
   "unexecuted_forms": [
+    {
+      "page": "http://127.0.0.1:8770/cliente.php?id=1",
+      "page_title": "Cliente ACME LTDA",
+      "method": "POST",
+      "action": "http://127.0.0.1:8770/guardar_cliente.php",
+      "id": "ref: <Node>",
+      "submits": [
+        "Guardar cambios"
+      ],
+      "fields": [
+        {
+          "name": "telefono",
+          "type": "text",
+          "label": "Teléfono"
+        },
+        {
+          "name": "",
+          "type": "submit",
+          "label": ""
+        }
+      ],
+      "hidden_fields": [
+        "id",
+        "token"
+      ],
+      "executed": false,
+      "effect": "write",
+      "signature": "127_0_0_1_8770__write_guardar_cliente",
+      "action_id": "act_48",
+      "revision": 1,
+      "registry_change": "new"
+    },
     {
       "page": "http://127.0.0.1:8770/nuevo_pedido.php",
       "page_title": "Nuevo pedido",
@@ -454,35 +523,12 @@
       ],
       "hidden_fields": [],
       "executed": false,
-      "action_id": "127_0_0_1_8770__write_guardar_pedido"
-    },
-    {
-      "page": "http://127.0.0.1:8770/cliente.php?id=1",
-      "page_title": "Cliente ACME LTDA",
-      "method": "POST",
-      "action": "http://127.0.0.1:8770/guardar_cliente.php",
-      "id": "ref: <Node>",
-      "submits": [
-        "Guardar cambios"
-      ],
-      "fields": [
-        {
-          "name": "telefono",
-          "type": "text",
-          "label": "Teléfono"
-        },
-        {
-          "name": "",
-          "type": "submit",
-          "label": ""
-        }
-      ],
-      "hidden_fields": [
-        "id",
-        "token"
-      ],
-      "executed": false,
-      "action_id": "127_0_0_1_8770__write_guardar_cliente"
+      "effect": "write",
+      "signature": "127_0_0_1_8770__write_guardar_pedido",
+      "action_id": "act_49",
+      "revision": 1,
+      "registry_change": "new"
     }
-  ]
+  ],
+  "registry": "action_registry.json"
 }

@@ -26,26 +26,25 @@
     "label": "User and password for sistemas.centromedico-ejemplo.cl (format user:password)",
     "guideUrl": "https://sistemas.centromedico-ejemplo.cl",
     "permissions": [
-      "read: centromedico_ejemplo__read_agenda_menu",
-      "read: centromedico_ejemplo__read_agenda_pacientes_buscar",
-      "write: centromedico_ejemplo__create_agenda_pacientes_buscar_buscar",
-      "read: centromedico_ejemplo__read_agenda_pacientes_ficha",
-      "write: centromedico_ejemplo__create_agenda_pacientes_ficha_pollavisos",
-      "read: centromedico_ejemplo__read_previsional_beneficiarios",
-      "read: centromedico_ejemplo__read_agenda_agenda_reservar",
-      "write: centromedico_ejemplo__create_agenda_agenda_reservar_pollavisos",
-      "read: centromedico_ejemplo__read_agenda_agenda_reservas",
-      "write: centromedico_ejemplo__create_agenda_agenda_reservas_pollavisos",
-      "read: centromedico_ejemplo__read_caja_boleta",
-      "write: centromedico_ejemplo__create_caja_boleta_guardar",
-      "read: centromedico_ejemplo__read_caja_imprimir",
-      "read: centromedico_ejemplo__read_agenda_pacientes_nuevo",
-      "write: centromedico_ejemplo__create_agenda_pacientes_nuevo_pollavisos",
-      "read: centromedico_ejemplo__read_agenda_reportes_agenda_dia"
+      "read: act_20",
+      "read: act_21",
+      "read: act_22",
+      "write: act_23",
+      "read: act_24",
+      "read: act_25",
+      "write: act_26",
+      "read: act_27",
+      "write: act_28",
+      "read: act_29",
+      "write: act_30",
+      "read: act_31",
+      "read: act_32",
+      "write: act_33",
+      "read: act_34"
     ]
   },
   "probe": {
-    "operation": "centromedico_ejemplo__read_agenda_pacientes_buscar",
+    "operation": "act_25",
     "input": {},
     "cost": "Free: logs in to the portal and runs one read-only query"
   },
@@ -55,7 +54,6 @@
     "agenda_agenda_reservas_xhtml.read",
     "agenda_agenda_reservas_xhtml.write",
     "agenda_pacientes_buscar_xhtml.read",
-    "agenda_pacientes_buscar_xhtml.write",
     "agenda_pacientes_ficha_xhtml.read",
     "agenda_pacientes_ficha_xhtml.write",
     "agenda_pacientes_nuevo_xhtml.read",
@@ -68,13 +66,13 @@
     "previsional_api_v1_beneficiarios_id.read"
   ],
   "operations": {
-    "centromedico_ejemplo__read_agenda_menu": {
+    "act_20": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_menu"
+        "act_20"
       ],
       "stdin": "json",
       "effect": "read",
@@ -94,39 +92,17 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_agenda_pacientes_buscar": {
+    "act_21": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_pacientes_buscar"
+        "act_21"
       ],
       "stdin": "json",
       "effect": "read",
       "capability": "agenda_pacientes_buscar_xhtml.read",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": true
-      }
-    },
-    "centromedico_ejemplo__create_agenda_pacientes_buscar_buscar": {
-      "args": [
-        "run",
-        "--site",
-        "sistemas-centromedico-ejemplo-cl",
-        "--op",
-        "centromedico_ejemplo__create_agenda_pacientes_buscar_buscar"
-      ],
-      "stdin": "json",
-      "effect": "write",
-      "capability": "agenda_pacientes_buscar_xhtml.write",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -137,11 +113,7 @@
             "type": "string"
           }
         },
-        "additionalProperties": false,
-        "required": [
-          "buscar_paciente",
-          "txtRut_query"
-        ]
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -149,13 +121,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_agenda_pacientes_ficha": {
+    "act_22": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_pacientes_ficha"
+        "act_22"
       ],
       "stdin": "json",
       "effect": "read",
@@ -178,13 +150,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__create_agenda_pacientes_ficha_pollavisos": {
+    "act_23": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__create_agenda_pacientes_ficha_pollavisos"
+        "act_23"
       ],
       "stdin": "json",
       "effect": "write",
@@ -219,13 +191,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_previsional_beneficiarios": {
+    "act_24": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_previsional_beneficiarios"
+        "act_24"
       ],
       "stdin": "json",
       "effect": "read",
@@ -248,13 +220,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_agenda_agenda_reservar": {
+    "act_25": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_agenda_reservar"
+        "act_25"
       ],
       "stdin": "json",
       "effect": "read",
@@ -270,13 +242,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__create_agenda_agenda_reservar_pollavisos": {
+    "act_26": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__create_agenda_agenda_reservar_pollavisos"
+        "act_26"
       ],
       "stdin": "json",
       "effect": "write",
@@ -331,13 +303,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_agenda_agenda_reservas": {
+    "act_27": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_agenda_reservas"
+        "act_27"
       ],
       "stdin": "json",
       "effect": "read",
@@ -357,13 +329,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__create_agenda_agenda_reservas_pollavisos": {
+    "act_28": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__create_agenda_agenda_reservas_pollavisos"
+        "act_28"
       ],
       "stdin": "json",
       "effect": "write",
@@ -402,13 +374,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_caja_boleta": {
+    "act_29": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_caja_boleta"
+        "act_29"
       ],
       "stdin": "json",
       "effect": "read",
@@ -431,13 +403,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__create_caja_boleta_guardar": {
+    "act_30": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__create_caja_boleta_guardar"
+        "act_30"
       ],
       "stdin": "json",
       "effect": "write",
@@ -476,13 +448,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_caja_imprimir": {
+    "act_31": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_caja_imprimir"
+        "act_31"
       ],
       "stdin": "json",
       "effect": "read",
@@ -505,13 +477,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_agenda_pacientes_nuevo": {
+    "act_32": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_pacientes_nuevo"
+        "act_32"
       ],
       "stdin": "json",
       "effect": "read",
@@ -527,13 +499,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__create_agenda_pacientes_nuevo_pollavisos": {
+    "act_33": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__create_agenda_pacientes_nuevo_pollavisos"
+        "act_33"
       ],
       "stdin": "json",
       "effect": "write",
@@ -584,13 +556,13 @@
         "additionalProperties": true
       }
     },
-    "centromedico_ejemplo__read_agenda_reportes_agenda_dia": {
+    "act_34": {
       "args": [
         "run",
         "--site",
         "sistemas-centromedico-ejemplo-cl",
         "--op",
-        "centromedico_ejemplo__read_agenda_reportes_agenda_dia"
+        "act_34"
       ],
       "stdin": "json",
       "effect": "read",

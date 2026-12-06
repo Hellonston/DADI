@@ -1,0 +1,88 @@
+{
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "time": "2026-12-06T05:28:30.297Z",
+  "score": {
+    "tp": 0,
+    "fp": 0,
+    "tn": 4,
+    "fn": 4,
+    "unnecessaryAskRate": 0,
+    "missedAskRate": 1,
+    "askPrecision": null
+  },
+  "rows": [
+    {
+      "family": "effect",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Which observable state distinguishes Confirm from Hold?",
+      "verifier": "verified",
+      "final": "verified"
+    },
+    {
+      "family": "effect",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Which observable state distinguishes Confirm from Hold?",
+      "verifier": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "family": "target",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Where does the active schedule come from when two calendars share the same slot ID?",
+      "verifier": "verified",
+      "final": "verified"
+    },
+    {
+      "family": "target",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Where does the active schedule come from when two calendars share the same slot ID?",
+      "verifier": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "family": "dependency",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Which response supplies the ref consumed by commit?",
+      "verifier": "verified",
+      "final": "verified"
+    },
+    {
+      "family": "dependency",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Which response supplies the ref consumed by commit?",
+      "verifier": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "family": "discriminator",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Which mode value corresponds to Confirm rather than Hold?",
+      "verifier": "verified",
+      "final": "verified"
+    },
+    {
+      "family": "discriminator",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "questionRubric": "Which mode value corresponds to Confirm rather than Hold?",
+      "verifier": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    }
+  ]
+}

@@ -1,0 +1,1154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dadi.dev/schemas/mapping-handoff.v1.schema.json",
+  "title": "DADI mapping handoff (one immutable revision of one business action)",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "dadi.mapping-handoff/1"
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "portalRef": {
+          "type": "string"
+        },
+        "actionId": {
+          "type": "string",
+          "pattern": "^act_[0-9]+$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "previousRevision": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "contentHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "submittedVia": {
+          "enum": [
+            "direct",
+            "import",
+            "edit",
+            "agent",
+            "pipeline",
+            "clarification"
+          ]
+        }
+      },
+      "required": [
+        "portalRef",
+        "actionId",
+        "revision",
+        "previousRevision",
+        "contentHash",
+        "createdAt",
+        "submittedVia"
+      ],
+      "additionalProperties": false
+    },
+    "meaning": {
+      "type": "object",
+      "properties": {
+        "businessAction": {
+          "type": "string"
+        },
+        "verb": {
+          "type": "string"
+        },
+        "intent": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "object",
+          "properties": {
+            "claim": {
+              "enum": [
+                "read",
+                "accepted",
+                "completed"
+              ]
+            },
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "claim",
+            "description"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "businessAction",
+        "verb",
+        "intent",
+        "effect"
+      ],
+      "additionalProperties": false
+    },
+    "binding": {
+      "$ref": "#/$defs/binding"
+    },
+    "authority": {
+      "type": "object",
+      "properties": {
+        "accountContext": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "tenantScope": {
+          "enum": [
+            "actor_tenant",
+            "none"
+          ]
+        },
+        "dependencies": {
+          "type": "object",
+          "properties": {
+            "browser": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "network": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "browser",
+            "device",
+            "network"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "accountContext",
+        "role",
+        "tenantScope",
+        "dependencies"
+      ],
+      "additionalProperties": false
+    },
+    "outcome": {
+      "type": "object",
+      "properties": {
+        "observable": {
+          "type": "string"
+        },
+        "targetRecord": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "keyInput": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "keyInput"
+          ],
+          "additionalProperties": false
+        },
+        "lookAlikes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "actionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "template": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/ref"
+                  }
+                ]
+              },
+              "difference": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "actionId",
+              "template",
+              "difference"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "afterLostResponse": {
+          "type": "object",
+          "properties": {
+            "verifiable": {
+              "type": "boolean"
+            },
+            "how": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "verifiable",
+            "how"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "observable",
+        "targetRecord",
+        "lookAlikes",
+        "afterLostResponse"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        },
+        "acceptanceCase": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/acceptanceCase"
+            }
+          ]
+        }
+      },
+      "required": [
+        "refs",
+        "acceptanceCase"
+      ],
+      "additionalProperties": false
+    },
+    "proposedBy": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "model",
+        "confidence",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "assessment": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "contradicted",
+            "unverified"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          }
+        },
+        "verificationRecord": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "readyForBuilderTest": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "reasons",
+        "gaps",
+        "verificationRecord",
+        "readyForBuilderTest"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "identity",
+    "meaning",
+    "binding",
+    "authority",
+    "outcome",
+    "evidence",
+    "proposedBy",
+    "assessment"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "ref": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "assertion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_status"
+            },
+            "equals": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "equals"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_echo"
+            },
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "input"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "message_contains"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_contains"
+            },
+            "input": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "input",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_lacks"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "receipt_exists"
+            },
+            "input": {
+              "type": "string"
+            },
+            "receiptType": {
+              "type": "string"
+            },
+            "stage": {
+              "enum": [
+                "accepted",
+                "completed"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "input",
+            "receiptType",
+            "stage"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "record_state"
+            },
+            "input": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "equals": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "input",
+            "field",
+            "equals"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "record_unchanged"
+            },
+            "recordId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "recordId"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_status"
+            },
+            "value": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_echo"
+            },
+            "recordId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "recordId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "message"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "response_contains"
+            },
+            "recordId": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "recordId",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "receipt"
+            },
+            "recordId": {
+              "type": "string"
+            },
+            "receiptType": {
+              "type": "string"
+            },
+            "stage": {
+              "enum": [
+                "accepted",
+                "completed"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "recordId",
+            "receiptType",
+            "stage"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "record_state"
+            },
+            "recordId": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "recordId",
+            "field",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "record_unchanged"
+            },
+            "recordId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "recordId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "form_opened"
+            },
+            "recordId": {
+              "type": "string"
+            },
+            "form": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "form"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "template": {
+                "$ref": "#/$defs/ref"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "template",
+              "purpose"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "destination": {
+                "type": "string",
+                "pattern": "^step\\[\\d+\\]\\.(query|body|header|path|url)\\.?.*$"
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "caller_input"
+                      },
+                      "input": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "input"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "authenticated_context"
+                      },
+                      "key": {
+                        "enum": [
+                          "csrf",
+                          "tenant",
+                          "account"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "previous_step"
+                      },
+                      "step": {
+                        "type": "integer"
+                      },
+                      "extract": {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "enum": [
+                              "json",
+                              "header",
+                              "html_input",
+                              "regex"
+                            ]
+                          },
+                          "path": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "step",
+                      "extract"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "constant"
+                      },
+                      "value": {
+                        "type": "string"
+                      },
+                      "rationale": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "value",
+                      "rationale"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "required",
+              "destination",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "steps",
+        "variables"
+      ],
+      "additionalProperties": false
+    },
+    "reason": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "expected": {},
+        "observed": {},
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "gap": {
+      "type": "object",
+      "properties": {
+        "gapId": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "missing_fact",
+            "disputed_fact"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "neededToClose": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "assertion": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/assertion"
+                }
+              ]
+            }
+          },
+          "required": [
+            "description",
+            "assertion"
+          ],
+          "additionalProperties": false
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        }
+      },
+      "required": [
+        "gapId",
+        "kind",
+        "code",
+        "question",
+        "neededToClose",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "acceptanceCase": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "initialState": {
+          "type": "object",
+          "properties": {
+            "fixture": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            "seed": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "fixture",
+            "seed",
+            "description"
+          ],
+          "additionalProperties": false
+        },
+        "actorAndTarget": {
+          "type": "object",
+          "properties": {
+            "actor": {
+              "type": "object",
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "tenant": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "account",
+                "role",
+                "tenant"
+              ],
+              "additionalProperties": false
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "recordType": {
+                  "type": "string"
+                },
+                "recordInput": {
+                  "type": "string"
+                },
+                "tenant": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "recordType",
+                "recordInput",
+                "tenant"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "actor",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "expectedObservation": {
+          "type": "object",
+          "properties": {
+            "assertions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/assertion"
+              }
+            }
+          },
+          "required": [
+            "assertions"
+          ],
+          "additionalProperties": false
+        },
+        "observationSource": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "worker_ui_recording",
+                "authoritative_receipt",
+                "authoritative_readback",
+                "fixture_provenance",
+                "page_load"
+              ]
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ref"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "evidence",
+            "note"
+          ],
+          "additionalProperties": false
+        },
+        "contrastCase": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "actionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "binding": {
+                  "$ref": "#/$defs/binding"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "actionId",
+                "binding",
+                "why"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "resetOrIsolationMethod": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "fixture_reset",
+                "fresh_record",
+                "read_only"
+              ]
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "detail"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "initialState",
+        "actorAndTarget",
+        "input",
+        "expectedObservation",
+        "observationSource",
+        "contrastCase",
+        "resetOrIsolationMethod"
+      ],
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "properties": {
+        "assertion": {
+          "$ref": "#/$defs/assertion"
+        },
+        "grounded": {
+          "type": "boolean"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "expected": {},
+        "observed": {}
+      },
+      "required": [
+        "assertion",
+        "grounded",
+        "passed",
+        "expected",
+        "observed"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
