@@ -1,0 +1,156 @@
+{
+  "_note": "Args and expected values match fixture-mcp.mts. When MCP_URL points at the real server, adjust them to its catalog; the cases for the local test environment are in cases.testenv.json. maxTurnMs applies to text mode, maxFirstAudioMs to --audio.",
+  "agent": {
+    "model": "eleven_realtime_v1_max",
+    "instructions": "Eres el asistente de compras de DADI. Respondes en español, en una o dos frases cortas. Para cualquier pregunta sobre productos, precios o tiendas usa las tools; nunca inventes productos, precios ni tiendas. Si el cliente solo saluda, saluda sin usar tools.",
+    "toolChoice": "auto"
+  },
+  "mcpCases": [
+    {
+      "id": "mcp-search-molinillo",
+      "tool": "search_products",
+      "args": {
+        "q": "molinillo",
+        "max_results": 5
+      },
+      "expect": {
+        "text": {
+          "regex": "Hario"
+        },
+        "maxLatencyMs": 800
+      }
+    },
+    {
+      "id": "mcp-product-details",
+      "tool": "get_product_details",
+      "args": {
+        "product_id": "p-molinillo-hario"
+      },
+      "expect": {
+        "text": {
+          "regex": "39990"
+        },
+        "maxLatencyMs": 800
+      }
+    },
+    {
+      "id": "mcp-unknown-product-is-error",
+      "tool": "get_product_details",
+      "args": {
+        "product_id": "no-existe"
+      },
+      "expect": {
+        "isError": true,
+        "maxLatencyMs": 800
+      }
+    },
+    {
+      "id": "mcp-list-stores",
+      "tool": "list_stores",
+      "args": {},
+      "expect": {
+        "text": {
+          "regex": "Café Puerto"
+        },
+        "maxLatencyMs": 800
+      }
+    },
+    {
+      "id": "mcp-store-profile",
+      "tool": "get_store_profile",
+      "args": {
+        "slug": "cafe-puerto"
+      },
+      "expect": {
+        "text": {
+          "regex": "Valparaíso"
+        },
+        "maxLatencyMs": 800
+      }
+    }
+  ],
+  "voiceCases": [
+    {
+      "id": "voz-buscar-molinillo",
+      "turns": [
+        "Busco un molinillo de café manual"
+      ],
+      "expect": {
+        "tools": [
+          {
+            "name": "search_products",
+            "args": {
+              "q": {
+                "regex": "molinillo"
+              }
+            }
+          }
+        ],
+        "reply": {
+          "regex": "Hario|Skerton"
+        },
+        "maxToolLatencyMs": 800,
+        "maxTurnMs": 12000,
+        "maxFirstAudioMs": 2500
+      }
+    },
+    {
+      "id": "voz-precio-chemex",
+      "turns": [
+        "¿Tienen Chemex?",
+        "¿Y cuánto cuesta?"
+      ],
+      "expect": {
+        "tools": [
+          {
+            "name": "search_products",
+            "args": {
+              "q": {
+                "regex": "chemex"
+              }
+            }
+          }
+        ],
+        "reply": {
+          "regex": "54[ .,]?990|cincuenta y cuatro mil"
+        },
+        "maxToolLatencyMs": 800,
+        "maxTurnMs": 12000,
+        "maxFirstAudioMs": 2500
+      }
+    },
+    {
+      "id": "voz-listar-tiendas",
+      "turns": [
+        "¿Qué tiendas tienen disponibles?"
+      ],
+      "expect": {
+        "tools": [
+          {
+            "name": "list_stores"
+          }
+        ],
+        "reply": {
+          "regex": "Café Puerto"
+        },
+        "maxToolLatencyMs": 800,
+        "maxTurnMs": 12000,
+        "maxFirstAudioMs": 2500
+      }
+    },
+    {
+      "id": "voz-saludo-sin-tools",
+      "turns": [
+        "Hola, ¿cómo estás?"
+      ],
+      "expect": {
+        "noTools": true,
+        "maxTurnMs": 8000,
+        "maxFirstAudioMs": 2500
+      }
+    }
+  ],
+  "audio": {
+    "userVoiceId": "JBFqnCBsd6RMkjVDRZzb"
+  }
+}
