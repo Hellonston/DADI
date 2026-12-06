@@ -140,7 +140,8 @@ function buildAction(name: string, act: any, opKey: string, rep: any, reads: [st
       headers: Object.keys(st.headers || {}).sort(pyCmp),
       template: "replay.json" + ptr("operations", opKey, "steps", ri),
       example: "mapping.json" + ptr("actions", name, "steps", mIdx.has(st.har_index ?? null) ? mIdx.get(st.har_index ?? null)! : i),
-      har_index: st.har_index ?? null, recorded_status: st.status ?? null });
+      har_index: st.har_index ?? null, recorded_status: st.status ?? null,
+      ...(st.trigger ? { trigger: st.trigger } : {}) });
     if (st.status && st.status >= 400) gaps.push(`${ref} failed while mapping (HTTP ${st.status}): the recorded example is an error`);
     for (const [key, f] of Object.entries<any>(st.fields || {})) {
       const kind = f.kind;

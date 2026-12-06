@@ -8,6 +8,69 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_trigger_prefers_the_submit_control_and_excludes_parser_traffic(self):
+        t = 1767225600000
+        page = "https://example.com/options"
+        click = {"_run": 0, "_line_index": 4, "t": t, "kind": "click", "page": page,
+                 "pass": "trial", "el": {"tag": "input", "type": "submit", "form": "/results",
+                                          "id": "go", "text": "Find"}}
+        submit = {"_run": 0, "_line_index": 5, "i": 51, "t": t, "kind": "submit", "page": page, "pass": "trial"}
+        entry = {"_run": 0, "_dadiPass": "trial", "request": {"method": "POST", "url": "https://example.com/results"}}
+        actions = [click, submit]
+        with self.subTest(source="submit_control"):
+            self.assertEqual(mapper.request_trigger(entry, submit, actions, page, t, 3000),
+                             {"run": 0, "action_index": 4, "kind": "click", "source": "submit_control",
+                              "control": {"tag": "input", "type": "submit", "id": "go", "label": "Find"}})
+        with self.subTest(source="initiator"):
+            entry["request"]["url"] = "https://example.com/data"
+            entry["_initiator"] = {"type": "script", "url": page}
+            self.assertEqual(mapper.request_trigger(entry, None, actions, None, t, 3000)["source"], "initiator")
+        with self.subTest(source="different pass"):
+            self.assertIsNone(mapper.request_trigger(dict(entry, _dadiPass="other"), submit, actions, page, t, 3000))
+        with self.subTest(source="out of window"):
+            self.assertIsNone(mapper.request_trigger(entry, submit, actions, page, t + 3001, 3000))
+        with self.subTest(source="parser"):
+            self.assertIsNone(mapper.request_trigger(dict(entry, _initiator={"type": "parser", "url": page}),
+                                                     submit, actions, page, t, 3000))
+
+    def test_selection_query_requires_a_task_value_and_a_read_submitter(self):
+        form = ('<select name="year"><option value="2025">2025</option>'
+                '<option value="2026" selected>2026</option></select>')
+        returned = form.replace(' selected', '').replace('value="2025"', 'value="2025" selected')
+        results = '<table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>42</td></tr></table>'
+        page = {"run": 0, "capture_pass": "setup", "url": "https://example.com/rates", "method": "GET", "status": 200,
+                "res_mime": "text/html", "res_text": form, "ui_filter": False}
+        for label, task, expected in (("Search", "Show the results for 2025", True),
+                                      ("Save", "Show the results for 2025", False),
+                                      ("Search", "Show the results for 2026", False)):
+            with self.subTest(label=label, task=task):
+                before = dict(page)
+                post = {"run": 0, "capture_pass": "trial", "referer": page["url"], "method": "POST", "status": 200,
+                        "res_mime": "text/html", "res_text": returned + results, "req_body": {"year": "2025", "go": label},
+                        "trigger": {"source": "submit_control", "control": {"name": "go", "label": label}}}
+                mapper.mark_selection_queries([before, post], task)
+                self.assertEqual(bool(post.get("selection_query")), expected)
+                self.assertEqual(bool(before.get("selection_prep")), expected)
+
+    def test_login_bootstrap_keeps_task_reads_and_dependency_providers(self):
+        host = "example.com"
+        scope = {"run": 0, "capture_pass": None, "host": host}
+        landing_url = f"https://{host}/home"
+        login = dict(scope, sends_secret=True, status=303, res_hdr={"location": "/home"}, target_links={landing_url},
+                     depends_on=[])
+        landing = dict(scope, sends_secret=False, method="GET", status=200, res_mime="text/html", t=1,
+                       url=landing_url, depends_on=[])
+        widget = dict(scope, sends_secret=False, method="GET", status=200, res_mime="application/json",
+                      t=50, referer=landing_url, url=f"https://{host}/data", res_json={}, res_text="{}",
+                      trigger=None, ui_action=None, resource_type="xhr", req_headers={}, depends_on=[])
+        task_read = dict(widget, res_text='{"rates":[42]}')
+        provider = dict(widget)
+        consumer = dict(widget, method="POST", depends_on=[{"from_call": 4}])
+        mapper.mark_login_bootstrap([login, landing, widget, task_read, provider, consumer], ["read rates"], 3000)
+        self.assertTrue(widget["login_bootstrap"])
+        self.assertNotIn("login_bootstrap", task_read)
+        self.assertNotIn("login_bootstrap", provider)
+
     def map_fixture(self, requests, task="", actions=()):
         import json, subprocess, sys
         from pathlib import Path

@@ -25,6 +25,8 @@ const CASES = [
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
   { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
   { name: "mapper-regressions", files: [], task: "Check account balance" },
+  { name: "selection-trigger", files: ["network.har", "actions.jsonl"].map(f =>
+    [join(M, "eval", "captures", "pensiones_filters", f), f]), task: readFileSync(join(M, "eval", "captures", "pensiones_filters", "task.md"), "utf8") },
 ] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
 
@@ -262,6 +264,24 @@ for (const c of CASES) {
         assert.ok(download.inputs.report);
         assert.equal(download.steps[0].response.mime, "application/pdf");
       }
+    }
+    if (c.name === "selection-trigger" && f === "decisions_per_request.json") {
+      for (const rows of [a, b]) {
+        assert.deepEqual([0, 20, 40, 60].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
+          [["form_page", "read", false], ["business_read", "read", true],
+            ["form_page", "read", false], ["business_read", "read", true]]);
+      }
+    }
+    if (c.name === "selection-trigger" && f === "handoff.json") {
+      for (const handoff of [a, b]) {
+        const requests = handoff.actions.flatMap((action: any) => action.requests).filter((r: any) => r.har_index != null);
+        assert.deepEqual(requests.map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
+          [[20, 6, "submit_control", "Buscar"], [60, 14, "submit_control", "Buscar"]]);
+      }
+    }
+    if (f === "decisions_per_request.json" && (c.name === "operator" || c.name === "admissions")) {
+      const index = c.name === "operator" ? 19 : 15;
+      for (const rows of [a, b]) assert.deepEqual([rows[index].role, rows[index].critical], ["ui_support", false]);
     }
     if (f === "mapping.json") { delete a.registry; delete b.registry; }
     const ds = diff(a, b);

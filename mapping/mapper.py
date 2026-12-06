@@ -87,7 +87,8 @@ def load(capture_dir):
         stem = hn[:-4].replace("network", "")
         ap = os.path.join(capture_dir, f"actions{stem}.jsonl")
         if os.path.exists(ap):
-            actions += [dict(json.loads(l), _run=run) for l in open(ap, encoding="utf-8") if l.strip()]
+            actions += [dict(json.loads(line), _run=run, _line_index=i)
+                        for i, line in enumerate(open(ap, encoding="utf-8")) if line.strip()]
     return entries, actions
 
 
@@ -239,6 +240,73 @@ def action_label(a):
     if isinstance(txt, str):
         txt = re.sub(r"\s+", " ", txt).strip()
     return f"{a['kind']} on {el.get('tag')} \"{txt}\""
+
+
+def request_trigger(entry, recorded, actions, referer, t, window):
+    initiator = entry.get("_initiator") or {}
+    if initiator.get("type") in ("parser", "preload", "preflight"):
+        return None
+    req = entry["request"]
+    url, method = req["url"], req["method"].upper()
+    def normalized(value, base=url, path_only=False):
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            parsed = urlsplit(urljoin(base, value))._replace(fragment="")
+            if parsed.scheme not in ("http", "https"):
+                return None
+            return parsed._replace(query="") if path_only else parsed
+        except ValueError:
+            return None
+    destination = normalized(url)
+    if not destination:
+        return None
+
+    def target_matches(event):
+        el = event.get("el") or {}
+        page = event.get("page") or url
+        if event["kind"] in ("navigate", "start"):
+            return normalized(event.get("page")) == destination
+        if normalized(el.get("href") or event.get("href"), page) == destination:
+            return True
+        form = el.get("form")
+        return bool(form and el.get("type") in ("submit", "image") and
+                    normalized(form, page, method == "GET") == normalized(url, path_only=method == "GET"))
+
+    recent = [a for a in actions if a["_run"] == entry["_run"] and
+              (not entry.get("_dadiPass") or a.get("pass") in (None, entry["_dadiPass"])) and
+              -150 <= t - a["t"] <= window]
+    controls = ("click", "submit", "change", "key")
+    chosen, source = None, None
+    if recorded in recent and (recorded["kind"] in controls or target_matches(recorded)):
+        chosen, source = recorded, "recorded"
+        if recorded["kind"] == "submit":
+            click = next((a for a in reversed(recent[:recent.index(recorded)]) if
+                          a["kind"] == "click" and 0 <= recorded["t"] - a["t"] <= 150 and
+                          a.get("page") == recorded.get("page") and target_matches(a)), None)
+            if click:
+                chosen, source = click, "submit_control"
+    else:
+        source_page = normalized(referer or initiator.get("url"))
+        chosen = next((a for a in reversed(recent) if a["kind"] in (*controls, "navigate", "start") and
+                       target_matches(a)), None)
+        if chosen:
+            source = "target"
+        elif source_page is not None:
+            chosen = next((a for a in reversed(recent) if a["kind"] in ("click", "submit", "key") and
+                           normalized(a.get("page")) == source_page), None)
+            if chosen:
+                source = "referer" if referer else "initiator"
+    if not chosen:
+        return None
+    el = chosen.get("el") or {}
+    label = el.get("field_label") or (el.get("text") if el.get("tag") != "form" else None)
+    control = {key: el[key] for key in ("selector", "tag", "type", "id", "name") if isinstance(el.get(key), str) and el[key]}
+    if isinstance(label, str) and label:
+        control["label"] = label
+    return {"run": entry["_run"], "action_index": chosen["i"] if type(chosen.get("i")) is int else chosen["_line_index"],
+            "kind": chosen["kind"],
+            "source": source, **({"control": control} if control else {})}
 
 
 def observed_filter(event, url, method, resource_type, t, window):
@@ -631,6 +699,61 @@ def form_state_only(c, consumed):
     return not any(v == x.get("value") for x in controls for v in query_values) and not echoes_query(visible, query_values)
 
 
+def mark_login_bootstrap(calls, business_actions, window):
+    if not business_actions:
+        return
+    consumed = {d["from_call"] for c in calls for d in c["depends_on"]}
+    login, landing = None, None
+    for i, c in enumerate(calls):
+        if login and (login["run"], login["capture_pass"]) != (c["run"], c["capture_pass"]):
+            login, landing = None, None
+        if c["sends_secret"]:
+            login = c if 300 <= (c["status"] or 0) < 400 and c["res_hdr"].get("location") else None
+            landing = None
+        elif not login:
+            continue
+        elif c["method"] == "GET" and "html" in c["res_mime"] and 200 <= (c["status"] or 0) < 300:
+            if not landing and urlsplit(c["url"])._replace(fragment="").geturl() in login["target_links"]:
+                landing = c
+            else:
+                login, landing = None, None
+        elif landing and c["method"] == "GET" and 200 <= (c["status"] or 0) < 300 and c["res_json"] is not None:
+            xhr = c["resource_type"] in ("xhr", "fetch") or c["req_headers"].get("x-requested-with", "").lower() == "xmlhttprequest"
+            if (xhr and c["host"] == landing["host"] and 0 <= c["t"] - landing["t"] <= window and
+                    not c["trigger"] and not c["ui_action"] and c["referer"] in (None, landing["url"]) and
+                    i not in consumed and not c["depends_on"] and
+                    not guess_action(c["url"] + " " + c["res_text"], business_actions)):
+                c["login_bootstrap"] = True
+
+
+def mark_selection_queries(calls, task):
+    if not task:
+        return
+    pages = {}
+    for c in calls:
+        if not (200 <= (c["status"] or 0) < 300 and "html" in c["res_mime"]):
+            continue
+        if c["method"] == "GET":
+            pages[c["run"], c["url"]] = c
+            continue
+        trigger = c["trigger"] or {}
+        control = trigger.get("control", {})
+        name, label = control.get("name"), control.get("label")
+        body = c["req_body"]
+        page = pages.get((c["run"], c["referer"]))
+        if (c["method"] != "POST" or trigger.get("source") != "submit_control" or action_verb(label) != "read"
+                or not isinstance(body, dict) or not name or body.get(name) != label or not page or page["ui_filter"]):
+            continue
+        before = {x["name"]: x["value"] for x in U.parse_controls(page["res_text"]) if x["type"] == "select"}
+        after = {x["name"]: x["value"] for x in U.parse_controls(c["res_text"]) if x["type"] == "select"}
+        selections = [(k, v) for k, v in body.items() if k != name]
+        if (selections and all(isinstance(v, str) and k in before and after.get(k) == v for k, v in selections)
+                and echoes_query(task, [v for k, v in selections if before[k] != v])
+                and has_result_rows(c["res_text"])):
+            c["selection_query"] = True
+            page["selection_prep"] = True
+
+
 def baseline(c, business_actions):
     """Universal HTTP rules only. This is the baseline the deciders are compared against."""
     m, path = c["method"], urlsplit(c["url"]).path.lower()
@@ -641,7 +764,9 @@ def baseline(c, business_actions):
         role, verb = "auth", "auth"
     elif "download_redirect_to" in c:
         role, verb = "business_read", "read"
-    elif read_redirect(c) or c.get("form_state_only"):
+    elif c.get("login_bootstrap"):
+        role, verb = "ui_support", "none"
+    elif read_redirect(c) or c.get("form_state_only") or c.get("selection_prep"):
         role, verb = "form_page", "read"
     elif m == "DELETE":
         role, verb = "business_write", "delete"
@@ -656,7 +781,7 @@ def baseline(c, business_actions):
     elif m == "POST" and (query_path(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
                           or any(QUERY_KEY.search(k) for k in body_keys(c))):
         role, verb = "business_read", "read"   # a POST that only queries: search, filter, calculate, resource phase
-    elif m == "POST" and (c.get("ui_effect") == "read" or image_postback(c)):
+    elif m == "POST" and (c.get("ui_effect") == "read" or c.get("selection_query") or image_postback(c)):
         role, verb = "business_read", "read"   # filters/navigation, not writes
     elif m == "POST":
         role, verb = "business_write", "create"
@@ -970,6 +1095,7 @@ def main():
             "res_json": rj, "res_text": rtxt, "res_size": len(rraw),
             "sends_secret": U.SECRET_MARK in json.dumps(b, ensure_ascii=False) if b else False,
             "ui_action": action_label(ev), "ui_event": [e["_run"], ev["t"], ev["kind"]] if ev else None,
+            "trigger": request_trigger(e, recorded, actions, qh.get("referer"), t, a.window_ms),
             "capture_pass": pass_, "resource_type": e.get("_resourceType"), "targeted_ui": targeted,
             # "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator)
             "ui_effect": "read" if ev and ev["kind"] == "intent" and ev.get("effect") == "read" else None,
@@ -1004,6 +1130,8 @@ def main():
         c["next"] = f"{calls[i+1]['method']} {calls[i+1]['path']}" if i + 1 < len(calls) and calls[i+1]["run"] == c["run"] else None
     find_dependencies(calls)
     mark_download_redirects(calls)
+    mark_login_bootstrap(calls, biz, a.window_ms)
+    mark_selection_queries(calls, task)
 
     state_providers = defaultdict(set)
     for c in calls:
@@ -1066,7 +1194,8 @@ def main():
                 "decided_by": c["decision"]["source"], "path_template": c["path"],
                 "reason": c.get("critical_reason") or ("polling" if c["polling"] else
                           "above_threshold" if c["critical"] else "noise" if c["decision"]["role"] == "noise" else "below_threshold"),
-                "field_sources": c["decision"].get("field_sources", {}), "cache_hit": c["decision"].get("cache_hit", False)}
+                "field_sources": c["decision"].get("field_sources", {}), "cache_hit": c["decision"].get("cache_hit", False),
+                **({"trigger": c["trigger"]} if c["trigger"] else {})}
                for c in calls]
     per_req.extend({"index": e["_idx"], "critical": False, "role": "filtered", "verb": "none",
                     "decided_by": "filter", "reason": e["_filter_reason"]} for e in entries if "_filter_reason" in e)
@@ -1369,6 +1498,7 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
                 "verb": c["decision"]["verb"], "role": c["decision"]["role"], "p_critical": round(c["decision"]["critical"], 3),
                 "decided_by": c["decision"]["source"], "critical_reason": c.get("critical_reason"),
                 "body": redact(c["req_body"]), "ui_trigger": c["ui_action"],
+                **({"trigger": c["trigger"]} if c.get("trigger") else {}),
                 "status": c["status"], "response": response_evidence(calls[c.get("download_redirect_to", i)], fields_),
                 "fields": fields_,
                 "depends_on": [{"field": d["field"], "from_har_index": calls[d["from_call"]]["idx"], "response_path": d["from_response_path"],
@@ -1404,6 +1534,7 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
             "content_type": c["content_type"], "body_kind": c["req_kind"], "headers": {}, "referer": c["referer"], "page": login["page"],
             "verb": "auth", "role": "auth", "p_critical": 1.0, "decided_by": c["decision"]["source"], "critical_reason": None,
             "body": redact(c["req_body"]), "ui_trigger": c["ui_action"], "status": c["status"], "response": {}, "fields": fields_,
+            **({"trigger": c["trigger"]} if c.get("trigger") else {}),
             "depends_on": []}]}
     return {"site": site, "origin": f"{calls[0]['scheme']}://{site}" if calls else f"https://{site}",
             "decided_by": decider if decider != "rules" else "baseline",
