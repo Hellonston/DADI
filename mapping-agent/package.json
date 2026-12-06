@@ -1,0 +1,37 @@
+{
+  "name": "dadi-mapping-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DADI mapping in TypeScript on Mastra: from the link of a legacy site to its business actions, the builder handoff and dadi-run.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dadi": "tsx src/cli/dadi.ts",
+    "map": "tsx src/cli/dadi.ts map",
+    "remap": "tsx src/cli/dadi.ts remap",
+    "capture": "tsx src/cli/dadi.ts capture",
+    "dadi-run": "tsx src/cli/dadi-run.ts",
+    "agent": "tsx src/cli/agent.ts",
+    "dev": "mastra dev",
+    "test": "tsx test/parity.ts",
+    "test:agent": "tsx test/agent-smoke.ts",
+    "evaluate": "tsx src/cli/evaluate.ts"
+  },
+  "dependencies": {
+    "@mastra/core": "^1.87.0",
+    "entities": "^9.0.0",
+    "htmlparser2": "^12.0.0",
+    "playwright": "^1.63.0",
+    "undici": "^8.14.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "mastra": "^1.41.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

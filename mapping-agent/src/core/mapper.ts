@@ -1,0 +1,879 @@
+// DADI generalist mapping: HAR (+ optional action log) + description of the person's job -> business actions.
+//
+// Principle: the code only holds universal rules (valid for any site and stack, in universal.ts). Everything that
+// depends on the site is decided by a Decisions API (OpenAI gpt-6-luna, or Jev) from the HAR and the task.
+//   1. Universal rules drop static assets, trackers, telemetry, anti-bot endpoints, language switches, polling.
+//   2. Each remaining request is described compactly (request state).
+//   3. The decider answers per request: role, critical, real verb, business action. Without a key: the baseline.
+//   4. Dependency closure: whatever feeds a critical request is critical too.
+//   5. Fields are classified with universal rules (parameter, page_state, dependency, session, button, ...).
+//   6. Steps are grouped into business actions; each gets its act_N id and revision from the registry.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import * as U from "./universal.js";
+import * as D from "./deciders.js";
+import { asciiFold, finditer, isDict, isScalar, isStr, parseQsl, pyDumps, pyStr, urlsplit } from "./py.js";
+
+export const OPAQUE = 60; // values longer than this are treated as opaque tokens
+const plen = (s: string) => Array.from(s).length;
+
+export const ROLES: Record<string, string> = {
+  business_write: "Changes business data: creates, modifies, deletes, submits, attaches, approves or voids something.",
+  business_read: "Fetches business data the person needs: search, list, detail, download, report.",
+  auth: "Log in or log out, tokens, session refresh.",
+  form_page: "Loads a screen or form whose content (tokens, hidden fields, ids) is needed by the next step.",
+  ui_support: "Interface helper: dependent dropdowns, UI autocomplete, menus, opening modals, translations, visual paging.",
+  noise: "Telemetry, keepalive, polling, counters, assets, or nothing useful to automate.",
+};
+export const VERBS: Record<string, string> = {
+  create: "Creates a new record.", read: "Only queries or downloads data.",
+  update: "Modifies an existing record, including a status change.", delete: "Deletes or voids a record.",
+  auth: "Session.", none: "Not a business operation.",
+};
+// Verbs of the action list the person gives (language, not site). Only the baseline (no decider) uses them.
+const ACTION_VERBS: [string, RegExp][] = [
+  ["auth", /iniciar sesi|cerrar sesi|log ?in|log ?out|ingresar al sistema|salir del sistema/],
+  ["read", /^(buscar|ver|consultar|listar|exportar|imprimir|descargar|revisar|obtener|validar|search|get|list|view|export|print|download|find)\b/],
+  ["create", /^(crear|agregar|ingresar|registrar|reservar|agendar|emitir|adjuntar|subir|nuevo|nueva|generar|create|add|new|book|upload)\b/],
+  ["update", /^(editar|cambiar|modificar|actualizar|aprobar|asignar|reagendar|confirmar|update|edit|change|approve|assign)\b/],
+  ["delete", /^(eliminar|anular|borrar|cancelar|rechazar|quitar|delete|remove|cancel|void|reject)\b/],
+];
+
+export function actionVerb(name: string | null | undefined): string | null {
+  const n = (name || "").trim().toLowerCase();
+  for (const [verb, rx] of ACTION_VERBS) if (rx.test(n)) return verb;
+  return null;
+}
+
+/** Python truthiness. */
+export const truthy = (v: any) =>
+  !(v === null || v === undefined || v === false || v === 0 || v === "" || (Array.isArray(v) && !v.length) || (isDict(v) && !Object.keys(v).length));
+
+// ---------------------------------------------------------------- loading
+export type Entry = any;
+
+/** Every .har in the folder (one or more passes) and their action logs. */
+export function load(captureDir: string): { entries: Entry[]; actions: any[] } {
+  const names = readdirSync(captureDir).sort();
+  let hars = names.filter((f) => f.endsWith(".har"));
+  if (hars.includes("network.har")) hars = ["network.har", ...hars.filter((h) => h !== "network.har")];
+  const entries: Entry[] = [], actions: any[] = [];
+  hars.forEach((hn, run) => {
+    const har = JSON.parse(readFileSync(join(captureDir, hn), "utf8"));
+    const es: Entry[] = har.log.entries;
+    es.forEach((e, n) => {
+      e._idx = run === 0 ? n : 100000 * run + n;
+      e._run = run;
+    });
+    es.sort((a, b) => (a.startedDateTime < b.startedDateTime ? -1 : a.startedDateTime > b.startedDateTime ? 1 : 0));
+    entries.push(...es);
+    const stem = hn.slice(0, -4).replace("network", "");
+    const ap = join(captureDir, `actions${stem}.jsonl`);
+    if (existsSync(ap)) {
+      for (const l of readFileSync(ap, "utf8").split("\n")) if (l.trim()) actions.push({ ...JSON.parse(l), _run: run });
+    }
+  });
+  return { entries, actions };
+}
+
+export const isoMs = (s: string) => Date.parse(s);
+
+export function bodyText(content: any): [string, Buffer] {
+  const t: string = content?.text || "";
+  if (content?.encoding === "base64") {
+    try {
+      const raw = Buffer.from(t, "base64");
+      return [raw.toString("utf8"), raw];
+    } catch {
+      return ["", Buffer.alloc(0)];
+    }
+  }
+  return [t, Buffer.from(t, "utf8")];
+}
+
+export function siteOf(host: string | null | undefined): string {
+  const h = (host || "").split(":")[0];
+  if (/^[\d.]+$/.test(h) || h === "localhost") return host || "";
+  return h.split(".").slice(-2).join(".");
+}
+
+const hostnameOf = (netloc: string) => {
+  let h = netloc.includes("@") ? netloc.slice(netloc.lastIndexOf("@") + 1) : netloc;
+  if (h.startsWith("[")) return h.slice(1, h.indexOf("]")).toLowerCase();
+  h = h.split(":")[0];
+  return h.toLowerCase();
+};
+
+export function parseBody(req: any): [string | null, any] {
+  const pd = req.postData || {};
+  const txt: string = pd.text || "", mime: string = pd.mimeType || "";
+  if (mime.includes("json") || txt.trim().startsWith("{") || txt.trim().startsWith("[")) {
+    try {
+      return ["json", JSON.parse(txt)];
+    } catch { /* not JSON */ }
+  }
+  if (mime.includes("multipart/form-data")) {
+    const fields: Record<string, string> = {};
+    for (const m of finditer(/name="([^"]+)"\r?\n\r?\n([^\r\n]*)/, txt)) fields[m[1]] = m[2];
+    const files = finditer(/filename="([^"]+)"/, txt).map((m) => m[1]);
+    if (files.length) fields["<file>"] = files.join(", ");
+    return ["multipart", fields];
+  }
+  if (mime.includes("x-www-form-urlencoded") || (txt && txt.includes("=") && !txt.includes("\n") && !txt.includes(" "))) {
+    return ["form", Object.fromEntries(parseQsl(txt, true))];
+  }
+  if (pd.params && pd.params.length) {
+    const o: Record<string, string> = {};
+    for (const p of pd.params) o[p.name] = p.value ?? "";
+    return ["form", o];
+  }
+  return txt ? ["raw", txt.slice(0, 2000)] : [null, null];
+}
+
+function beaconBody(req: any): Record<string, any> {
+  const [kind, body] = parseBody(req);
+  return kind === "form" && isDict(body) ? body : {};
+}
+
+export function universalFilter(entries: Entry[], siteHost: string): [Entry[], Record<string, number>] {
+  const kept: Entry[] = [];
+  const dropped: Record<string, number> = {};
+  const drop = (k: string) => (dropped[k] = (dropped[k] || 0) + 1);
+  for (const e of entries) {
+    const req = e.request, res = e.response;
+    const url: string = req.url, method = String(req.method).toUpperCase();
+    const sp = urlsplit(url);
+    const mime: string = res.content?.mimeType || "";
+    const rtxt: string = res.content?.text || "";
+    let rj: any = null;
+    if ((rtxt.trim().startsWith("{") || rtxt.trim().startsWith("[")) && rtxt.length < 200000) {
+      try { rj = JSON.parse(rtxt); } catch { rj = null; }
+    }
+    if (!url.startsWith("http")) drop("no_http");
+    else if (method === "OPTIONS") drop("preflight");
+    else if (U.isTrackerHost(sp.netloc)) drop("tracker");
+    else if (U.firstPartyTelemetry(method, sp.netloc, sp.path, sp.query, res.status, rtxt, rj) ||
+      U.timingBeacon({ ...Object.fromEntries(parseQsl(sp.query, true)), ...beaconBody(req) })) drop("telemetry");
+    else if (U.antibot(sp.path)) drop("antibot");
+    else if (U.languageSwitch(method, sp.path, sp.query, res.status)) drop("language_switch");
+    else if ((method === "GET" || method === "HEAD") && (U.STATIC_EXT.test(sp.path) || U.STATIC_MIME.test(mime))) drop("static");
+    else if (siteHost && siteOf(sp.netloc) !== siteOf(siteHost) && siteOf(hostnameOf(sp.netloc)) !== siteOf(siteHost)) drop("third_party");
+    else if (res.status === 0 || res.status === -1) drop("failed");
+    else if (method === "GET" && (res.status === 204 || res.status === 304)) drop("no_content");
+    else kept.push(e);
+  }
+  return [kept, dropped];
+}
+
+/** Readable body for the decider and the report: trims opaque tokens, caps size. */
+export function redact(obj: any, depth = 0): any {
+  if (depth > 4) return "…";
+  if (Array.isArray(obj)) return obj.slice(0, 3).map((x) => redact(x, depth + 1));
+  if (isDict(obj)) {
+    const o: Record<string, any> = {};
+    for (const [k, v] of Object.entries(obj).slice(0, 40)) o[k] = redact(v, depth + 1);
+    return o;
+  }
+  if (isStr(obj) && plen(obj) > OPAQUE) return `<opaque token ${plen(obj)} chars>`;
+  return obj;
+}
+
+export function summarizeResponse(c: Call): string {
+  if (c.res_json !== null && c.res_json !== undefined) return pyDumps(redact(c.res_json), { ensureAscii: false }).slice(0, 700);
+  const t = c.res_text;
+  if (c.res_mime.includes("html") || c.res_mime.includes("xml")) {
+    const title = /<title>([\s\S]*?)<\/title>/i.exec(t);
+    let visible = t.replace(/<input[^>]*type=["']?hidden[^>]*>/gi, "").replace(/<[^>]+>/g, " ");
+    visible = visible.replace(/<!\[CDATA\[|\]\]>/g, " ").replace(/\s+/g, " ").trim();
+    const hidden = finditer(/<input[^>]*type=["']?hidden[^>]*name=["']([^"']+)/i, t).map((m) => m[1]);
+    return pyDumps({ title: title ? title[1].trim() : null, visible_text: visible.slice(0, 400), hidden_inputs: hidden.slice(0, 10) }, { ensureAscii: false });
+  }
+  const extra: Record<string, string> = {};
+  for (const k of ["location", "content-disposition"]) if (k in c.res_hdr) extra[k] = c.res_hdr[k];
+  return pyDumps({ mime: c.res_mime, ...extra, text: t.replace(/<[^>]+>/g, " ").slice(0, 300) }, { ensureAscii: false });
+}
+
+// ---------------------------------------------------------------- correlation with the action log (optional)
+/** The current intent (until the next one) wins; otherwise the last click/submit within the window. */
+export function correlate(tMs: number, run: number, actions: any[], windowMs: number): any {
+  let it: any = null, best: any = null;
+  for (const a of actions) {
+    if ((a._run ?? 0) !== run) continue;
+    if (a.t > tMs + 150) break;
+    if (a.kind === "intent") it = a;
+    else if (["click", "submit", "navigate", "start"].includes(a.kind) && tMs - a.t <= windowMs) best = a;
+  }
+  return it || best;
+}
+
+export function actionLabel(a: any): string | null {
+  if (!a) return null;
+  if (a.kind === "intent") return `intent: ${a.intent}`;
+  if (a.kind === "navigate" || a.kind === "start") return `navigation to ${urlsplit(a.page).path}`;
+  const el = a.el || {};
+  const txt = el.text || el.field_label || el.name || el.id || el.tag;
+  return `${a.kind} on ${pyStr(el.tag ?? null)} "${pyStr(txt ?? null)}"`;
+}
+
+// ---------------------------------------------------------------- dependencies (universal)
+export const TOKEN_HEADER = /token|csrf|xsrf|authorization|api-key|apikey/i;
+
+export type Call = {
+  t: number; idx: number; run: number; method: string; url: string; scheme: string; host: string; path: string;
+  req_headers: Record<string, string>; referer: string | null; content_type: string | null; req_kind: string | null; req_body: any;
+  status: number; res_headers: [string, string][]; res_hdr: Record<string, string>; res_mime: string; res_json: any;
+  res_text: string; res_size: number; sends_secret: boolean; ui_action: string | null; ui_event: string | null;
+  polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
+  decision?: any; critical?: boolean; critical_reason?: string;
+};
+
+function requestValues(c: Call): [string, string][] {
+  const sp = urlsplit(c.url);
+  const vals: [string, string][] = sp.path.split("/").filter((s) => s && U.isValueSegment(s)).map((s) => ["path", s]);
+  for (const [k, v] of parseQsl(sp.query)) vals.push(["query." + k, v]);
+  if (c.req_body && typeof c.req_body === "object") for (const [p, v] of U.leafValues(c.req_body)) vals.push(["body." + p, v]);
+  for (const [h, v] of Object.entries(c.req_headers)) if (TOKEN_HEADER.test(h)) vals.push(["header." + h, v.replace(/^(Bearer|Token|Basic)\s+/, "")]);
+  return vals;
+}
+
+export function findDependencies(calls: Call[]) {
+  const seen: [number, string, string][] = [];
+  calls.forEach((c, i) => {
+    const deps: Call["depends_on"] = [];
+    for (const [field, v] of requestValues(c)) {
+      if (plen(v) < 4 || ["true", "false", "null", "none"].includes(v.toLowerCase()) || v === U.SECRET_MARK || v === U.USER_MARK) continue;
+      for (let k = seen.length - 1; k >= 0; k--) {
+        const [j, rpath, rv] = seen[k];
+        if (rv === v) {
+          deps.push({ field, from_call: j, from_response_path: rpath });
+          break;
+        }
+      }
+    }
+    c.depends_on = deps;
+    for (const [p, v] of U.responseValues(c.res_text, c.res_mime, c.res_headers)) seen.push([i, p, v]);
+  });
+  return calls;
+}
+
+// ---------------------------------------------------------------- decision: Decisions API or universal baseline
+const words = (t: string | null | undefined) => new Set((t || "").toLowerCase().match(/[a-záéíóúñ]{4,}/g) || []);
+
+function guessAction(text: string, businessActions: string[]): string | null {
+  let best: string | null = null, score = 0;
+  const tw = words(text);
+  for (const b of businessActions) {
+    let sc = 0;
+    for (const w of words(b)) if (tw.has(w)) sc++;
+    if (sc > score) { best = b; score = sc; }
+  }
+  return best;
+}
+
+// POSTs that do not write, by universal naming (any stack, any language of the code): only the baseline uses them.
+const SUGGEST = /suggest|autocomplet|typeahead|complete_?query|sugerenc/i;
+const QUERY_POST = /(^|[/_.-])(search|query|lookup|find|filter|buscar|busqueda|búsqueda|consulta|calcul\w*|simula\w*|cotiza\w*|quote|preview|estimate)([/_.-]|$)/i;
+const QUERY_KEY = /(^|[_:.\]])(q|query|term|keywords?|searchText|search)$/i;
+export const RESOURCE_PHASE = /(^|&)p_p_lifecycle=2(&|$)/; // Liferay resource phase: serves data, never an action
+export const READ_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|calcul|convert|simula|cotiza|quote|estimat|preview|indicador/i;
+
+const bodyKeys = (c: Call) => (isDict(c.req_body) ? Object.keys(c.req_body) : []);
+
+/** Universal HTTP rules only. This is the baseline the deciders are compared against. */
+export function baseline(c: Call, businessActions: string[]) {
+  const m = c.method, path = urlsplit(c.url).path.toLowerCase();
+  let role: string, verb: string;
+  if (c.polling) [role, verb] = ["noise", "none"];
+  else if (/login|logout|signin|signout|auth|session|token|ingreso|salir/.test(path) || c.sends_secret) [role, verb] = ["auth", "auth"];
+  else if (m === "DELETE") [role, verb] = ["business_write", "delete"];
+  else if (m === "PUT" || m === "PATCH") [role, verb] = ["business_write", "update"];
+  else if (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k)))) [role, verb] = ["ui_support", "none"];
+  else if (m === "POST" && (QUERY_POST.test(path) || RESOURCE_PHASE.test(urlsplit(c.url).query || "") || bodyKeys(c).some((k) => QUERY_KEY.test(k))))
+    [role, verb] = ["business_read", "read"];
+  else if (m === "POST") [role, verb] = ["business_write", "create"];
+  else if ((c.res_json !== null && c.res_json !== undefined) || (c.res_hdr["content-disposition"] || "").includes("attachment") ||
+    /pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream/.test(c.res_mime)) [role, verb] = ["business_read", "read"];
+  else if (c.res_mime.includes("html") && urlsplit(c.url).query) [role, verb] = ["business_read", "read"];
+  else if (c.res_mime.includes("html")) [role, verb] = ["form_page", "read"];
+  else [role, verb] = ["noise", "none"];
+  const text = [c.ui_action, c.url, truthy(c.req_body) ? pyDumps(c.req_body, { ensureAscii: false }) : ""].filter(Boolean).join(" ");
+  const act = guessAction(text, businessActions);
+  const av = actionVerb(act);
+  if (av && (role === "business_write" || role === "business_read") && m === "POST") {
+    verb = av !== "auth" ? av : verb; // a POST does not say what it does; the person's action name does
+    role = av === "read" ? "business_read" : role;
+  }
+  const crit = ({ business_write: 0.85, business_read: 0.7, auth: 0.8, form_page: 0.3, ui_support: 0.2, noise: 0.05 } as any)[role];
+  return { role, critical: crit, verb, business_action: act, source: "baseline" } as Record<string, any>;
+}
+
+/** The evidence every decider gets about one request (the task is added by the decider). */
+export function requestState(c: Call) {
+  const sp = urlsplit(c.url);
+  const rh: Record<string, string> = {};
+  for (const [k, v] of Object.entries(c.req_headers)) {
+    if (k === "content-type" || k === "accept" || k.startsWith("x-") || k.startsWith("faces")) rh[k] = plen(v) < OPAQUE ? v : "<opaque>";
+  }
+  return {
+    request: { method: c.method, url: `${sp.netloc}${U.templatePath(sp.path)}`, query: Object.fromEntries(parseQsl(sp.query)),
+      relevant_headers: rh, body: redact(c.req_body) },
+    response: { status: c.status, summary: summarizeResponse(c) },
+    triggering_ui_action: c.ui_action,
+    prev_request: c.prev, next_request: c.next,
+  };
+}
+
+/** The decider answers; any question it declines (or answers out of range) keeps the baseline answer. */
+export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string) {
+  const out = baseline(c, businessActions);
+  if (decider === "rules" || c.polling) return out;
+  const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site);
+  for (const k of ["role", "critical", "verb", "business_action", "cost", "usage"]) if (k in ans) out[k] = ans[k];
+  out.source = decider;
+  return out;
+}
+
+// ---------------------------------------------------------------- fields: parameter, page_state, etc.
+const FRAMEWORK = /^(__|javax\.faces|jakarta\.faces|_csrf|csrf|_token|authenticity_token|struts|org\.apache)/i;
+const BUTTON_TYPES = ["submit", "button", "image", "reset"];
+
+export function isTimestamp(k: string, v: string, tMs: number): boolean {
+  if (["_", "_t", "ts", "nocache", "cachebuster", "rnd", "rand"].includes(k)) return true;
+  if (/^\d{13}$/.test(v || "") && Math.abs(parseInt(v, 10) - tMs) < 86400000) return true;
+  if (/^\d{10}$/.test(v || "") && Math.abs(parseInt(v, 10) * 1000 - tMs) < 86400000) return true;
+  return false;
+}
+
+export function cleanField(name: string): string {
+  const parts = name.split(/[$:.]/);
+  let base = parts[parts.length - 1];
+  base = base.replace(/\[\d+\]/g, "").replace(/_input$/, "");
+  return base.replace(/[^A-Za-z0-9_]/g, "_") || "field";
+}
+
+export function slug(text: string | null | undefined, maxlen = 40): string {
+  let t = asciiFold(text || "").toLowerCase();
+  t = t.replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return t.slice(0, maxlen).replace(/^_+|_+$/g, "");
+}
+
+type SigValues = Map<string, any[]>;
+const svKey = (loc: string, k: string) => `${loc}\u0000${k}`;
+const uniq = <T>(a: T[]) => Array.from(new Set(a));
+
+/** For each field of the step: what it is and where its value comes from on replay. Universal rules. */
+export function classifyFields(c: Call, ctrls: U.Control[], sigValues: SigValues, opCallIds: Set<number>, loginIds: Set<number>) {
+  const deps: Record<string, any> = {};
+  for (const d of c.depends_on || []) deps[d.field] = d;
+  const byName = new Map<string, U.Control>();
+  for (const x of ctrls) if (!byName.has(x.name)) byName.set(x.name, x);
+  const out: Record<string, any> = {};
+  const depKind = (field: string) => {
+    const d = deps[field];
+    if (!d) return null;
+    if (loginIds.has(d.from_call)) return "session";
+    return opCallIds.has(d.from_call) ? "dependency" : "external";
+  };
+  if (isDict(c.req_body)) {
+    for (const [k, v] of Object.entries(c.req_body)) {
+      const sv = isScalar(v) || v === undefined ? (v ?? null) : pyDumps(v, { ensureAscii: false });
+      const ctrl = byName.get(k);
+      const vals = sigValues.get(svKey("body", k)) || [];
+      const varies = new Set(vals.map(pyStr)).size > 1;
+      const dk = depKind("body." + k);
+      const info: Record<string, any> = { field: k, location: "body", sample: sv, values: uniq(vals.map(pyStr)).slice(0, 5) };
+      if (v === U.SECRET_MARK) info.kind = "secret";
+      else if (v === U.USER_MARK) info.kind = "user";
+      else if (ctrl && BUTTON_TYPES.includes(ctrl.type)) info.kind = "button";
+      else if (ctrl && ctrl.type === "hidden") {
+        const def = ctrl.value || "";
+        if (pyStr(sv) === def || (isStr(sv) && plen(sv) > OPAQUE)) info.kind = "page_state";
+        else if (varies && !dk) info.kind = "parameter";
+        else info.kind = "constant"; // set by JS on click (e.g. the control that posted back)
+      } else if (ctrl) {
+        const def = ctrl.value || "";
+        const touched = pyStr(sv) !== def; // compared with the page's own value: if the person did not change it, it is not an input
+        Object.assign(info, { kind: touched ? "parameter" : "page_state", label: ctrl.label || "", control: ctrl.type, default: def });
+        if (ctrl.type === "select") info.options = (ctrl.options || []).map((o) => ({ value: o.value, text: o.label })).slice(0, 100);
+        if (ctrl.type === "checkbox" || ctrl.type === "radio") info.kind = varies ? "parameter" : "constant";
+      } else if (dk === "dependency" || dk === "session") {
+        info.kind = dk;
+        info.source = deps["body." + k].from_response_path;
+      } else if (isStr(sv) && (plen(sv) > OPAQUE || FRAMEWORK.test(k))) {
+        info.kind = dk === "external" || plen(sv) > OPAQUE ? "page_state" : "constant";
+      } else if (dk === "external") {
+        info.kind = "parameter";
+        info.origin = "previous_response";
+      } else if (k === "<file>") {
+        info.kind = "file";
+      } else if (varies || !vals.length || vals.length === 1) {
+        info.kind = !(isStr(sv) && sv === k) ? "parameter" : "constant";
+      } else {
+        info.kind = "constant";
+      }
+      if ((info.kind === "dependency" || info.kind === "session") && !("source" in info)) info.source = deps["body." + k].from_response_path;
+      if (info.kind === "parameter" && !("label" in info)) info.label = "";
+      out["body." + k] = info;
+    }
+  } else if (c.req_body !== null && c.req_body !== undefined) {
+    out.body = { field: "body", location: "raw", kind: "constant", sample: c.req_body };
+  }
+
+  for (const [k, v] of parseQsl(urlsplit(c.url).query, true)) {
+    const dk = depKind("query." + k);
+    const vals = (sigValues.get(svKey("query", k)) || []) as string[];
+    const info: Record<string, any> = { field: k, location: "query", sample: v, values: uniq(vals).slice(0, 5) };
+    if (isTimestamp(k, v, c.t)) info.kind = "timestamp";
+    else if (dk === "dependency" || dk === "session") Object.assign(info, { kind: dk, source: deps["query." + k].from_response_path });
+    else if (new Set(vals).size <= 1 && vals.length > 1 && !dk) info.kind = "constant";
+    else {
+      info.kind = "parameter";
+      info.label = "";
+      if (dk === "external") info.origin = "previous_response";
+    }
+    out["query." + k] = info;
+  }
+
+  const segs = urlsplit(c.url).path.split("/");
+  segs.forEach((s, i) => {
+    if (s && U.isValueSegment(s, i ? segs[i - 1] : null)) {
+      const dk = depKind("path");
+      const prev = i ? segs[i - 1].replace(/s$/, "") : "id";
+      const info: Record<string, any> = { field: `${prev || "id"}_id`, location: "path", position: i, sample: s,
+        kind: dk === "dependency" || dk === "session" ? dk : "parameter", label: "" };
+      if (dk === "dependency" || dk === "session") info.source = deps.path.from_response_path;
+      out[`path.${i}`] = info;
+    }
+  });
+
+  for (const [h, v] of Object.entries(c.req_headers)) {
+    if (TOKEN_HEADER.test(h)) {
+      const dk = depKind("header." + h);
+      const pre = /^(Bearer|Token|Basic)\s+/.exec(v);
+      out["header." + h] = { field: h, location: "header", sample: plen(v) > 12 ? "<opaque>" : v, prefix: pre ? pre[0] : "",
+        kind: dk === "dependency" || dk === "session" ? dk : "constant",
+        ...(dk === "dependency" || dk === "session" ? { source: deps["header." + h].from_response_path } : {}) };
+    }
+  }
+  for (const f of Object.values(out)) { // long opaque values are not stored: the runner takes them fresh
+    if (isStr(f.sample) && plen(f.sample) > 200) f.sample = `<opaque ${plen(f.sample)}>`;
+    if (f.kind !== "parameter" || (f.values || []).some((x: any) => plen(pyStr(x)) > 200)) delete f.values;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- mapping
+/** The HTML page where the form of request i lived: the latest HTML response with the same path as the referer
+ * or as the request itself; otherwise the latest HTML. Universal. */
+export function pageFor(calls: Call[], i: number): number | null {
+  const c = calls[i];
+  const want = c.referer ? [urlsplit(c.referer).path] : [];
+  want.push(urlsplit(c.url).path);
+  let lastHtml: number | null = null;
+  for (let j = i - 1; j >= 0; j--) {
+    const p = calls[j];
+    if (p.status && p.status >= 200 && p.status < 300 && (p.res_text.includes("<form") || p.res_text.includes("<input"))) {
+      if (want.includes(urlsplit(p.url).path)) return j;
+      lastHtml = lastHtml === null ? j : lastHtml;
+    }
+  }
+  return lastHtml;
+}
+
+const notEmpty = (v: any) => !(v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length));
+
+/** What the recorded response shows, for the outcome evidence of the handoff (values are templated there). */
+export function responseEvidence(c: Call, fields: Record<string, any>) {
+  const txt = c.res_text || "", mime = c.res_mime || "";
+  const tm = /<title>([\s\S]*?)<\/title>/i.exec(txt);
+  const out: Record<string, any> = { status: c.status, mime, bytes: c.res_size, title: (tm ? tm[1] : "").trim() || null };
+  const loc = c.res_hdr.location;
+  if (loc) out.location = loc;
+  const disp = c.res_hdr["content-disposition"] || "";
+  const fn = /filename\*?=(?:UTF-8'')?"?([^";]+)/.exec(disp);
+  if (fn) out.file = fn[1];
+  if (mime.includes("html") || mime.includes("xml")) {
+    out.messages = U.htmlMessages(txt).map((m) => m.slice(0, 160)).slice(0, 3);
+    out.tables = U.htmlTables(txt).filter((t) => t.length).map((t) => Object.keys(t[0]).slice(0, 12)).slice(0, 3);
+  }
+  if (c.res_json !== null && c.res_json !== undefined) {
+    let j = c.res_json;
+    if (isDict(j) && Object.keys(j).length === 1 && "d" in j) j = j.d; // ASP.NET page methods wrap in {"d": ...}
+    out.json_keys = isDict(j) ? Object.keys(j).slice(0, 20) : Array.isArray(j) && j.length && isDict(j[0]) ? Object.keys(j[0]).slice(0, 20) : [];
+  }
+  // caller values the response shows back (e.g. the requested id): evidence that it answered that request
+  out.echoes = Object.entries(fields).filter(([, f]) => f.kind === "parameter" && isStr(f.sample) && plen(f.sample) >= 3 && txt.includes(f.sample)).map(([k]) => k);
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => notEmpty(v)));
+}
+
+/** Cookie names the site sets (names only, never values), and whether an anti-bot service is in front. */
+export function sessionInfo(entries: Entry[], site: string) {
+  const names = new Set<string>(), waf = new Set<string>();
+  for (const e of entries) {
+    if (siteOf(urlsplit(e.request.url).netloc) !== siteOf(site)) continue;
+    for (const h of e.response.headers || []) {
+      if (String(h.name).toLowerCase() === "set-cookie") {
+        const n = String(h.value).split("=")[0].trim();
+        if (n) {
+          names.add(n);
+          if (U.WAF_COOKIE.test(n + "=")) waf.add(n);
+        }
+      }
+    }
+    const p = urlsplit(e.request.url).path;
+    if (U.antibot(p)) waf.add(p.replace(/^\/+|\/+$/g, "").split("/")[0]);
+  }
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return { cookies: [...names].filter((n) => !waf.has(n)).sort(cmp), anti_bot: [...waf].sort(cmp) };
+}
+
+const sigOf = (c: Call) => {
+  const bk = isDict(c.req_body) ? Object.keys(c.req_body).sort() : [];
+  const qk = parseQsl(urlsplit(c.url).query).map(([k]) => k).sort();
+  return JSON.stringify([c.method, c.host, c.path, bk, qk]);
+};
+const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+export function buildMapping(calls: Call[], site: string, dropped: Record<string, number>, entries: Entry[], kept: Entry[], decider: string) {
+  // login: the request that sends the password (universal)
+  const loginIds = new Set<number>();
+  calls.forEach((c, i) => c.sends_secret && loginIds.add(i));
+  const usedSigs = new Set<string>();
+  const uniqueSig = (sg: string) => { // two actions on the very same request: keep both, in order of appearance
+    const base = sg;
+    let n = 2;
+    while (usedSigs.has(sg)) sg = `${base}_${n++}`;
+    usedSigs.add(sg);
+    return sg;
+  };
+  const sigValues = new Map<string, SigValues>();
+  for (const c of calls) {
+    const s = sigOf(c);
+    if (!sigValues.has(s)) sigValues.set(s, new Map());
+    const m = sigValues.get(s)!;
+    const push = (k: string, v: any) => (m.get(k) || m.set(k, []).get(k)!).push(v);
+    if (isDict(c.req_body)) {
+      for (const [k, v] of Object.entries(c.req_body)) push(svKey("body", k), isScalar(v) || v === undefined ? (v ?? null) : pyDumps(v));
+    }
+    for (const [k, v] of parseQsl(urlsplit(c.url).query, true)) push(svKey("query", k), v);
+  }
+
+  // instances: consecutive critical steps with the same action (no login or logout)
+  const instances: { action: string; ids: number[]; named_by: string }[] = [];
+  calls.forEach((c, i) => {
+    if (!c.critical || loginIds.has(i) || c.decision.role === "auth") return;
+    const namedBy = c.decision.business_action ? "business_action" : c.ui_action ? "ui" : "request";
+    const name = c.decision.business_action || c.ui_action || `${c.decision.verb} ${c.path}`;
+    const first = instances.length ? calls[instances[instances.length - 1].ids[0]] : null;
+    // the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
+    // another) is a new occurrence of the action, not one more step of it
+    const repeat = !!first && c.ui_event !== null && c.ui_event !== first.ui_event && sigOf(c) === sigOf(first);
+    if (!instances.length || instances[instances.length - 1].action !== name || repeat) instances.push({ action: name, ids: [], named_by: namedBy });
+    instances[instances.length - 1].ids.push(i);
+  });
+  const total = instances.length || 1;
+  const byAction = new Map<string, typeof instances>();
+  for (const inst of instances) (byAction.get(inst.action) || byAction.set(inst.action, []).get(inst.action)!).push(inst);
+
+  const actions: Record<string, any> = {};
+  for (const [name, insts] of byAction) {
+    const seqs = new Map<string, number>();
+    for (const inst of insts) {
+      const k = JSON.stringify(inst.ids.map((i) => sigOf(calls[i])));
+      seqs.set(k, (seqs.get(k) || 0) + 1);
+    }
+    let bestSeq = "", bestN = -1, bestLen = -1;
+    for (const [k, n] of seqs) {
+      const len = JSON.parse(k).length;
+      if (n > bestN || (n === bestN && len > bestLen)) { bestSeq = k; bestN = n; bestLen = len; }
+    }
+    const canon = insts.find((inst) => JSON.stringify(inst.ids.map((i) => sigOf(calls[i]))) === bestSeq)!;
+    // a GET that only follows the previous step's redirect is not a step: the runner does it
+    const stepsIds: number[] = [];
+    for (const i of canon.ids) {
+      const c = calls[i];
+      if (stepsIds.length && c.method === "GET") {
+        const p = calls[stepsIds[stepsIds.length - 1]];
+        const loc = p.res_hdr.location;
+        if ([301, 302, 303, 307, 308].includes(p.status) && loc && urlsplit(loc).path === urlsplit(c.url).path) continue;
+      }
+      stepsIds.push(i);
+    }
+    const opIds = new Set(stepsIds);
+    const stepsOut: any[] = [];
+    for (const i of stepsIds) {
+      const c = calls[i];
+      const pj = c.method !== "GET" ? pageFor(calls, i) : null;
+      const ctrls = pj !== null ? U.parseControls(calls[pj].res_text + "\n" + U.partialFragments(calls[pj].res_text)) : [];
+      const fields = classifyFields(c, ctrls, sigValues.get(sigOf(c)) || new Map(), opIds, loginIds);
+      const needsPage = c.method !== "GET" && Object.values(fields).some((f: any) => f.kind === "page_state") && (pj === null || !opIds.has(pj));
+      let pageUrl: string | null = null;
+      if (needsPage) pageUrl = pj !== null ? calls[pj].url : c.referer || c.url;
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(c.req_headers)) {
+        if (["x-requested-with", "faces-request", "x-microsoftajax", "accept"].includes(k) || TOKEN_HEADER.test(k)) headers[k] = v;
+      }
+      stepsOut.push({
+        har_index: c.idx, method: c.method, url: `${c.scheme}://${c.host}${c.path}`, recorded_url: c.url,
+        query: parseQsl(urlsplit(c.url).query).map(([k]) => k), path_template: c.path,
+        content_type: c.method !== "GET" ? c.content_type : null, body_kind: c.req_kind,
+        headers, referer: c.referer, page: pageUrl,
+        verb: c.decision.verb, role: c.decision.role, p_critical: round3(c.decision.critical),
+        decided_by: c.decision.source, critical_reason: c.critical_reason ?? null,
+        body: redact(c.req_body), ui_trigger: c.ui_action,
+        status: c.status, response: responseEvidence(c, fields),
+        fields,
+        depends_on: (c.depends_on || []).map((d) => ({ field: d.field, from_har_index: calls[d.from_call].idx, response_path: d.from_response_path,
+          in_operation: opIds.has(d.from_call) })),
+      });
+    }
+    const verbs = stepsOut.map((st) => st.verb).filter((v) => ["create", "update", "delete"].includes(v));
+    const verb = verbs.length ? verbs[verbs.length - 1] : stepsOut.length ? stepsOut[stepsOut.length - 1].verb : "read";
+    const ms = U.mainStep(stepsOut);
+    actions[name] = { signature: uniqueSig(U.requestSignature(site, verb, ms.path_template, ms.fields)), named_by: insts[0].named_by,
+      usage_pct: Math.round(1000 * insts.length / total) / 10, count: insts.length,
+      passes: new Set(insts.flatMap((inst) => inst.ids.map((i) => calls[i].run))).size, verb, steps: stepsOut };
+  }
+
+  let login: any = null;
+  if (loginIds.size) {
+    const i = Math.min(...loginIds);
+    const c = calls[i];
+    const pj = pageFor(calls, i);
+    const ctrls = pj !== null ? U.parseControls(calls[pj].res_text) : [];
+    const fields = classifyFields(c, ctrls, new Map(), new Set(), new Set());
+    for (const f of Object.values(fields)) { // without the env var, the user is the visible field that is not the password
+      if (f.kind === "parameter" && (U.USER_NAME.test(f.field) || ["text", "email"].includes(f.control))) f.kind = "user";
+    }
+    login = { har_index: c.idx, page: pj !== null ? calls[pj].url : c.referer, method: c.method, url: c.url,
+      content_type: c.content_type, body_kind: c.req_kind, fields,
+      headers: Object.fromEntries(Object.entries(c.req_headers).filter(([k]) => ["x-requested-with", "accept", "content-type"].includes(k))) };
+    // MCP connector compatibility: the login also goes as an action with role auth
+    actions["log in"] = { signature: uniqueSig(U.requestSignature(site, "auth", c.path, fields)), named_by: "rule",
+      usage_pct: 0, count: 1, passes: 1, verb: "auth", steps: [{
+        har_index: c.idx, method: c.method, url: c.url, recorded_url: c.url, query: [], path_template: c.path,
+        content_type: c.content_type, body_kind: c.req_kind, headers: {}, referer: c.referer, page: login.page,
+        verb: "auth", role: "auth", p_critical: 1.0, decided_by: c.decision.source, critical_reason: null,
+        body: redact(c.req_body), ui_trigger: c.ui_action, status: c.status, response: {}, fields, depends_on: [] }] };
+  }
+  const cost = calls.reduce((s, c) => s + (c.decision.cost || 0), 0);
+  return {
+    site, origin: calls.length ? `${calls[0].scheme}://${site}` : `https://${site}`,
+    decided_by: decider !== "rules" ? decider : "baseline",
+    stats: { har_entries: entries.length, after_universal_rules: kept.length, dropped,
+      critical: calls.filter((c) => c.critical).length, passes: new Set(calls.map((c) => c.run)).size,
+      decider_cost_usd: Math.round(cost * 1e6) / 1e6,
+      decider_fallbacks: decider !== "rules" ? calls.filter((c) => c.decision.source === "baseline").length : 0 },
+    login, session: sessionInfo(entries, site), actions,
+  } as Record<string, any>;
+}
+
+export function report(out: Record<string, any>): string {
+  const s = out.stats;
+  const lines = [`# Mapping of ${out.site} (decided by: ${out.decided_by})`, "",
+    `${s.har_entries} requests in the HAR, ${s.after_universal_rules} after universal rules, ${s.critical} critical.`,
+    `Dropped by universal rules: ${pyDumps(s.dropped, { ensureAscii: false }).replace(/"/g, "'")}`, ""];
+  if (out.login) {
+    const lg = out.login;
+    lines.push(`Login: ${lg.method} \`${lg.url}\` (page ${lg.page}); fields: ` +
+      Object.values(lg.fields).map((f: any) => `${String(f.field).slice(-30)}=${f.kind}`).join(", "));
+    lines.push("");
+  }
+  const acts = Object.entries(out.actions).sort((a: any, b: any) => b[1].usage_pct - a[1].usage_pct);
+  for (const [name, a] of acts as [string, any][]) {
+    const tag = a.action_id ? `\`${a.action_id}\` r${a.revision}` : "connection";
+    lines.push(`## ${name}  (${tag}, verb: ${a.verb}, usage ${pyNum(a.usage_pct)}%)`);
+    for (const st of a.steps) {
+      const why = st.critical_reason ? ` [${st.critical_reason}]` : "";
+      lines.push(`- #${st.har_index} **${st.method}** \`${String(st.url).slice(0, 110)}\` ${st.role}/${st.verb} p=${pyNum(st.p_critical)}${why}`);
+      const params = Object.values(st.fields).filter((f: any) => f.kind === "parameter").map((f: any) => String(f.label || f.field).slice(0, 30));
+      const others: Record<string, number> = {};
+      for (const f of Object.values(st.fields) as any[]) if (f.kind !== "parameter") others[f.kind] = (others[f.kind] || 0) + 1;
+      lines.push(`  - parameters: ${params.join(", ") || "-"}; other fields: ${Object.keys(others).length ? pyDumps(others, { ensureAscii: false }).replace(/"/g, "'") : "-"}` +
+        (st.page ? `; opens first ${String(st.page).slice(0, 80)}` : ""));
+    }
+    lines.push("");
+  }
+  const pend = out.unexecuted_forms || [];
+  if (pend.length) {
+    lines.push("## Forms detected but not submitted (safe mode)");
+    for (const f of pend) {
+      const names = f.fields.filter((x: any) => x.name).map((x: any) => x.name).join(", ").slice(0, 120);
+      lines.push(`- **${f.method}** \`${f.action}\` on "${f.page_title}" button ${pyDumps((f.submits || []).slice(0, 2), { ensureAscii: false }).replace(/"/g, "'")} fields: ${names}` +
+        ` (\`${f.action_id}\` r${f.revision}, ${f.effect})`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+const pyNum = (x: number) => (Number.isInteger(x) ? `${x}.0` : String(x));
+
+// ---------------------------------------------------------------- the whole pipeline on one capture folder
+export type MapOptions = {
+  captureDir: string; task?: string; taskFile?: string; actions?: string | string[]; site?: string; windowMs?: number;
+  minCritical?: number; decider?: string; workers?: number; dump?: string;
+  secretValues?: string[]; userValues?: string[]; log?: (msg: string) => void;
+};
+
+export function parseBusinessActions(actions: string | string[] | undefined, task: string): string[] {
+  let biz = Array.isArray(actions) ? actions.map((x) => x.trim()).filter(Boolean) : (actions || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!biz.length && task) { // the action list may come at the end of the task description
+    const m = /(?:business actions|acciones de negocio)\**\s*(?:\([^)]*\))?\s*:?\**\s*:?\s*\n?(.+)/i.exec(task);
+    if (m) biz = m[1].split(",").map((x) => x.replace(/^[ .*]+|[ .*]+$/g, "")).filter(Boolean);
+  }
+  return biz;
+}
+
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  }));
+  return out;
+}
+
+/** Steps 1-5: load, filter, describe, decide, close dependencies and build mapping.json (without ids yet). */
+export async function mapCapture(o: MapOptions) {
+  const log = o.log || ((m: string) => process.stderr.write(m + "\n"));
+  const task = o.taskFile ? readFileSync(o.taskFile, "utf8") : o.task || "";
+  const biz = parseBusinessActions(o.actions, task);
+  const { entries, actions } = load(o.captureDir);
+  const site = o.site || actions.map((x) => (String(x.page || "").startsWith("http") ? urlsplit(x.page).netloc : null)).find(Boolean)
+    || urlsplit(entries[0].request.url).netloc;
+  const [kept, dropped] = universalFilter(entries, site);
+  const secretVals = o.secretValues ?? [process.env.DADI_PASS || ""];
+  const userVals = o.userValues ?? [process.env.DADI_USER || ""];
+  const windowMs = o.windowMs ?? 3000;
+
+  const calls: Call[] = [];
+  for (const e of kept) {
+    const req = e.request, res = e.response;
+    const t = isoMs(e.startedDateTime);
+    let [kind, b] = parseBody(req);
+    if (b && typeof b === "object") b = U.maskSecrets(b, secretVals, userVals);
+    const [rtxt, rraw] = bodyText(res.content);
+    let rj: any = null;
+    if (rtxt.trim().startsWith("{") || rtxt.trim().startsWith("[")) {
+      try { rj = JSON.parse(rtxt); } catch { rj = null; }
+    }
+    const rh: [string, string][] = (res.headers || []).map((h: any) => [h.name, h.value]);
+    const sp = urlsplit(req.url);
+    const qh: Record<string, string> = {};
+    for (const h of req.headers || []) {
+      const n = String(h.name).toLowerCase();
+      if (n !== "cookie" && n !== "user-agent") qh[n] = h.value;
+    }
+    const ev = correlate(t, e._run, actions, windowMs);
+    calls.push({
+      t, idx: e._idx, run: e._run, method: String(req.method).toUpperCase(), url: req.url, scheme: sp.scheme,
+      host: sp.netloc, path: U.templatePath(sp.path), req_headers: qh, referer: qh.referer ?? null,
+      content_type: req.postData?.mimeType || qh["content-type"] || null,
+      req_kind: kind, req_body: b, status: res.status, res_headers: rh,
+      res_hdr: Object.fromEntries(rh.map(([k, v]) => [k.toLowerCase(), v])), res_mime: res.content?.mimeType || "",
+      res_json: rj, res_text: rtxt, res_size: rraw.length,
+      sends_secret: truthy(b) ? pyDumps(b, { ensureAscii: false }).includes(U.SECRET_MARK) : false,
+      ui_action: actionLabel(ev), ui_event: ev ? JSON.stringify([e._run, ev.t, ev.kind]) : null,
+    });
+  }
+  // polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
+  const groups = new Map<string, { third: string; cs: Call[] }>();
+  for (const c of calls) {
+    const sig = c.req_body !== null && c.req_body !== undefined ? pyDumps(redact(c.req_body), { sortKeys: true }) : "";
+    const third = sig && sig !== "{}" ? sig : c.path;
+    const key = JSON.stringify([c.method, c.host, sig && sig !== "{}" ? "b" : "p", third]);
+    if (!groups.has(key)) groups.set(key, { third, cs: [] });
+    groups.get(key)!.cs.push(c);
+  }
+  for (const { third, cs } of groups.values()) {
+    if (cs.every((c) => /<html|<!doctype/i.test(c.res_text.slice(0, 500)))) {
+      for (const c of cs) c.polling = false; // a full page opened again is navigation, not polling
+      continue;
+    }
+    const ts = cs.map((c) => c.t);
+    const gaps = ts.slice(1).map((y, i) => y - ts[i]);
+    const regular = cs.length >= 4 && Math.max(...gaps) - Math.min(...gaps) < 0.6 * (gaps.reduce((a, b) => a + b, 0) / gaps.length) + 500;
+    const polling = regular || (cs.length >= 4 && !cs.some((c) => c.path === third));
+    const busted = cs.length >= 2 && cs.every((c) => c.method === "GET" && parseQsl(urlsplit(c.url).query).length > 0 &&
+      parseQsl(urlsplit(c.url).query).every(([k, v]) => isTimestamp(k, v, c.t)));
+    for (const c of cs) c.polling = polling || busted;
+  }
+  calls.forEach((c, i) => {
+    c.prev = i ? `${calls[i - 1].method} ${urlsplit(calls[i - 1].url).path}` : null;
+    c.next = i + 1 < calls.length ? `${calls[i + 1].method} ${urlsplit(calls[i + 1].url).path}` : null;
+  });
+  findDependencies(calls);
+
+  const decider = D.pick(o.decider);
+  if (o.dump) {
+    const lines = calls.map((c) => JSON.stringify({ har_index: c.idx,
+      body: D.bodyFor(decider === "jev" ? "jev" : "openai", requestState(c), task, biz, ROLES, VERBS, site) }));
+    writeFileSync(o.dump, lines.join("\n") + "\n");
+  }
+  log(`decider: ${decider}` + (decider !== "rules" ? ` (${D.modelFor(decider)})` : " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"));
+  const failures: string[] = [];
+  let answered = 0;
+  const decisions = await pool(calls, o.workers ?? 8, async (c) => {
+    if (failures.length >= 5 && !answered) return baseline(c, biz); // the API is unreachable or the key is wrong
+    try {
+      const d = await decideWith(decider, c, task, biz, site);
+      answered++;
+      return d;
+    } catch (ex: any) {
+      failures.push(String(ex?.message || ex));
+      if (failures.length <= 3) log(`${decider} failed on #${c.idx}, using the baseline: ${ex?.message || ex}`);
+      return baseline(c, biz);
+    }
+  });
+  const minCritical = o.minCritical ?? 0.5;
+  calls.forEach((c, i) => {
+    c.decision = decisions[i];
+    c.critical = c.decision.critical >= minCritical && c.decision.role !== "noise";
+  });
+  // dependency closure: whatever feeds a critical request is critical too
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const c of calls) {
+      if (!c.critical) continue;
+      for (const d of c.depends_on || []) {
+        const src = calls[d.from_call];
+        if (!src.critical) {
+          src.critical = changed = true;
+          src.critical_reason = `feeds #${c.idx} ${c.method} ${urlsplit(c.url).path} (${d.field.slice(0, 40)})`;
+          if (!src.decision.business_action) src.decision.business_action = c.decision.business_action;
+        }
+      }
+    }
+  }
+  if (failures.length) log(`${decider}: ${failures.length} of ${calls.length} requests fell back to the baseline`);
+  const out = buildMapping(calls, site, dropped, entries, kept, decider);
+  const perRequest = calls.map((c) => ({ index: c.idx, critical: c.critical, role: c.decision.role, verb: c.decision.verb,
+    business_action: c.decision.business_action, p_critical: c.decision.critical, decided_by: c.decision.source }))
+    .sort((a, b) => a.index - b.index);
+
+  const fp = join(o.captureDir, "forms.json");
+  if (existsSync(fp)) { // from the explorer: forms seen but not submitted (safe mode)
+    out.unexecuted_forms = [];
+    for (const f of JSON.parse(readFileSync(fp, "utf8"))) {
+      const editable = (f.fields || []).filter((x: any) => x.name && !["submit", "button", "image", "reset", "hidden"].includes(x.type));
+      if (f.executed || !editable.length) continue; // nothing a person types or picks (action="#", hidden-only): not an action
+      const text = [f.id || "", f.action || "", ...(f.submits || []), ...editable.map((x: any) => x.name)].join(" ");
+      f.effect = READ_FORM.test(text) || RESOURCE_PHASE.test(urlsplit(f.action || "").query) ? "read" : "write";
+      out.unexecuted_forms.push(f);
+    }
+    const taken = new Set(Object.values(out.actions).map((x: any) => x.signature));
+    for (const f of out.unexecuted_forms) {
+      const base = U.formSignature(site, f, f.effect);
+      let sg = base, n = 2;
+      while (taken.has(sg)) sg = `${base}_${n++}`; // the same form on two pages: keep both, in order
+      f.signature = sg;
+      taken.add(sg);
+    }
+  }
+  return { mapping: out, perRequest, site, task, businessActions: biz, decider, runName: basename(resolve(o.captureDir)) };
+}
