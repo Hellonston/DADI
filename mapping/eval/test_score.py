@@ -104,7 +104,7 @@ class ScoreTests(unittest.TestCase):
         })
         self.assertIsNone(score_capture(entries, gold, rows)["workflow_steps"]["preserved_in_mapping"])
 
-    def test_unsubmitted_form_leaks_only_when_action_path_is_in_catalog_steps(self):
+    def test_unsubmitted_form_leaks_only_when_method_and_path_match_a_catalog_step(self):
         entries = [entry("https://example.test/search?q=1")]
         gold = {
             "request_set_sha256": digest(sorted(request_ids(entries))),
@@ -118,6 +118,8 @@ class ScoreTests(unittest.TestCase):
             "actions": {"query": {"steps": [{"har_index": 0}, {"url": "https://example.test/search?q=2"}]}},
             "unexecuted_forms": [{"action": "/save"}],
         }
+        self.assertEqual(score_capture(entries, gold, [], mapping)["hard_negatives"]["unsubmitted_forms_leaked"], 0)
+        mapping["actions"]["query"]["steps"][1]["method"] = "post"
         report = score_capture(entries, gold, [], mapping)
         self.assertEqual(report["hard_negatives"]["unsubmitted_forms_total"], 2)
         self.assertEqual(report["hard_negatives"]["unsubmitted_forms_leaked"], 1)

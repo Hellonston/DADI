@@ -142,12 +142,14 @@ def catalog_evidence(entries, mapping):
         verb = action.get("verb")
         for step in action.get("steps") or []:
             index = step.get("har_index")
-            recorded = entries[index]["request"]["url"] if type(index) is int and 0 <= index < len(entries) else ""
+            request = entries[index]["request"] if type(index) is int and 0 <= index < len(entries) else {}
+            recorded = request.get("url", "")
             if recorded:
                 indices.add((index, verb))
             source = step.get("recorded_url") or recorded or step.get("url") or step.get("path_template") or ""
-            if source:
-                paths.add(urlsplit(source).path or "/")
+            method = step.get("method") or request.get("method")
+            if source and method:
+                paths.add((method.upper(), urlsplit(source).path or "/"))
             for dependency in step.get("depends_on") or []:
                 preserved.add(dependency.get("from_har_index"))
             location = (step.get("response") or {}).get("location")
@@ -218,7 +220,7 @@ def score_capture(har_entries, gold, decisions, mapping=None):
     if mapping is not None:
         indices, destinations, preserved, paths = catalog_evidence(har_entries, mapping)
         preserved_count = sum(key in workflow and i in preserved for i, key in enumerate(ids))
-        leaked = sum((urlsplit(form["action"]).path or "/") in paths for form in forms)
+        leaked = sum((form["method"].upper(), urlsplit(form["action"]).path or "/") in paths for form in forms)
         for action in expected:
             verb = action["verb"]
             if not any((i, verb) in indices or (urldefrag(entry["request"]["url"]).url, verb) in destinations
