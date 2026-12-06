@@ -12,6 +12,17 @@
   },
   {
     "actionId": "act_2",
+    "name": "read /clientes.php",
+    "status": "partial",
+    "questions": [
+      "What observable result shows that \"read /clientes.php\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: business action not identified: named from the request path; the rules baseline could not match it to one of the person's business actions (run with a decider, e.g. --decider openai, and the action list)"
+    ]
+  },
+  {
+    "actionId": "act_3",
     "name": "read /cliente.php",
     "status": "partial",
     "questions": [
@@ -22,7 +33,7 @@
     ]
   },
   {
-    "actionId": "act_3",
+    "actionId": "act_4",
     "name": "read /api/saldo.php",
     "status": "partial",
     "questions": [
@@ -33,7 +44,7 @@
     ]
   },
   {
-    "actionId": "act_4",
+    "actionId": "act_5",
     "name": "Guardar cambios (Cliente ACME LTDA)",
     "status": "partial",
     "questions": [
@@ -45,7 +56,7 @@
     ]
   },
   {
-    "actionId": "act_5",
+    "actionId": "act_6",
     "name": "Crear pedido (Nuevo pedido)",
     "status": "partial",
     "questions": [
