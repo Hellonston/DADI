@@ -21,9 +21,10 @@ async function observe(origin, path) {
   return response.json();
 }
 
-export function referenceGap(reference, request) {
+export function referenceGap(reference, request, mappedEffect) {
   const { cases, effect } = reference;
   if (!['read','write'].includes(effect)) return 'Which effect does the independent reference establish?';
+  if (mappedEffect && effect !== mappedEffect) return 'Which independent observation resolves the conflicting action effects?';
   if (!Array.isArray(cases) || !cases.length) return 'Which independent case establishes the result?';
   const inputs = new Set();
   for (const item of cases) {

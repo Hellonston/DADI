@@ -327,32 +327,46 @@ def task_terms(text):
         "mostr", "resul", "cargo", "datos", "using", "sobre", "duran",
     }
 
+def acronyms(text):
+    return {w.lower() for w in re.findall(r"(?<!\w)[A-Z]{2,3}(?!\w)", U._unescape(text))}
 
-def html_evidence(c, task):
+
+def html_evidence(c, task, actions=()):
     if c["method"] != "GET" or "html" not in c["res_mime"].lower() or not 200 <= (c["status"] or 0) < 300:
         return {}
     html = re.sub(r"<(script|style|nav|footer|header)\b[^>]*>.*?</\1>", " ", c["res_text"], flags=re.I | re.S)
     title = title_of(c["res_text"])
     heading = re.search(r"<h1\b[^>]*>(.*?)</h1>", html, re.I | re.S)
     tables = U.html_tables(html, max_rows=2)
+    has_form = bool(re.search(r"<form\b", html, re.I))
     lists = []
-    for m in re.finditer(r"<(?:ul|ol)\b[^>]*>(.*?)</(?:ul|ol)>", html, re.I | re.S):
-        items = re.findall(r"<li\b[^>]*>(.*?)</li>", m[1], re.I | re.S)
+    files = re.compile(r"\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)$", re.I)
+    for m in re.finditer(r"<(ul|ol)\b[^>]*>(.*?)</\1>", html, re.I | re.S):
+        items = re.findall(r"<li\b[^>]*>(.*?)</li>", m[2], re.I | re.S)
         linked = defaultdict(set)
-        for href in re.findall(r"""\bhref\s*=\s*["']([^"']+)["']""", m[1], re.I):
-            path, _, query = U._unescape(href).partition("?")
+        documents = set()
+        hrefs = re.findall(r"""\bhref\s*=\s*["']([^"']+)["']""", m[2], re.I)
+        for href in hrefs:
+            path, _, query = U._unescape(href).split("#")[0].partition("?")
+            if files.search(path):
+                documents.add(path)
             if query:
                 linked[(path, tuple(k for k, _ in parse_qsl(query)))].add(query)
         descriptive = sum(bool(re.sub(r"<[^>]+>", "", re.sub(r"<a\b[^>]*>.*?</a>", "", item, flags=re.I | re.S)).strip()) for item in items)
-        if len(items) >= 2 and (descriptive >= 2 or any(len(values) >= 2 for values in linked.values())):
+        prose = descriptive >= 2 and (m[1].lower() == "ol" or (not has_form and (not hrefs or len(hrefs) >= len(items))))
+        if len(items) >= 2 and (prose or len(documents) >= 2 or any(len(values) >= 2 for values in linked.values())):
             lists.append(m[0])
     sp = urlsplit(c["url"])
-    terms = task_terms(task)
+    subjects = [acronyms(action) for action in actions]
+    focus = set().union(*subjects) if subjects and all(subjects) else set()
+    terms = focus or task_terms(" ".join([task, *actions]))
     def matching(text):
-        return sorted(terms & task_terms(re.sub(r"<[^>]+>", " ", text)))
-    context = " ".join((title, heading[1] if heading else "", sp.path, " ".join(k for k, _ in parse_qsl(sp.query))))
+        plain = re.sub(r"<[^>]+>", " ", text)
+        return sorted(terms & (acronyms(plain) if focus else task_terms(plain)))
+    headings = [h for h in re.findall(r"<h[1-6]\b[^>]*>(.*?)</h[1-6]>", html, re.I | re.S)
+                if U._unescape(re.sub(r"<[^>]+>", "", h)).strip().lower() != title.lower()]
+    context = " ".join((*headings, sp.path, " ".join(k for k, _ in parse_qsl(sp.query))))
     matched = matching(" ".join((context, *(" ".join(t[0]) for t in tables), *(x[:1000] for x in lists[:3]))))
-    has_form = bool(re.search(r"<form\b", html, re.I))
     targeted = c.get("targeted_ui", False)
     structured = bool(tables or lists)
     document = c.get("resource_type") == "document"
@@ -366,8 +380,8 @@ def html_evidence(c, task):
                           and any(re.fullmatch(r"(?:date|fecha)", x) for x in columns))
     # A standalone document with records (or an explicitly targeted relevant page) can carry the business result.
     result = bool((structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
-                  (targeted and ((structured or matched) and not (has_form and not structured))) or
-                  (not task.strip() and document and ((structured and title) or record_selector)) or document_index)
+                  (targeted and matched and not (has_form and not structured)) or
+                  (not task.strip() and not actions and document and ((structured and title) or record_selector)) or document_index)
     return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
             "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
             "document_index": document_index, "task_result": result}
@@ -418,6 +432,58 @@ def body_keys(c):
     return list(c["req_body"].keys()) if isinstance(c["req_body"], dict) else []
 
 
+def partial_interaction(c):
+    """Recognize UI mechanics from structured postback events, not the page URL."""
+    body = c["req_body"]
+    if c["method"] != "POST" or not isinstance(body, dict):
+        return None
+    for prefix in ("javax.faces.", "jakarta.faces."):
+        source = body.get(prefix + "source")
+        if body.get(prefix + "partial.ajax") != "true" or not isinstance(source, str) or not source:
+            continue
+        event = body.get(prefix + "behavior.event")
+        if source + "_query" in body and body.get(prefix + "partial.render") == source:
+            return "autocomplete"
+        if source + "_pagination" in body and body.get(prefix + "partial.render") == source:
+            return "pagination"
+        if event == "rowSelect" and source + "_instantSelection" in body:
+            return "row_selection"
+        if event in ("change", "valueChange") and re.fullmatch(
+                r"\s*<select\b[^>]*>.*?</select>\s*[^<>]*", U.partial_fragments(c["res_text"]), re.I | re.S):
+            return "dependent_select"
+        if re.match(r"poll(?:[A-Z_]|$)", source.rsplit(":", 1)[-1]):
+            return "timer"
+    target = body.get("__EVENTTARGET")
+    if body.get("__ASYNCPOST") == "true" and isinstance(target, str):
+        if re.match(r"tmr(?:[A-Z_]|$)", target.rsplit("$", 1)[-1]):
+            return "timer"
+        panel = re.search(r"\|updatePanel\|[^|]+\|([^|]*)\|", c["res_text"])
+        if target in body and panel and re.fullmatch(r"\s*<select\b[^>]*>.*?</select>\s*", panel[1], re.I | re.S):
+            return "dependent_select"
+    return None
+
+
+DIALOG = re.compile(r"""^\s*<[\w-]+\s+[^>]*\b(?:class=["'][^"']*\b(?:ui-dialog|modal)\b|role=["'](?:alertdialog|dialog)["'])""", re.I)
+
+
+def opens_dialog(c):
+    """Distinguish a dialog-only partial response from a command that returned a result."""
+    body, text = c["req_body"], c["res_text"]
+    if c["method"] != "POST" or not 200 <= (c["status"] or 0) < 300 or not isinstance(body, dict):
+        return False
+    if any(body.get(prefix + "partial.ajax") == "true" for prefix in ("javax.faces.", "jakarta.faces.")):
+        if not re.search(r"<partial-response\b", text) or re.search(r"<(?:redirect|error|insert|delete|attributes)\b", text):
+            return False
+        updates = re.findall(r"""<update\b[^>]*\bid=["']([^"']+)["'][^>]*>(.*?)</update>""", text, re.S)
+        content = [(key, value) for key, value in updates if not re.search(r"(?:javax|jakarta)\.faces\.ViewState", key)]
+        return len(content) == 1 and (bool(DIALOG.search(U.partial_fragments(content[0][1]))) or
+                                      bool(re.match(r"(?:dlg|dialog)(?:[A-Z_]|$)", content[0][0].rsplit(":", 1)[-1])))
+    if body.get("__ASYNCPOST") == "true":
+        panels = re.findall(r"\|updatePanel\|[^|]+\|([^|]*)", text)
+        return len(panels) == 1 and bool(DIALOG.search(panels[0]))
+    return False
+
+
 def image_postback(c):
     """A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that
     page again with data and no message: paging, a year or a filter picked on the page, not a write. Universal."""
@@ -431,9 +497,41 @@ def image_postback(c):
     return len(U.html_tables(c["res_text"])) > 0 and not U.user_messages(U.html_messages(c["res_text"]))
 
 
+def command_effect(c):
+    """Read the invoked command rather than unrelated fields submitted with it."""
+    body = c["req_body"]
+    if c["method"] != "POST" or not isinstance(body, dict):
+        return None
+    argument = body.get("__EVENTARGUMENT")
+    grid_command = re.fullmatch(r"(Edit|Update|Delete)\$\d+", argument, re.I) if isinstance(argument, str) else None
+    if grid_command and body.get("__EVENTTARGET"):
+        return {"edit": "prepare", "update": "update", "delete": "delete"}[grid_command[1].lower()]
+    source = next((body.get(key) for key in ("__EVENTTARGET", "javax.faces.source", "jakarta.faces.source")
+                   if isinstance(body.get(key), str) and body[key]), "")
+    control = U.CONTROL_PREFIX.sub("", re.split(r"[$:]", source)[-1])
+    if not control:
+        control = urlsplit(c["url"]).path.rsplit("/", 1)[-1].split(".", 1)[0]
+    tokens = U._snake(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", control)).split("_")
+    verb = next((t for t in tokens if t not in ("confirm", "confirmar", "yes", "si")), "")
+    if re.fullmatch(r"delete|remove|void|cancel\w*|anula\w*|elimin\w*|borrar", verb):
+        return "delete"
+    if re.fullmatch(r"update|change|edit|reschedule|actualiza\w*|modifica\w*|cambiar|reagend\w*", verb):
+        return "update"
+    if verb in ("save", "guardar") and 200 <= (c.get("status") or 0) < 300:
+        fragments = U.partial_fragments(c["res_text"])
+        if re.search(r">[^<>]*\b(?:updated|actualizad[oa]s?|modificad[oa]s?)\s*[.!]?\s*<", fragments, re.I):
+            return "update"
+    if re.fullmatch(r"search|find|query|lookup|filter|buscar|consultar|download|print|export\w*|descargar|imprimir", verb):
+        return "read"
+    if verb in ("create", "add", "crear", "agregar", "register", "registrar", "upload", "subir"):
+        return "create"
+    return None
+
+
 def baseline(c, business_actions):
     """Universal HTTP rules only. This is the baseline the deciders are compared against."""
     m, path = c["method"], urlsplit(c["url"]).path.lower()
+    effect = c.get("command_effect")
     if c["polling"]:
         role, verb = "noise", "none"
     elif re.search(r"login|logout|signin|signout|auth|session|token|ingreso|salir", path) or c["sends_secret"]:
@@ -442,8 +540,12 @@ def baseline(c, business_actions):
         role, verb = "business_write", "delete"
     elif m in ("PUT", "PATCH"):
         role, verb = "business_write", "update"
-    elif m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c))):
+    elif c.get("partial_interaction") or (m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c)))):
         role, verb = "ui_support", "none"   # suggestions / autocomplete while typing
+    elif c.get("opens_dialog") or effect == "prepare":
+        role, verb = "form_page", "none"
+    elif effect:
+        role, verb = ("business_read" if effect == "read" else "business_write"), effect
     elif m == "POST" and (query_path(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
                           or any(QUERY_KEY.search(k) for k in body_keys(c))):
         role, verb = "business_read", "read"   # a POST that only queries: search, filter, calculate, resource phase
@@ -465,9 +567,9 @@ def baseline(c, business_actions):
     text = " ".join(filter(None, [c["ui_action"], c["url"], json.dumps(c["req_body"], ensure_ascii=False) if c["req_body"] else ""]))
     act = guess_action(text, business_actions)
     av = action_verb(act)
-    if av and role in ("business_write", "business_read") and m == "POST":
-        verb = av if av != "auth" else verb   # a POST does not say what it does; the person's action name does
-        role = "business_read" if av == "read" else role
+    if av and av != "auth" and not effect and role == "business_write" and m == "POST":
+        verb = av
+        role = "business_read" if av == "read" else "business_write"
     crit = {"business_write": 0.85, "business_read": 0.7, "auth": 0.8, "form_page": 0.3, "ui_support": 0.2, "noise": 0.05}[role]
     return {"role": role, "critical": crit, "verb": verb, "business_action": act, "source": "baseline"}
 
@@ -484,6 +586,9 @@ def request_state(c):
         "triggering_ui_action": c["ui_action"],
         "capture": {"resource_type": c.get("resource_type"), "pass": c.get("capture_pass"), "targeted_ui": c.get("targeted_ui", False)},
         "html_evidence": c.get("html_evidence", {}),
+        **({"partial_interaction": c["partial_interaction"]} if c.get("partial_interaction") else {}),
+        **({"command_effect": c["command_effect"]} if c.get("command_effect") else {}),
+        **({"opens_dialog": True} if c.get("opens_dialog") else {}),
         "consumed_fields": [d["field"] for d in c["depends_on"]],
         **({"explorer_verdict": "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed"}
            if c.get("ui_effect") else {}),
@@ -504,8 +609,9 @@ def decide_with(decider, c, task, business_actions, site, cache_dir=None):
         return out
     ans = D.ask(decider, request_state(c), task, business_actions, ROLES, VERBS, site, cache_dir)
     evidence = c["html_evidence"]
-    ungrounded_navigation = (evidence and c["resource_type"] and not evidence["task_result"] and
-                             not evidence["targeted_ui"] and not urlsplit(c["url"]).query and out["role"] == "form_page")
+    ungrounded_navigation = (evidence and not evidence["task_result"] and not urlsplit(c["url"]).query and
+                             out["role"] == "form_page" and
+                             (evidence["has_form"] or (c["resource_type"] and not evidence["targeted_ui"])))
     for name, meta in ans["fields"].items():
         guarded = (evidence.get("task_result") and name in ("role", "verb", "critical") and
                    out["role"] == "business_read" and
@@ -759,7 +865,10 @@ def main():
     templates = U.observed_path_templates(((c["method"], c["host"]), c["request_path"], title_of(c["res_text"])) for c in calls)
     for c in calls:
         c["path"] = templates[((c["method"], c["host"]), c["request_path"])]
-        c["html_evidence"] = html_evidence(c, " ".join([task, *biz]))
+        c["html_evidence"] = html_evidence(c, task, biz)
+        c["partial_interaction"] = partial_interaction(c)
+        c["command_effect"] = command_effect(c)
+        c["opens_dialog"] = opens_dialog(c)
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
     for c in calls:
@@ -867,7 +976,8 @@ def main():
         if act["verb"] == "auth" or not H.operation_steps(act):
             act["action_id"] = act["revision"] = None   # login: the connection, not a business action
             continue
-        named = act["named_by"] == "business_action" or bool(re.match(r"^(intent|intenci[oó]n):", name, re.I))
+        # a route kept apart from its label's main sequence is found again by its request signature, not by the shared name
+        named = (act["named_by"] == "business_action" or bool(re.match(r"^(intent|intenci[oó]n):", name, re.I))) and not act.get("variant_of")
         items.append({"name": name, "verb": act["verb"], "named": named, "signature": act["signature"],
                       "fingerprint": R.fingerprint(R.action_shape(act["verb"], H.operation_steps(act)))})
         owners.append(act)
@@ -988,6 +1098,9 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
             sig_values[s][("query", k)].append(v)
 
     # instances: consecutive critical steps with the same action (no login or logout)
+    def preparation(c):
+        return c["decision"]["role"] == "form_page" and c.get("html_evidence", {}).get("has_form", False)
+
     instances = []
     for i, c in enumerate(calls):
         if not c["critical"] or i in login_ids or c["decision"]["role"] == "auth":
@@ -998,7 +1111,11 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
         # the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
         # another) is a new occurrence of the action, not one more step of it
         repeat = first is not None and c["ui_event"] is not None and c["ui_event"] != first["ui_event"] and sig(c) == sig(first)
-        if not instances or instances[-1]["action"] != name or repeat:
+        previous_ids = instances[-1]["ids"] if instances else []
+        previous = calls[previous_ids[-1]] if previous_ids else None
+        separate = (previous is not None and preparation(previous) != preparation(c) and
+                    not any(d["from_call"] in previous_ids for d in c["depends_on"]))
+        if not instances or instances[-1]["action"] != name or repeat or separate:
             instances.append({"action": name, "ids": [], "named_by": named_by})
         instances[-1]["ids"].append(i)
     total = len(instances) or 1
@@ -1006,12 +1123,34 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
     for inst in instances:
         by_action.setdefault(inst["action"], []).append(inst)
 
-    actions = OrderedDict()
+    # one business label can cover different routes (the decider gave two listings the same action): the most frequent
+    # sequence is the action, a sequence that reaches a route it does not carry is kept as its own action, never dropped
+    def route(i):
+        return (calls[i]["method"], calls[i]["host"], calls[i]["path"])
+    variants = []
     for name, insts in by_action.items():
         seqs = Counter(tuple(sig(calls[i]) for i in inst["ids"]) for inst in insts)
-        best_seq, _ = max(seqs.items(), key=lambda kv: (kv[1], len(kv[0])))
-        canon = next(inst for inst in insts if tuple(sig(calls[i]) for i in inst["ids"]) == best_seq)
-        ids = canon["ids"]
+        groups = []
+        for seq, _ in sorted(seqs.items(), key=lambda kv: (-kv[1], -len(kv[0]))):
+            members = [inst for inst in insts if tuple(sig(calls[i]) for i in inst["ids"]) == seq]
+            routes = [route(i) for i in members[0]["ids"]]
+            home = next((g for g in groups if set(routes) <= g["routes"]), None)
+            if home:
+                home["insts"].extend(members)
+            else:
+                groups.append({"insts": members, "ids": members[0]["ids"], "routes": set(routes), "order": routes})
+        for k, g in enumerate(groups):
+            label = name
+            if k:
+                new_path = next(r[2] for r in g["order"] if r not in groups[0]["routes"])
+                label = base = f"{name} ({new_path.rstrip('/').rsplit('/', 1)[-1] or new_path})"
+                n = 2
+                while label in by_action or any(v[0] == label for v in variants):
+                    label, n = f"{base} {n}", n + 1
+            variants.append((label, g["insts"], g["ids"], name if k else None))
+
+    actions = OrderedDict()
+    for name, insts, ids, variant_of in variants:
         # a GET that only follows the previous step's redirect is not a step: the runner does it
         steps_ids = []
         for i in ids:
@@ -1059,6 +1198,8 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
                          "named_by": insts[0]["named_by"],
                          "usage_pct": round(100 * len(insts) / total, 1), "count": len(insts),
                          "passes": len({calls[i]["run"] for inst in insts for i in inst["ids"]}), "verb": verb, "steps": steps_out}
+        if variant_of:
+            actions[name]["variant_of"] = variant_of
 
     login = None
     if login_ids:
