@@ -24,6 +24,7 @@ const CASES = [
   { name: "acronym-focus", files: [], task: "Consult values without entering personal data", actions: "consult annual XY table" },
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
   { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
+  { name: "mapper-regressions", files: [], task: "Check account balance" },
 ] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
 
@@ -147,6 +148,33 @@ function writeFilterResult(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
 }
 
+function writeMapperRegressions(dir: string) {
+  const site = "https://example.com";
+  const start = Date.parse("2026-01-01T00:00:00Z");
+  const form = "application/x-www-form-urlencoded", json = "application/json";
+  const entries = [
+    { method: "POST", path: "/records", postData: { mimeType: form, text: "name=sample" }, mimeType: json, text: '{"saved":true}' },
+    { method: "POST", path: "/records", postData: { mimeType: json, text: '{"name":"sample"}' }, mimeType: json, text: '{"saved":true}' },
+    { method: "GET", path: "/download?report=annual", mimeType: "text/html", text: "", location: "/artifact/opaque" },
+    { method: "GET", path: "/artifact/opaque", mimeType: "application/pdf", text: "" },
+    { method: "GET", path: "/lookup?id=89", mimeType: "text/html",
+      text: '<form><input name="search"><input type="hidden" name="csrf" value="nonce123"><p>Account balance is 42.</p></form>' },
+    { method: "POST", path: "/lookup", postData: { mimeType: form,
+      text: "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample" },
+      mimeType: "application/xml", text: "<partial-response/>" },
+  ].map((r, i) => ({
+    _dadiAction: i, startedDateTime: new Date(start + i * 1000).toISOString(),
+    request: { method: r.method, url: site + r.path, headers: [], ...(r.postData ? { postData: r.postData } : {}) },
+    response: { status: r.location ? 302 : 200, headers: r.location ? [{ name: "Location", value: r.location }] : [],
+      content: { mimeType: r.mimeType, text: r.text } },
+  }));
+  const actions = ["Save", "Save", "Download", "Open file", "Lookup", "Suggest"].map((text, i) => ({
+    i, t: start + i * 1000, kind: i < 2 ? "submit" : "click", el: { tag: i < 2 ? "form" : "a", text },
+  }));
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
   const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
@@ -159,6 +187,7 @@ for (const c of CASES) {
     if (c.name === "shared-label") writeSharedLabel(dir);
     if (c.name === "filter-result") writeFilterResult(dir);
     if (c.name === "sibling-routes") writeSiblingRoutes(dir);
+    if (c.name === "mapper-regressions") writeMapperRegressions(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
@@ -223,6 +252,16 @@ for (const c of CASES) {
       assert.ok(a.actions.some((action: any) => action.bindings.some(
         (binding: any) => binding.source === "caller" && binding.target.endsWith(".query.when")
       )));
+    }
+    if (c.name === "mapper-regressions" && f === "replay.json") {
+      for (const replay of [a, b]) {
+        const operations: any[] = Object.values(replay.operations);
+        assert.deepEqual(operations.filter(op => op.steps.length).map(op => op.steps.map((s: any) => s.har_index)),
+          [[0], [1], [2], [4]]);
+        const download = operations.find(op => op.steps[0]?.har_index === 2);
+        assert.ok(download.inputs.report);
+        assert.equal(download.steps[0].response.mime, "application/pdf");
+      }
     }
     if (f === "mapping.json") { delete a.registry; delete b.registry; }
     const ds = diff(a, b);

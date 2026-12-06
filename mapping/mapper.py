@@ -431,12 +431,14 @@ def html_evidence(c, task, actions=()):
                   (not task.strip() and not actions and document and ((structured and title) or record_selector)) or document_index)
     payload = re.sub(r"<(head|h[1-6])\b[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
     visible = U._unescape(re.sub(r"<[^>]+>", " ", payload))
-    ungrounded_query = bool(query and not (result or structured or has_form or matching(visible)
+    payload_matches_task = bool(matching(visible))
+    ungrounded_query = bool(query and not (result or structured or has_form or payload_matches_task
                                            or re.search(r"<a\b[^>]*\bhref\s*=", payload, re.I)
                                            or echoes_query(visible, query.values())))
     return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
             "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
             "document_index": document_index, "task_result": result, "ungrounded_query": ungrounded_query,
+            "payload_matches_task": payload_matches_task,
             **({"filter_result": True} if filter_result else {})}
 
 
@@ -586,13 +588,37 @@ def read_redirect(c):
             and bool(c.get("res_hdr", {}).get("location", "").strip()))
 
 
+def file_response(c):
+    return ("attachment" in c["res_hdr"].get("content-disposition", "") or
+            bool(re.search(r"pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream", c["res_mime"])))
+
+
+def mark_download_redirects(calls):
+    for i, (source, dest) in enumerate(zip(calls, calls[1:])):
+        location = source["res_hdr"].get("location", "")
+        follow_method = source["method"] if source["status"] in (307, 308) else "GET"
+        if (read_redirect(source) and parse_qsl(urlsplit(source["url"]).query) and
+                (source["run"], source["capture_pass"]) == (dest["run"], dest["capture_pass"]) and
+                source["host"] == dest["host"] and dest["method"] == follow_method and 200 <= (dest["status"] or 0) < 300 and
+                not any(d["from_call"] == i and d["from_response_path"].startswith("location.")
+                        for d in dest["depends_on"]) and file_response(dest)):
+            try:
+                target = urlsplit(urljoin(source["url"], U._unescape(location)))._replace(fragment="")
+            except ValueError:
+                continue
+            if target == urlsplit(dest["url"])._replace(fragment=""):
+                source["download_redirect_to"] = i + 1
+                dest["download_redirect_from"] = i
+
+
 def echoes_query(text, values):
     return any(v and re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text) for v in values)
 
 
 def form_state_only(c, consumed):
     evidence = c["html_evidence"]
-    if not evidence.get("has_form") or evidence["task_result"] or evidence["tables"] or evidence["lists"]:
+    if (not evidence.get("has_form") or evidence["task_result"] or evidence["tables"] or evidence["lists"]
+            or evidence["payload_matches_task"]):
         return False
     query_values = [v for _, v in parse_qsl(urlsplit(c["url"]).query)]
     controls = U.parse_controls(c["res_text"])
@@ -613,6 +639,8 @@ def baseline(c, business_actions):
         role, verb = "noise", "none"
     elif re.search(r"login|logout|signin|signout|auth|session|token|ingreso|salir", path) or c["sends_secret"]:
         role, verb = "auth", "auth"
+    elif "download_redirect_to" in c:
+        role, verb = "business_read", "read"
     elif read_redirect(c) or c.get("form_state_only"):
         role, verb = "form_page", "read"
     elif m == "DELETE":
@@ -632,8 +660,7 @@ def baseline(c, business_actions):
         role, verb = "business_read", "read"   # filters/navigation, not writes
     elif m == "POST":
         role, verb = "business_write", "create"
-    elif c["res_json"] is not None or "attachment" in c["res_hdr"].get("content-disposition", "") or \
-            re.search(r"pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream", c["res_mime"]):
+    elif c["res_json"] is not None or file_response(c):
         role, verb = "business_read", "read"
     elif c.get("html_evidence", {}).get("task_result"):
         role, verb = "business_read", "read"
@@ -976,6 +1003,7 @@ def main():
         c["prev"] = f"{calls[i-1]['method']} {calls[i-1]['path']}" if i and calls[i-1]["run"] == c["run"] else None
         c["next"] = f"{calls[i+1]['method']} {calls[i+1]['path']}" if i + 1 < len(calls) and calls[i+1]["run"] == c["run"] else None
     find_dependencies(calls)
+    mark_download_redirects(calls)
 
     state_providers = defaultdict(set)
     for c in calls:
@@ -1253,14 +1281,20 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
     for i, c in enumerate(calls):
         if not c["critical"] or i in login_ids or c["decision"]["role"] == "auth":
             continue
+        redirect_from = c.get("download_redirect_from")
+        if instances and redirect_from is not None and instances[-1]["ids"][-1] == redirect_from:
+            continue
         named_by = "business_action" if c["decision"]["business_action"] else ("ui" if c["ui_action"] else "request")
         name = c["decision"]["business_action"] or c["ui_action"] or f"{c['decision']['verb']} {c['path']}"
         first = calls[instances[-1]["ids"][0]] if instances else None
         # the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
         # another) is a new occurrence of the action, not one more step of it
-        repeat = first is not None and c["ui_event"] is not None and c["ui_event"] != first["ui_event"] and sig(c) == sig(first)
+        different_event = first is not None and c["ui_event"] is not None and c["ui_event"] != first["ui_event"]
         previous_ids = instances[-1]["ids"] if instances else []
         previous = calls[previous_ids[-1]] if previous_ids else None
+        repeat = different_event and (sig(c) == sig(first) or (
+            c["decision"]["role"] == first["decision"]["role"] == "business_write" and
+            sig(c)[:-1] == sig(first)[:-1] and not any(d["from_call"] in previous_ids for d in c["depends_on"])))
         separate = (previous is not None and preparation(previous) != preparation(c) and
                     not any(d["from_call"] in previous_ids for d in c["depends_on"]))
         if not instances or instances[-1]["action"] != name or repeat or separate or c.get("route_sibling") or (previous and previous.get("route_sibling")):
@@ -1335,7 +1369,7 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
                 "verb": c["decision"]["verb"], "role": c["decision"]["role"], "p_critical": round(c["decision"]["critical"], 3),
                 "decided_by": c["decision"]["source"], "critical_reason": c.get("critical_reason"),
                 "body": redact(c["req_body"]), "ui_trigger": c["ui_action"],
-                "status": c["status"], "response": response_evidence(c, fields_),
+                "status": c["status"], "response": response_evidence(calls[c.get("download_redirect_to", i)], fields_),
                 "fields": fields_,
                 "depends_on": [{"field": d["field"], "from_har_index": calls[d["from_call"]]["idx"], "response_path": d["from_response_path"],
                                 "in_operation": d["from_call"] in op_ids} for d in c["depends_on"]],

@@ -8,6 +8,68 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def map_fixture(self, requests, task="", actions=()):
+        import json, subprocess, sys
+        from pathlib import Path
+
+        entries = []
+        for i, (method, url, post, status, mime, text, headers, event) in enumerate(requests):
+            request = {"method": method, "url": "https://example.com" + url, "headers": []}
+            if post:
+                request["postData"] = {"mimeType": post[0], "text": post[1]}
+            entry = {"startedDateTime": f"2026-01-01T00:00:0{i}.000Z", "request": request,
+                     "response": {"status": status, "headers": [{"name": k, "value": v} for k, v in headers.items()],
+                                  "content": {"mimeType": mime, "text": text}}}
+            if event is not None:
+                entry["_dadiAction"] = event
+            entries.append(entry)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "network.har").write_text(json.dumps({"log": {"entries": entries}}))
+            (work / "actions.jsonl").write_text("\n".join(json.dumps(a) for a in actions))
+            subprocess.run([sys.executable, mapper.__file__, directory, "--task", task, "--decider", "rules",
+                            "--quiet", "--registry", str(work / "registry.json")], check=True, capture_output=True)
+            replay = work / "replay.json"
+            return (json.loads(replay.read_text()) if replay.is_file() else None,
+                    json.loads((work / "decisions_per_request.json").read_text()))
+
+    def test_same_write_repeated_in_a_new_ui_event_keeps_one_step_per_encoding(self):
+        encodings = [("application/x-www-form-urlencoded", "name=sample"), ("application/json", '{"name":"sample"}')]
+        requests = [("POST", "/records", post, 200, "application/json", '{"saved":true}', {}, i)
+                    for i, post in enumerate(encodings)]
+        events = [{"i": i, "t": 1767225600000 + i * 1000, "kind": "submit", "el": {"tag": "form"}}
+                  for i in range(2)]
+        replay, _ = self.map_fixture(requests, actions=events)
+        writes = [op for op in replay["operations"].values() if op["steps"]]
+        self.assertEqual([[step["content_type"] for step in op["steps"]] for op in writes],
+                         [[mime] for mime, _ in encodings])
+
+    def test_parameterized_redirect_keeps_the_input_to_a_captured_download(self):
+        requests = [
+            ("GET", "/download?report=annual", None, 302, "text/html", "", {"Location": "/artifact/opaque"}, 0),
+            ("GET", "/artifact/opaque", None, 200, "application/pdf", "", {}, 1),
+        ]
+        events = [{"i": i, "t": 1767225600000 + i * 1000, "kind": "click", "el": {"tag": "a", "text": text}}
+                  for i, text in enumerate(("Download", "Open file"))]
+        replay, decisions = self.map_fixture(requests, actions=events)
+        self.assertEqual((decisions[0]["role"], decisions[0]["critical"]), ("business_read", True))
+        op, = (op for op in replay["operations"].values() if op["steps"])
+        self.assertIn("report", op["inputs"])
+        step, = op["steps"]
+        self.assertEqual((step["har_index"], step["response"]["mime"]), (0, "application/pdf"))
+
+    def test_lookup_text_is_a_result_even_when_autocomplete_consumes_hidden_state(self):
+        form = '<form><input name="search"><input type="hidden" name="csrf" value="nonce123">'
+        requests = [
+            ("GET", "/lookup?id=89", None, 200, "text/html", form + "<p>Account balance is 42.</p></form>", {}, None),
+            ("POST", "/lookup", ("application/x-www-form-urlencoded",
+             "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample"),
+             200, "application/xml", "<partial-response/>", {}, None),
+        ]
+        _, decisions = self.map_fixture(requests, "Check account balance")
+        self.assertEqual((decisions[1]["role"], decisions[1]["critical"]), ("ui_support", False))
+        self.assertEqual((decisions[0]["role"], decisions[0]["critical"]), ("business_read", True))
+
     def test_read_redirect_is_setup_even_when_it_has_a_query(self):
         call = dict(method="GET", url="https://example.com/records?view=ready", status=302,
                     res_hdr={"location": "/records?view=current"}, polling=False,
