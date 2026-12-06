@@ -281,8 +281,9 @@ export function build(mapping: any, replay: any) {
     }
     if (act.variant_of) {
       const main = (mapping.actions || {})[act.variant_of] || {};
-      gaps.push(`labeled with the same business action as ${main.action_id || act.variant_of} ("${act.variant_of}") but reaches routes ` +
-        "that action does not carry: kept apart so no critical route is lost; confirm whether it is its own business action or another way to do that one");
+      gaps.push(`labeled with the same business action as ${main.action_id || act.variant_of} ("${act.variant_of}") ` +
+        "but uses a route or write request shape that action does not carry: " +
+        "confirm whether it is its own business action or another way to do that one");
     }
     actionsOut.push({
       action_id: aid, revision: act.revision ?? null, status: gaps.length ? "partial" : "complete", gaps,
