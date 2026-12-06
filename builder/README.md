@@ -2,7 +2,7 @@
 
 Run the commands below from `builder/`. The mapping team owns the repository’s sibling `mapping/` module. The demo uses synthetic handoffs in `fixtures/application/`.
 
-Requires Node 22.13+ and Chrome or Chromium. Set `CHROME_PATH` if Chrome is outside the supported default locations. Run `npm ci` and `npm test`. Run `npm start` for a local interactive application portal and a verified HTTP/MCP catalog. It prints their loopback URLs. Select Save or Submit in the portal to see the state and receipt count.
+Requires Node 22.13+ and Chrome or Chromium. Set `CHROME_PATH` if Chrome is outside the supported default locations. Run `npm ci`, `npm install --prefix ../mapping`, `npm run setup --prefix ../mapping`, and `npm test`; the URL-to-catalog test also uses Python 3. Run `npm start` for a local interactive application portal and a verified HTTP/MCP catalog. It prints their loopback URLs. Select Save or Submit in the portal to see the state and receipt count.
 
 For the live designer, supply `OPENAI_API_KEY` through the environment and run `npm run test:live`. This exercises four independent model decisions with the Mastra Agent, OpenAI Responses, `gpt-6.2-sol`, low reasoning effort, no tools and structured output. Only synthetic handoff data goes to OpenAI. Use `npm start -- --live` for a running catalog built with the live model. The default demo and CI test use a deterministic designer and need no API key.
 
@@ -24,17 +24,27 @@ flowchart LR
 
 ```js
 import { buildCatalogRevisions } from './src/build/catalog-build.mjs';
-import { createCompiledCatalog } from './src/catalog/catalog.mjs';
+import { createVerifiedCatalog } from './src/catalog/catalog.mjs';
 import { liveDesigner } from './src/build/agent.mjs';
 
 const decisions = await buildCatalogRevisions(keys, {
   loadMapping, sourceSnapshot, reviewEvidence, loadReference, designer: liveDesigner()
 }, {concurrency: 4});
-const entries = decisions.flatMap(result => result.entry ? [result.entry] : []);
-const server = await createCompiledCatalog(portalOrigin, entries, {context});
+const server = await createVerifiedCatalog(portalOrigin, decisions, {context});
 ```
 
 One batch builds one portal. Each exact key has `portalRef`, `actionId` and `revision`. Mapping supplies the intent, request reference, source evidence and request recipe. The custodian retains `evidenceSnapshot(packet)` at ingestion and returns it by key. `reviewEvidence(packet)` checks cited facts against the independent registry. The model sees the cleaned packet and proposes the public name and description or a clarification. The compiler owns execution. Reference cases stay outside the model context.
+
+### Building from a DADI handoff
+
+`mapping/dadi map` automatically reviews the saved handoff and replay. To review again with evidence, use `node build-handoff.mjs <run-dir> <owners-module.mjs> [serve]` from `builder/`, or pass `--build-owners <owners-module.mjs> [--serve-catalog]` to the mapper. The local, trusted ES module exports:
+
+- `loadProjection(key)`: reviewed, top-level terminal JSON response fields and their primitive types (e.g. `{status:'string'}`).
+- `sourceSnapshot(key)`: the independently retained `evidenceSnapshot(handoffPacket(handoff, replay, action, projection))` computed at trusted source ingestion. The adapter exports `handoffPacket` from `src/build/handoff-build.mjs`.
+- `reviewEvidence(packet)` and `loadReference(key)`: independent review and expected results plus effect/readback, exercised on fresh loopback sandboxes. The capture is not an independent reference.
+- `designer(packet)`: a reviewed descriptor or a clarification request.
+
+The adapter compiles same-origin GET/POST recipes with primitive JSON result fields. Unsupported session, extraction or result-selection requirements produce questions rather than substituting captured values. The report `builder-review.json` is review output, not an executable catalog; `serve` registers only entries accepted in the current build on both HTTP and MCP.
 
 A version 1 request declares the public fields and their wire bindings. For example, a lookup preserving a string identifier can use this recipe.
 
@@ -56,6 +66,10 @@ A version 1 request declares the public fields and their wire bindings. For exam
 Steps use static paths on the trusted origin. GET takes query parameters. POST also accepts a body with form encoding by default or `"encoding":"json"`. Values come from a declared input, a primitive literal, a selected trusted context field or a previous step's declared output. Public inputs and outputs support strings, finite numbers and booleans. Supply only nonsecret per-connection business values through `context`; the recipe can select these values. The executor validates required response fields and refuses redirects. A write with an uncertain outcome returns `outcome_unknown` and gets no automatic replay.
 
 The verifier supplies `loadReference(key) → { ...key, effect, cases, open }` and explicitly declares a `read` or `write` effect. Each case provides `args`, `expected` and `observation: { path, before, after }`. The observation should cover the target and neighboring records. Parameterized actions require distinct case inputs. `open()` provisions a fresh isolated loopback portal for each invocation and returns `{url, context, close}`. The builder compares the returned object and the observed state through each transport. A verification receipt pins the mapped packet and reference cases by digest.
+
+For a parameterized read, the reference owner must provide two cases per public input (cases may be reused): only that input changes, both results match the declared projection, and their content differs. The builder then replays both through HTTP and MCP in fresh loopback sandboxes. A binding without this evidence holds the entire revision as insufficient evidence; it is not silently fixed to the captured value. This adds no write probes and does not replay against public sites. Capture samples can help select scenarios but do not replace independent expectations.
+
+For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators. HTML responses and unsupported sessions still require a compatible projection and recipe.
 
 | Decision | Outcome |
 | --- | --- |

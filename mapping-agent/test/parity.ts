@@ -20,7 +20,14 @@ const CASES = [
   { name: "portal_php", files: [[join(REPO, "connector", "catalog", "portal_php", "network.har"), "network.har"],
     [join(REPO, "connector", "catalog", "portal_php", "forms.json"), "forms.json"]] },
   { name: "literal-pages", files: [], task: "Consult the supervised institution directory" },
-] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string }[];
+  { name: "sibling-routes", files: [], task: "Read rate records", actions: "Read rate records" },
+  { name: "acronym-focus", files: [], task: "Consult values without entering personal data", actions: "consult annual XY table" },
+  { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
+  { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
+  { name: "mapper-regressions", files: [], task: "Check account balance" },
+  { name: "selection-trigger", files: ["network.har", "actions.jsonl"].map(f =>
+    [join(M, "eval", "captures", "pensiones_filters", f), f]), task: readFileSync(join(M, "eval", "captures", "pensiones_filters", "task.md"), "utf8") },
+] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
 
 function diff(a: any, b: any, path = "", out: string[] = [], limit = 12): string[] {
@@ -59,6 +66,12 @@ function writeLiteralPages(dir: string) {
     ["/records/company-5678.html", page("Institution record", table)],
     ["/article-5678.html", page("Partners", "<p>Our community.</p>")],
     ["/layout.css", "body { color: red }"],
+    ["/fees", page("Supervised institution directory", "<h1>Supervised institution directory</h1><table><tr><th>Fee</th><th>Amount</th></tr><tr><td>Filing</td><td>30</td></tr></table>")],
+    ["/downloads", page("Site", '<h2>Institution documents</h2><ul><li><a href="/a.pdf">Notice A</a></li><li><a href="/b.pdf">Notice B</a></li></ul>')],
+    ["/institutions/filter", page("Site", '<h2>Filter institutions</h2><ul><li>Choose an institution</li><li>Pick a date</li></ul><form><input name="q"></form>')],
+    ["/news", page("Site", "<h2>Supervised institutions</h2><ul><li>New rules for an institution.</li><li>The rest of the proposal.</li></ul>")],
+    ["/info", page("Site", "<h2>Personal data</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
+    ["/annual-report", page("Site", "<h2>XY</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
   ];
   const entries = paths.map(([path, text], i) => ({
     startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
@@ -75,21 +88,115 @@ function writeLiteralPages(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), actions.map((a) => JSON.stringify(a)).join("\n"));
 }
 
+// one business label over two routes: the less frequent route must stay in the catalog as its own (partial) action
+function writeSharedLabel(dir: string) {
+  const table = (h: string) => `<table><tr><th>${h}</th><th>Date</th></tr><tr><td>Example</td><td>2026-01-01</td></tr></table>`;
+  const page = (title: string, body: string) => `<!doctype html><title>${title}</title><main><h1>${title}</h1>${body}</main>`;
+  const paths = [
+    ["/regulations/search.php?type=law", page("Regulations", table("Regulation"))],
+    ["/records/view.php?id=7", page("Record", table("Field"))],
+    ["/regulations/search.php?type=decree", page("Regulations", table("Regulation"))],
+    ["/records/view.php?id=9", page("Record", table("Field"))],
+    ["/regulations/resolutions.php?year=2025", page("Resolutions", table("Resolution"))],
+  ];
+  const entries = paths.map(([path, text], i) => ({
+    startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), _resourceType: "document", _dadiPass: "pass1", _dadiAction: 0,
+    request: { method: "GET", url: "https://portal.example.com" + path, headers: [] },
+    response: { status: 200, headers: [], content: { mimeType: "text/html", text } },
+  }));
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), JSON.stringify({ i: 0, t: Date.UTC(2026, 0, 1), pass: "pass1", kind: "start", page: "https://portal.example.com/" }));
+}
+
+function writeSiblingRoutes(dir: string) {
+  const pages = [
+    ["/rates/rate2025.html", "Annual rate", "42"],
+    ["/rates/rate2026.html", "Annual rate", "43"],
+    ["/rates/rate2027.html", "Other schema", "44"],
+    ["/archive/rate2028.html", "Annual rate", "45"],
+    ["/article-1234.html", "Annual rate", "46"],
+  ];
+  const site = "https://example.com";
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries: pages.map(([path, header, value], i) => ({
+    _resourceType: "document", startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    request: { method: "GET", url: site + path, headers: [] },
+    response: { status: 200, headers: [], content: { mimeType: "text/html",
+      text: `<h1>Rate records</h1><table><tr><th>Period</th><th>${header}</th></tr><tr><td>January</td><td>${value}</td></tr></table>` } },
+  })) } }));
+}
+
+function writeFilterResult(dir: string) {
+  const start = Date.UTC(2026, 0, 5);
+  const site = "https://portal.example.com";
+  const table = '<table><tr><th>Name</th><th>Rate</th></tr><tr><td>Sample</td><td>10</td></tr>' +
+    '<tr><td><table><tr><td><input name="download"></td></tr></table></td></tr></table>';
+  const documents = '<a href="/a.pdf">Document A</a><a href="/b.pdf">Document B</a>';
+  const rows = [
+    { method: "POST", url: site + "/rate", body: "period=recent", text: table },
+    { method: "GET", url: site + "/editions?when=04-01-2026", body: "", text: documents },
+  ];
+  const entries = rows.map((r, i) => ({
+    _resourceType: "document", startedDateTime: new Date(start + 100 + i * 2000).toISOString(),
+    request: { method: r.method, url: r.url, headers: [],
+      ...(r.body ? { postData: { mimeType: "application/x-www-form-urlencoded", text: r.body } } : {}) },
+    response: { status: 200, headers: [], content: { mimeType: "text/html", text: r.text } },
+  }));
+  const actions = [
+    { kind: "start", t: start - 50, page: site + "/" },
+    { kind: "intent", t: start, effect: "read", intent: "filter rates", form_action: site + "/rate", form_method: "POST" },
+    { kind: "intent", t: start + 2000, effect: "read", intent: "filter by calendar date", navigation_action: rows[1].url, page: site + "/editions" },
+  ];
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
+}
+
+function writeMapperRegressions(dir: string) {
+  const site = "https://example.com";
+  const start = Date.parse("2026-01-01T00:00:00Z");
+  const form = "application/x-www-form-urlencoded", json = "application/json";
+  const entries = [
+    { method: "POST", path: "/records", postData: { mimeType: form, text: "name=sample" }, mimeType: json, text: '{"saved":true}' },
+    { method: "POST", path: "/records", postData: { mimeType: json, text: '{"name":"sample"}' }, mimeType: json, text: '{"saved":true}' },
+    { method: "GET", path: "/download?report=annual", mimeType: "text/html", text: "", location: "/artifact/opaque" },
+    { method: "GET", path: "/artifact/opaque", mimeType: "application/pdf", text: "" },
+    { method: "GET", path: "/lookup?id=89", mimeType: "text/html",
+      text: '<form><input name="search"><input type="hidden" name="csrf" value="nonce123"><p>Account balance is 42.</p></form>' },
+    { method: "POST", path: "/lookup", postData: { mimeType: form,
+      text: "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample" },
+      mimeType: "application/xml", text: "<partial-response/>" },
+  ].map((r, i) => ({
+    _dadiAction: i, startedDateTime: new Date(start + i * 1000).toISOString(),
+    request: { method: r.method, url: site + r.path, headers: [], ...(r.postData ? { postData: r.postData } : {}) },
+    response: { status: r.location ? 302 : 200, headers: r.location ? [{ name: "Location", value: r.location }] : [],
+      content: { mimeType: r.mimeType, text: r.text } },
+  }));
+  const actions = ["Save", "Save", "Download", "Open file", "Lookup", "Suggest"].map((text, i) => ({
+    i, t: start + i * 1000, kind: i < 2 ? "submit" : "click", el: { tag: i < 2 ? "form" : "a", text },
+  }));
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
   const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
-  const actions = c.taskFile ? lastLine(c.taskFile) : undefined;
+  const actions = c.taskFile ? lastLine(c.taskFile) : c.actions;
   for (const impl of ["py", "ts"]) {
     const dir = join(base, impl, c.name);
     mkdirSync(dir, { recursive: true });
     for (const [src, dst] of c.files) copyFileSync(src, join(dir, dst));
-    if (c.name === "literal-pages") writeLiteralPages(dir);
+    if (c.name === "literal-pages" || c.name === "acronym-focus") writeLiteralPages(dir);
+    if (c.name === "shared-label") writeSharedLabel(dir);
+    if (c.name === "filter-result") writeFilterResult(dir);
+    if (c.name === "sibling-routes") writeSiblingRoutes(dir);
+    if (c.name === "mapper-regressions") writeMapperRegressions(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
       if (c.site) args.push("--site", c.site);
       if (c.taskFile) args.push("--task-file", c.taskFile, "--actions", actions!);
       else if (task) args.push("--task", task);
+      if (!c.taskFile && actions) args.push("--actions", actions);
       const p = spawnSync("python3", args, { encoding: "utf8", env: { ...process.env, OPENAI_API_KEY: "", OPENROUTER_API_KEY: "" } });
       if (p.status !== 0) { console.log(`${c.name}: python mapper failed\n${p.stderr.slice(-800)}`); failures++; }
     } else {
@@ -103,12 +210,78 @@ for (const c of CASES) {
       assert.deepEqual(a.map((r: any) => [r.path_template ?? "", r.critical, r.role]), [
         ["/article-1234.html", false, "form_page"],
         ["/entidad.php", true, "business_read"],
-        ["/records/{id}", true, "business_read"],
-        ["/records/{id}", true, "business_read"],
+        ["/records/company-1234.html", true, "business_read"],
+        ["/records/company-5678.html", true, "business_read"],
         ["/article-5678.html", false, "form_page"],
         ["", false, "filtered"],
+        ["/fees", false, "form_page"],
+        ["/downloads", true, "business_read"],
+        ["/institutions/filter", false, "form_page"],
+        ["/news", false, "form_page"],
+        ["/info", false, "form_page"],
+        ["/annual-report", false, "form_page"],
       ]);
       assert.equal(a[5].reason, "static");
+    }
+    if (c.name === "sibling-routes" && f === "decisions_per_request.json")
+      assert.deepEqual(a.map((r: any) => r.path_template), [
+        "/rates/rate{route_value}.html", "/rates/rate{route_value}.html", "/rates/rate2027.html",
+        "/archive/rate2028.html", "/article-1234.html",
+      ]);
+    if (c.name === "sibling-routes" && f === "replay.json") {
+      const operation: any = Object.values(a.operations).find((op: any) => op.inputs.route_value);
+      assert.deepEqual(operation.inputs.route_value.values, ["2025", "2026"]);
+      assert.equal(operation.steps.filter((s: any) => s.fields["path.2"]).length, 1);
+    }
+    if (c.name === "acronym-focus" && f === "decisions_per_request.json") {
+      assert.deepEqual(a.slice(-2).map((r: any) => [r.path_template, r.critical]), [
+        ["/info", false],
+        ["/annual-report", true],
+      ]);
+    }
+    if (c.name === "shared-label" && f === "handoff.json") {
+      assert.deepEqual(a.actions.map((x: any) => [x.meaning.name, x.status, x.requests.map((r: any) => r.url)]), [
+        ["search regulations", "complete", ["https://portal.example.com/regulations/search.php"]],
+        ["search regulations (resolutions.php)", "partial", ["https://portal.example.com/regulations/resolutions.php"]],
+        ["view record", "complete", ["https://portal.example.com/records/view.php"]],
+      ]);
+      assert.match(a.actions[1].gaps[0], /same business action as act_\d+ \("search regulations"\)/);
+    }
+    if (c.name === "filter-result" && f === "decisions_per_request.json") {
+      assert.deepEqual(a.map((r: any) => [r.critical, r.verb]), [[true, "read"], [true, "read"]]);
+    }
+    if (c.name === "filter-result" && f === "handoff.json") {
+      assert.ok(a.actions.some((action: any) => action.bindings.some(
+        (binding: any) => binding.source === "caller" && binding.target.endsWith(".query.when")
+      )));
+    }
+    if (c.name === "mapper-regressions" && f === "replay.json") {
+      for (const replay of [a, b]) {
+        const operations: any[] = Object.values(replay.operations);
+        assert.deepEqual(operations.filter(op => op.steps.length).map(op => op.steps.map((s: any) => s.har_index)),
+          [[0], [1], [2], [4]]);
+        const download = operations.find(op => op.steps[0]?.har_index === 2);
+        assert.ok(download.inputs.report);
+        assert.equal(download.steps[0].response.mime, "application/pdf");
+      }
+    }
+    if (c.name === "selection-trigger" && f === "decisions_per_request.json") {
+      for (const rows of [a, b]) {
+        assert.deepEqual([0, 20, 40, 60].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
+          [["form_page", "read", false], ["business_read", "read", true],
+            ["form_page", "read", false], ["business_read", "read", true]]);
+      }
+    }
+    if (c.name === "selection-trigger" && f === "handoff.json") {
+      for (const handoff of [a, b]) {
+        const requests = handoff.actions.flatMap((action: any) => action.requests).filter((r: any) => r.har_index != null);
+        assert.deepEqual(requests.map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
+          [[20, 6, "submit_control", "Buscar"], [60, 14, "submit_control", "Buscar"]]);
+      }
+    }
+    if (f === "decisions_per_request.json" && (c.name === "operator" || c.name === "admissions")) {
+      const index = c.name === "operator" ? 19 : 15;
+      for (const rows of [a, b]) assert.deepEqual([rows[index].role, rows[index].critical], ["ui_support", false]);
     }
     if (f === "mapping.json") { delete a.registry; delete b.registry; }
     const ds = diff(a, b);

@@ -125,7 +125,6 @@ _PHONE = re.compile(r"^\+\d{7,15}$")
 _API_WORD = re.compile(r"^(api|apis|rest|version|versions|v)$", re.I)
 _RUT = re.compile(r"^\d{1,2}\.?\d{3}\.?\d{3}-[\dkK]$")  # not in har2sdk: Chilean RUT/RUN
 _FILENAME = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,9}$")
-_FILE_VARIANT = re.compile(r"^(.+?[-_])([0-9]+|[a-f0-9]{12,})(\.[A-Za-z][A-Za-z0-9]{0,9})$", re.I)
 
 
 def looks_like_words(seg):
@@ -167,25 +166,6 @@ def template_path(path):
         out.append("{id}" if s and is_value_segment(s, prev) else s)
         prev = s or prev
     return "/".join(out) or "/"
-
-
-def observed_path_templates(observations):
-    """Match sibling filenames with the same numbered shape and page title, when a title is present."""
-    templates, groups = {}, {}
-    for scope, path, title in observations:
-        key = (scope, path)
-        templates.setdefault(key, template_path(path).split("/"))
-        for i, segment in enumerate(path.split("/")):
-            m = _FILE_VARIANT.fullmatch(segment)
-            if m:
-                prefix, _, ext = m.groups()
-                shape = (*templates[key][:i], prefix + "{id}" + ext, *templates[key][i + 1:])
-                groups.setdefault((scope, title, i, shape), set()).add(key)
-    for (_, _, i, _), keys in groups.items():
-        if len({path.split("/")[i] for _, path in keys}) >= 2:
-            for key in keys:
-                templates[key][i] = "{id}"
-    return {key: "/".join(segments) for key, segments in templates.items()}
 
 
 # ---------------------------------------------------------------- secrets

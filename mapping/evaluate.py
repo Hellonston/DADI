@@ -1,9 +1,53 @@
 #!/usr/bin/env python3
 """Compares decisions_per_request.json (mapper.py output) with labels.json (ground truth).
-Usage: python3 evaluate.py capture_dir/decisions_per_request.json dataset/labels.json
-Requests the mapper dropped in the deterministic filter count as 'not critical'."""
-import json, sys
-pred = {r["index"]: r for r in json.load(open(sys.argv[1]))}
+Usage: python3 evaluate.py capture_dir/decisions_per_request.json [dataset/labels.json]
+Requests the mapper dropped in the deterministic filter count as 'not critical'.
+With mapping.json next to the decisions, it also reports catalog coverage: every critical route (method-agnostic path
+template) must reach an action of the catalog; a critical route no action carries is LOST. Works without labels."""
+import json, os, re, sys
+from urllib.parse import urlsplit
+
+
+def catalog_routes(mapping):
+    """Path templates the catalog's actions carry, plus the redirects their steps follow (the runner does those GETs)."""
+    paths, redirects = set(), set()
+    for act in (mapping.get("actions") or {}).values():
+        for st in act.get("steps") or []:
+            paths.add(st.get("path_template"))
+            loc = (st.get("response") or {}).get("location")
+            if loc:
+                redirects.add(urlsplit(loc).path)
+    return paths, redirects
+
+
+def covered(path, routes):
+    paths, redirects = routes
+    pattern = re.compile("^" + re.sub(r"\\\{[^/]*?\\\}", "[^/]+", re.escape(path)) + "$")
+    return path in paths or any(pattern.match(r) for r in redirects)
+
+
+def coverage(pred_rows, mapping, gold_rows=None):
+    routes = catalog_routes(mapping)
+    crit = [r for r in pred_rows if r.get("critical") and r.get("role") != "auth" and r.get("path_template")]
+    lost = {}
+    for r in crit:
+        if not covered(r["path_template"], routes):
+            lost.setdefault(r["path_template"], []).append(r)
+    total = {r["path_template"] for r in crit}
+    print(f"catalog coverage {len(total) - len(lost)}/{len(total)} critical routes reach an action")
+    for path, rs in lost.items():
+        print(f"- LOST ROUTE: {path} ({len(rs)} critical request(s), business_action={rs[0].get('business_action')})")
+    return len(total), len(lost)
+
+
+pred_rows = json.load(open(sys.argv[1]))
+pred = {r["index"]: r for r in pred_rows}
+mapping_file = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "mapping.json")
+if len(sys.argv) < 3:
+    if not os.path.exists(mapping_file):
+        sys.exit("usage: evaluate.py decisions_per_request.json [labels.json] (without labels, mapping.json must be next to it)")
+    coverage(pred_rows, json.load(open(mapping_file)))
+    sys.exit(0)
 gold_file = json.load(open(sys.argv[2]))
 gold = gold_file.get("labels") or gold_file.get("etiquetas")
 tp = fp = fn = tn = 0
@@ -37,3 +81,5 @@ for kind, g, p in errors:
     print(f"- {kind}: #{g['index']} {g.get('method', '')} {g.get('url', '')[-55:]} | real={g.get('role')}/{g.get('business_action')} pred={p['role']}")
 for field, g, guess in field_errors:
     print(f"- {field.upper()} MISMATCH: #{g['index']} | real={g[field]} pred={guess}")
+if os.path.exists(mapping_file):
+    coverage(pred_rows, json.load(open(mapping_file)))

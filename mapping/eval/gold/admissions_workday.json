@@ -2,6 +2,52 @@
   "har": "mapping/dataset2/admissions_workday.har",
   "task_file": "mapping/dataset2/task_admissions.md",
   "request_set_sha256": "c7cb54f3b81509e048186216bdd2a8a8d56701602104e24082bf350fdbf4695a",
+  "portal": "admissions",
+  "split": "dev",
+  "workflow_steps": {
+    "GET /agenda/login.xhtml @07c1d4bcdada699f #1": {
+      "kind": "auth",
+      "note": "Login form."
+    },
+    "POST /agenda/j_security_check @ddacd32ecbb4d749 #1": {
+      "kind": "auth",
+      "note": "Credential submission establishes the session."
+    },
+    "GET /agenda/inicio.xhtml @07c1d4bcdada699f #1": {
+      "kind": "redirect",
+      "note": "Destination after login."
+    },
+    "GET /agenda/pacientes/buscar.xhtml @07c1d4bcdada699f #1": {
+      "kind": "viewstate",
+      "note": "Patient search form supplies JSF ViewState."
+    },
+    "GET /agenda/agenda/reservar.xhtml @07c1d4bcdada699f #1": {
+      "kind": "viewstate",
+      "note": "Appointment form supplies JSF ViewState."
+    },
+    "GET /caja/boleta.php @3d77cf8e2f89a9a3 #1": {
+      "kind": "csrf",
+      "note": "Receipt form supplies the CSRF token used by the issue-receipt POST."
+    },
+    "GET /agenda/pacientes/nuevo.xhtml @07c1d4bcdada699f #1": {
+      "kind": "viewstate",
+      "note": "New-patient form supplies JSF ViewState."
+    },
+    "GET /agenda/logout.xhtml @07c1d4bcdada699f #1": {
+      "kind": "auth",
+      "note": "Ends the authenticated session."
+    },
+    "GET /agenda/login.xhtml @e4aad38b0aed8fdb #1": {
+      "kind": "redirect",
+      "note": "Login page reached after logout."
+    }
+  },
+  "hard_negatives": {
+    "GET /agenda/rest/menu @f31fef53e22247f6 #1": {
+      "kind": "ui_support",
+      "note": "Background UI support, not a requested business result."
+    }
+  },
   "actions": {
     "POST /agenda/pacientes/buscar.xhtml @3098c25199fe22ec #1": {
       "verb": "read",

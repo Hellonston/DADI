@@ -1,0 +1,6 @@
+{"kind":"start","t":1796553017606,"page":"https://www.diariooficial.interior.gob.cl/edicionelectronica/index.php","i":0,"pass":"setup"}
+{"kind":"navigate","t":1796553018888,"page":"https://www.diariooficial.interior.gob.cl/edicionelectronica/index.php","i":1,"pass":"setup"}
+{"kind":"pass","t":1796553022003,"intent":"pass1","i":2,"pass":"pass1"}
+{"kind":"click","t":1796553022043,"page":"https://www.diariooficial.interior.gob.cl/edicionelectronica/index.php","el":{"tag":"a","type":null,"text":"Ediciones Anteriores","name":null,"id":"datep","field_label":null,"placeholder":null,"form":null},"i":3,"pass":"pass1"}
+{"kind":"click","t":1796553022111,"page":"https://www.diariooficial.interior.gob.cl/edicionelectronica/index.php","el":{"tag":"a","type":null,"text":"1","name":null,"id":null,"field_label":null,"placeholder":null,"form":null},"i":4,"pass":"pass1"}
+{"kind":"navigate","t":1796553024105,"page":"https://www.diariooficial.interior.gob.cl/edicionelectronica/index.php?date=01-12-2026&edition=44613","i":5,"pass":"pass1"}

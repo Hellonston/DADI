@@ -22,8 +22,11 @@ Options: `--decider auto|openai|jev|rules` (default `auto`: OpenAI if `OPENAI_AP
 
 What `explore.js` does (generic, it knows nothing about the site):
 - With `DADI_USER`/`DADI_PASS`, it finds the form with a password field and logs in.
-- It walks the site's links with a priority queue, up to `--max-pages`: pages with forms, tables or data words, and pages that match the `--task` words, go first; institutional pages (about us, news, careers, legal) go last. It never opens logout, delete, remove or void links, language switches (`update_language`, `?languageId=`, `/en/` links), and never downloads files.
-- On each page it lists the forms. Forms with nothing to type or pick (no visible fields, `action="#"`) are not actions and are skipped. It submits with test data only the safe ones (GET, search, query, calculate, convert). The ones that write stay in `forms.json` as detected actions, not submitted.
+- It walks the site's links in one tab, up to `--max-pages`, prioritizing contextual links that match the current objective and are close to the entry page over institutional or global navigation. It skips destructive links, language switches and downloads, and stops on a detected CAPTCHA or a site HTTP 403/429.
+- To explore multiple objectives, use a bulleted or comma-separated `Objectives`/`Objetivos` or `Business actions`/`Acciones de negocio` list in `--task-file`, or pass comma-separated `--actions` explicitly. The landing page is shared; then objectives take turns selecting links and safe forms by keyword. Each gets a share of the remaining pages, steps and time, and unused budget is pooled. Without a list, the task remains a single objective.
+- `--max-steps=N` counts page loads, return navigations and form attempts; `--max-seconds=N` budgets browsing time (not browser setup, optional login or artifact processing). Multi-objective runs default to four steps and 30 seconds per allowed page; single-objective runs retain the previous page-only default. A very small budget may not reach every objective.
+- In default mode, it submits only an unambiguous, visible search or filter control whose effective method and destination are allowed. GET alone does not make a form safe. Forms that need personal data, have ambiguous submit controls or write data stay unsubmitted. Use `--allow-writes` only on test sites.
+- In `forms.json`, forms with the same action URL (including query), HTTP method and field signature have one record. `page` remains the first page seen, and `pages` lists every observed page.
 - It records `network.har` and `actions.jsonl` (which page or form it was exploring at each moment) and hands them to `mapper.py`.
 
 Results in `runs/<site>_<time>/`:
@@ -54,11 +57,17 @@ Each entry of `handoff.json` `actions[]` has:
 
 1. **`meaning`**: `name`, `effect` (`read` or `write`), `verb`, `changes_data`, a one-line `summary`, and `named_by` (where the name came from).
 2. **`requests`**: the cleaned HTTP requests in order (`req.1`, `req.2`, ...), each with method, URL template, query keys, content type, body kind, `template` (a JSON pointer into `replay.json`) and `example` (a JSON pointer to the redacted recorded example in `mapping.json`), plus the `har_index`. A page the runner loads first to read fresh hidden state is listed as its own request (`purpose: load_page`).
-3. **`bindings`**: for every value a request needs, `source` and `target`. Sources: `caller` (with `input`, `label`, `type`, `required`, and `accepts` for fixed dropdowns), `portal_session` (cookies, login user/password, tokens from the login), `earlier_response` (with `from: req.N.response` and the rule: form control, JSON path), `fixed_rule` (constants, pressed buttons, cache-busting timestamps). Targets look like `req.2.body.ctl00$cph$txtFolio`, `req.1.query.folio`, `req.1.path.3`, `req.2.header.x-csrf-token`. Example: `{"source": "caller", "input": "folio", "type": "string", "required": true, "target": "req.1.query.folio"}`.
+
+   When the mapper can associate a recorded request with an event, its optional `trigger` appears in the decisions, mapping, and handoff. It contains the capture `run`, `action_index` (the event's `i`, or its zero-based line number for older logs), event `kind`, evidence `source`, and any captured control selector, tag, type, ID, name or label. A recorder link is last-event context, not proof of causality; `submit_control` pairs a form submit with a matching preceding control click. Other associations use a matching destination, referrer or initiator. No field values, initiator URLs or stack traces are exported.
+3. **`bindings`**: for every value a request needs, `source` and `target`. Sources: `caller` (with `input`, `label`, `type`, `required`, and `accepts` for fixed dropdowns), `portal_session` (cookies, login user/password, tokens from the login), `earlier_response` (e.g. a form control or JSON path), `fixed_rule` (constants and pressed buttons), and `runtime_state` (cache-busting timestamps). Targets look like `req.2.body.ctl00$cph$txtFolio`, `req.1.query.folio`, `req.1.path.3`, `req.2.header.x-csrf-token`. Example: `{"source": "caller", "input": "folio", "type": "string", "required": true, "target": "req.1.query.folio"}`.
 4. **`connection`**: a pointer to the site-level `connection`: whose session (the end user's own portal account, opened at runtime with the credential in `DADI_<SITE>_SECRET`; or none for a public site), the login request by reference, the session cookie names (never values), and requirements (browser needed or not, anti-bot service in front, device, account role). Descriptions and references only.
 5. **`outcome_evidence`**: what proves the result. `response`: status, MIME type, templated title, table columns, JSON keys, file name, and which caller inputs the response echoes. For writes also: `receipt` (templated messages such as `Guía N° {folio} anulada.`, the redirect template, JSON keys), `readback` (a read action that shows the record: `by_id` for update/delete, `by_search` or `by_listing` for create), `confirm_from_receipt` (a read action that takes the id the receipt carries), `verifiable_if_response_lost`, and the `basis` for it.
 
-`status` is `complete` or `partial`; a partial action lists the exact `gaps`, for example: the action could not be matched to a business action, a form was seen but never submitted (safe mode), a write's response shows no receipt, or the recorded request failed.
+`fields` groups those bindings into `inputs`, `constants`, and `state` without changing the request templates. Timestamps are `runtime_state`, not constants. A response binding can name `from_action: {action_id, revision}` and the observed extraction path and HAR index instead of asking the caller for an internal field. When the recording cannot establish a runnable result selection, the binding carries an evidence question and the action stays partial.
+
+`status` is `complete` or `partial`; a partial action lists the exact `gaps`, for example: the action could not be matched to a business action, a form was seen but never submitted (safe mode), a write's response shows no receipt, or the recorded request failed. Neither status certifies an API operation.
+
+Install the builder dependencies with `npm ci --prefix ../builder` from `mapping/`. `./dadi map` writes `builder-review.json` for the exact mapped revisions. With no trusted evidence owners configured, it reports questions and serves nothing. To review a saved run without crawling again, see [building from a DADI handoff](../builder/README.md#building-from-a-dadi-handoff).
 
 `mapping.json`, `replay.json`, the integration definition, `dadi-run` and the MCP connector all use the same `action_id` (and carry `revision`). `examples/handoff_webforms.json` is a full example (7 actions of the WebForms test portal, 3 of them writes).
 
@@ -105,7 +114,7 @@ The code only has rules that hold for any site and stack. Everything that depend
 | 2. Compact description | code | Per request: method, URL with generic ids, body with opaque tokens cut, summarized response (JSON, visible text of the HTML/XML), previous and next request, the click that triggered it. |
 | 3. Decision | **decider** | Per request, 4 typed questions: `role`, `critical`, the real `verb` and `business_action` (see Deciders). |
 | 4. Dependencies | code | If a critical request uses a value that came from another response (token, id, ViewState, hidden input, Set-Cookie, Location), that other one becomes critical too. |
-| 5. Catalog | code | Groups consecutive critical steps by action, computes `usage_pct` (times it appears / total), gives each action its `action_id` and `revision` from the registry, and writes the handoff. |
+| 5. Catalog | code | Groups consecutive critical steps by action, computes `usage_pct` (times it appears / total), gives each action its `action_id` and `revision` from the registry, and writes the handoff. When one business label covers sequences that reach different routes, the most frequent sequence is the action and every sequence with a route it does not carry stays as its own action (`<name> (<file>)`, `variant_of` in `mapping.json`, partial in the handoff with the gap to confirm), so no critical route is lost. |
 
 The request state every decider gets has these keys: `request` (`method`, `url`, `query`, `relevant_headers`, `body`), `response` (`status`, `summary`), `triggering_ui_action`, `prev_request`, `next_request`, plus the person's task.
 
@@ -114,6 +123,10 @@ Filenames stay literal unless sibling requests show convincing variation. The ma
 Decider payloads include capture and result structure and identify any consumed fields. Complete, valid model answers are cached locally by a hash of the full payload (including the task, model and questions), provider and cache version. The cache stores answers, not HAR content. Use `--no-decision-cache` to bypass it or `--decision-cache-dir <dir>` to override the default (`${XDG_CACHE_HOME:-~/.cache}/dadi/decisions`). `evaluate.py` also reports exact role and verb accuracy when labels are supplied.
 
 This way a POST to the same URL in ASP.NET WebForms, JSF or PHP is told apart by what it really does, without per-framework rules.
+
+Successful HTML results from an observed read-only filter can stay critical. The explorer records the effective submit target at the click. When a task-matching visible date control leads to a query navigation, it records the browser's actual URL rather than assuming the site's query format.
+
+For independent queryless GETs recognized as the same business read, two sibling routes can promote a segment or numeric/date filename token to a caller input. The matching responses must have the same supported result shape and distinct content. A single filename stays literal; recorded alternatives are evidence for the builder, not a publication receipt.
 
 The baseline (no decider) also knows these universal HTTP facts: a POST that only suggests while typing (`suggest`, `autocomplete`, `typeahead`) is `ui_support`; a POST that searches, filters, queries, calculates, simulates or quotes (by its path or by a body key such as `q`, `query`, `searchText`), and a Liferay resource request (`p_p_lifecycle=2`), are `business_read`, not writes.
 
@@ -125,7 +138,7 @@ node capture.js https://portal.example.cl capture/
 
 python3 mapper.py capture/ --task-file task.md --actions "action 1,action 2,..." [--decider openai|jev|rules]
 python3 mapper.py capture/ ... --dump-decisions bodies.jsonl   # see exactly what is sent to the decider
-python3 evaluate.py capture/decisions_per_request.json labels.json
+python3 evaluate.py capture/decisions_per_request.json labels.json   # labels optional: catalog coverage alone (LOST ROUTE lines)
 python3 handoff.py capture/                                    # rebuild handoff.json from mapping.json + replay.json
 ```
 

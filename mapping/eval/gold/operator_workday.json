@@ -2,6 +2,56 @@
   "har": "mapping/dataset/operator_workday.har",
   "task_file": "mapping/dataset/task_operator.md",
   "request_set_sha256": "ece84cd5fc2be35d73c4e79465c995a977d2deb62fb2b982a21a2cfa68f03cae",
+  "portal": "operator",
+  "split": "dev",
+  "workflow_steps": {
+    "GET /SGT/Login.aspx @e3dd068d87fc8db3 #1": {
+      "kind": "auth",
+      "note": "Login form supplies state for credential submission."
+    },
+    "POST /SGT/Login.aspx @295f04aedaab5347 #1": {
+      "kind": "auth",
+      "note": "Credential submission establishes the session."
+    },
+    "GET /SGT/Inicio.aspx @e3dd068d87fc8db3 #1": {
+      "kind": "redirect",
+      "note": "Destination after login."
+    },
+    "GET /SGT/OT/BuscarOT.aspx @e3dd068d87fc8db3 #1": {
+      "kind": "viewstate",
+      "note": "Order-search form supplies ASP.NET ViewState."
+    },
+    "GET /SGT/Guias/NuevaGuia.aspx @ab80218ef996b20a #1": {
+      "kind": "viewstate",
+      "note": "New-guide form supplies ASP.NET ViewState."
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @bd15a6c8f9ae8cf2 #1": {
+      "kind": "viewstate",
+      "note": "Opening inline edit supplies ViewState for the following item edit."
+    },
+    "GET /SGT/Guias/BuscarGuia.aspx @e3dd068d87fc8db3 #1": {
+      "kind": "viewstate",
+      "note": "Guide-search form supplies ASP.NET ViewState."
+    },
+    "GET /SGT/Reportes/ReporteGuias.aspx @e3dd068d87fc8db3 #1": {
+      "kind": "viewstate",
+      "note": "Report form supplies ASP.NET ViewState."
+    },
+    "GET /SGT/Logout.aspx @e3dd068d87fc8db3 #1": {
+      "kind": "auth",
+      "note": "Ends the authenticated session."
+    },
+    "GET /SGT/Login.aspx @8191c3b0d9ade6d4 #1": {
+      "kind": "redirect",
+      "note": "Login page reached after logout."
+    }
+  },
+  "hard_negatives": {
+    "GET /SGT/Handlers/Avisos.ashx @476e2fee76941820 #1": {
+      "kind": "ui_support",
+      "note": "Background UI support, not a requested business result."
+    }
+  },
   "actions": {
     "POST /SGT/OT/BuscarOT.aspx @72898a3d20f696d9 #1": {
       "verb": "read",

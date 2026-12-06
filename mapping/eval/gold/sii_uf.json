@@ -1,0 +1,39 @@
+{
+  "har": "mapping/eval/captures/sii_uf/network.har",
+  "request_set_sha256": "4ec4561c791de6a33bca79be235cf7df8ffedcdbf44cae7d9636634984d2bee7",
+  "portal": "sii_uf",
+  "split": "holdout",
+  "workflow_steps": {},
+  "hard_negatives": {
+    "GET /valores_y_fechas/utm/utm2026.htm @ef58505436853318 #1": {
+      "kind": "off_task",
+      "note": "Adjacent UTM table, not a UF result."
+    }
+  },
+  "actions": {
+    "GET /valores_y_fechas/uf/uf2025.htm @ef58505436853318 #1": {
+      "verb": "read",
+      "action": "read_uf_2025"
+    },
+    "GET /valores_y_fechas/uf/uf2024.htm @ef58505436853318 #1": {
+      "verb": "read",
+      "action": "read_uf_2024"
+    }
+  },
+  "expected_actions": [
+    {
+      "id": "read_uf_2025",
+      "verb": "read",
+      "request_ids": [
+        "GET /valores_y_fechas/uf/uf2025.htm @ef58505436853318 #1"
+      ]
+    },
+    {
+      "id": "read_uf_2024",
+      "verb": "read",
+      "request_ids": [
+        "GET /valores_y_fechas/uf/uf2024.htm @ef58505436853318 #1"
+      ]
+    }
+  ]
+}

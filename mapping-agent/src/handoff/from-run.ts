@@ -52,7 +52,8 @@ export function proposalFromRunAction(store: MappingStore, portalRef: string, a:
     const where = m[2], field = m[3];
     const t = tpls[si];
     const rstep = source(a.requests[si].template);
-    const sample = rstep?.fields?.[`${where}.${field}`]?.sample;
+    const replayField = rstep?.fields?.[`${where}.${field}`];
+    const sample = replayField?.sample;
     let value: string;
     let v: Variable | null = null;
     if (b.source === "caller") {
@@ -67,14 +68,16 @@ export function proposalFromRunAction(store: MappingStore, portalRef: string, a:
       const control = /form control '([^']+)'|hidden control '([^']+)'/.exec(b.rule || "");
       const jsonPath = /value at (.+)$/.exec(b.rule || "")?.[1];
       if (fi !== undefined && fi < si && control) v = { name, required: true, destination: `step[${si}].${where}.${field}`, source: { kind: "previous_step", step: fi, extract: { from: "html_input", path: control[1] || control[2] } } };
-      else if (fi !== undefined && fi < si && jsonPath && jsonPath !== "None") v = { name, required: true, destination: `step[${si}].${where}.${field}`, source: { kind: "previous_step", step: fi, extract: { from: "json", path: jsonPath.replace(/^\$\.?/, "") } } };
-      else notes.push(`${b.target}: earlier-response source not executable (${b.rule || b.from}); left unbound for the gate to ask`);
+      else if (!b.question && fi !== undefined && fi < si && jsonPath && jsonPath !== "None" && !/^(html\.|location\.|xml\.|delta\.|header\.|set-cookie$)/.test(jsonPath)) {
+        v = { name, required: true, destination: `step[${si}].${where}.${field}`, source: { kind: "previous_step", step: fi, extract: { from: "json", path: jsonPath.replace(/^\$\.?/, "") } } };
+      }
+      else notes.push(b.question || `${b.target}: earlier-response source not executable (${b.rule || b.from}); left unbound for the gate to ask`);
     } else if (b.source === "portal_session") {
       const name = varName(field);
       value = `{{${name}}}`;
       if (CSRF.test(field)) v = { name, required: true, destination: `step[${si}].${where}.${field}`, source: { kind: "authenticated_context", key: "csrf" } };
       else notes.push(`${b.target}: portal-session value other than csrf; left unbound (credentials never enter the handoff)`);
-    } else { // fixed_rule
+    } else if (b.source === "fixed_rule" && b.rule !== "current time (cache buster), any value works") {
       const shown = /constant value (".*")$/.exec(b.rule || "")?.[1];
       const button = /submit control '([^']+)'/.exec(b.rule || "");
       const literal = shown !== undefined ? String(JSON.parse(shown)) : sample !== undefined && sample !== null && !OPAQUE.test(String(sample)) ? String(sample)
@@ -83,6 +86,9 @@ export function proposalFromRunAction(store: MappingStore, portalRef: string, a:
       value = `{{${name}}}`;
       if (literal !== null) v = { name, required: true, destination: `step[${si}].${where}.${field}`, source: { kind: "constant", value: literal, rationale: b.rule || "fixed in the recorded request" } };
       else notes.push(`${b.target}: constant not recoverable from the run (opaque); left unbound`);
+    } else {
+      value = `{{${varName(field)}}}`;
+      notes.push(`${b.target}: runtime state must be generated; left unbound for the gate to ask`);
     }
     if (v) variables.push(v);
     if (where === "query") t.url += (t.url.includes("?") ? "&" : "?") + `${encodeURIComponent(field)}=${value}`;
@@ -93,7 +99,8 @@ export function proposalFromRunAction(store: MappingStore, portalRef: string, a:
       const pos = Number(field);
       // the run's position indexes path.split("/") (0 = the empty string before the first slash); "scheme:", "", "host" come first in a URL
       const off = t.url.indexOf("://") >= 0 ? 2 : 0;
-      if (Number.isInteger(pos) && segs[off + pos] !== undefined) segs[off + pos] = value;
+      if (Number.isInteger(pos) && segs[off + pos] !== undefined)
+        segs[off + pos] = (replayField?.path_prefix ?? "") + value + (replayField?.path_suffix ?? "");
       t.url = segs.join("/");
     }
   }

@@ -27,7 +27,8 @@ export async function runPipeline(o: PipelineOptions) {
       act.action_id = act.revision = null; // login: the connection, not a business action
       continue;
     }
-    const named = act.named_by === "business_action" || /^(intent|intenci[oó]n):/i.test(name);
+    // a route kept apart from its label's main sequence is found again by its request signature, not by the shared name
+    const named = (act.named_by === "business_action" || /^(intent|intenci[oó]n):/i.test(name)) && !act.variant_of;
     items.push({ name, verb: act.verb, named, signature: act.signature, fingerprint: R.fingerprint(R.actionShape(act.verb, H.operationSteps(act))) });
     owners.push(act);
   }
