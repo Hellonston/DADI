@@ -33,9 +33,26 @@ const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request
 // Liferay resource phase (p_p_lifecycle=2) only serves data by spec
 const READ_ONLY_ACTION = /[?&]p_p_lifecycle=2(&|$)/;
 // Language switches: the same site again in another language
-const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang|[?&](languageId|lang|language|locale|lng|hl|culture|idioma)=/i;
+const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang/i; // path-style switches
+// a language kept in the query is a switch only when it differs from the page's own language: many portals keep ?lang=es on every link
+const LANG_QUERY = /^(languageId|lang|language|locale|lng|hl|culture|idioma)$/i;
+/** The language a URL names in its query ("" if none). */
+export const langOf = (u: string) => {
+  try { for (const [k, v] of new URL(u).searchParams) if (LANG_QUERY.test(k) && v) return v.toLowerCase().slice(0, 2); } catch { /* not a URL */ }
+  return "";
+};
 const LANG_NAME = /^(english|espa[ñn]ol|spanish|portugu[eê]s|fran[cç]ais|deutsch|italiano|en|es|pt|fr|de|it|eng|esp)$/i;
 const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
+/** A link to the same content in another language (not followed): hreflang, a setlang-style path, a language name as its
+ *  text, a /xx/ path segment other than the start's, or a query language other than the page's own. */
+export function isLanguageLink(n: string, text: string, hreflang: string, pageLang: string, startUrl: string): boolean {
+  if (hreflang || LANG_SWITCH.test(n) || LANG_NAME.test((text || "").trim())) return true;
+  const startSeg = new URL(startUrl).pathname.split("/")[1] || "";
+  const ql = langOf(n), cur = pageLang || langOf(startUrl) || (LANG_SEG.test(startSeg) ? startSeg.toLowerCase().slice(0, 2) : "");
+  if (ql && cur && ql !== cur) return true;
+  const seg = new URL(n).pathname.split("/")[1] || "";
+  return LANG_SEG.test(seg) && seg.toLowerCase() !== startSeg.toLowerCase();
+}
 // Where the data and the forms usually are, versus institutional pages (any site, Spanish or English)
 const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
 const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
@@ -154,7 +171,6 @@ export async function explore(o: ExploreOptions): Promise<ExploreResult> {
 
     // Priority instead of plain breadth-first: pages with data or forms first, institutional pages last,
     // words of the person's task count, and no section is explored too deeply before the others.
-    const startLang = new URL(startUrl).pathname.split("/")[1] || "";
     const queue: { url: string; sc: number; i: number }[] = [];
     const queued = new Set<string>(), formsDone = new Set<string>(), sections = new Map<string, number>();
     let order = 0;
@@ -185,11 +201,6 @@ export async function explore(o: ExploreOptions): Promise<ExploreResult> {
       });
       return queue.splice(best, 1)[0].url;
     };
-    const isLanguageLink = (n: string, text: string, hreflang: string) => {
-      if (hreflang || LANG_SWITCH.test(n) || LANG_NAME.test((text || "").trim())) return true;
-      const seg = new URL(n).pathname.split("/")[1] || "";
-      return LANG_SEG.test(seg) && seg.toLowerCase() !== startLang.toLowerCase();
-    };
     if (page.url() !== "about:blank") push(normUrl(page.url()), "", true);
     push(normUrl(startUrl), "", true);
     while (queue.length && visited.size < maxPages) {
@@ -209,12 +220,13 @@ export async function explore(o: ExploreOptions): Promise<ExploreResult> {
         const forms = await describeForms(page);
         const editable = (f: any) => f.fields.filter((x: any) => x.name && !x.hidden && !["submit", "button", "image", "reset"].includes(x.type));
         const rich = forms.some((f) => editable(f).length) || (await page.$$eval("table", (ts: any[]) => ts.filter((t) => t.rows.length > 2).length)) > 0;
+        const pageLang = langOf(page.url()) || String(await page.evaluate(() => (globalThis as any).document.documentElement.lang || "").catch(() => "")).toLowerCase().slice(0, 2);
         const links = await page.$$eval("a[href]", (as: any[]) => as.map((a) => ({ href: a.href, text: (a.innerText || a.title || "").trim().slice(0, 60),
           hreflang: a.getAttribute("hreflang") || "" })));
         for (const l of links) {
           const n = normUrl(l.href);
           if (n && /^https?:/.test(n) && !visited.has(n) && sameSite(n, startUrl) && !DANGEROUS.test(n + " " + l.text) && !FILE_EXT.test(n) &&
-            !isLanguageLink(n, l.text, l.hreflang)) push(n, l.text, rich);
+            !isLanguageLink(n, l.text, l.hreflang, pageLang, startUrl)) push(n, l.text, rich);
         }
 
         for (const form of forms) {

@@ -272,7 +272,7 @@
     "reasons": [
       {
         "code": "effect_overstated",
-        "detail": "the meaning claims \"completed\" but the grounded observations establish at most \"none\"",
+        "detail": "the meaning claims \"completed\" but the grounded observations establish \"none\"",
         "expected": "completion",
         "observed": "none"
       },
@@ -325,7 +325,7 @@
         ]
       }
     ],
-    "verificationRecord": "ver_8ae4add255a9f9df",
+    "verificationRecord": "ver_ca73ec1737f9532e",
     "readyForBuilderTest": false
   }
 }

@@ -1,12 +1,13 @@
 // Versioned mapping store: immutable revisions per (portal, action), content-addressed evidence and request templates,
 // verification records bound to exact content, the test-owner queue and the ask_mapping gaps. Plain JSON files under
 // DADI_STORE (default mapping-agent/store/), next to the run folders; action ids come from the same registry as the mapper.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../core/envfile.js";
 import * as R from "../core/registry.js";
 import { canonical, sha256, shortId } from "./hash.js";
-import { boundTo, decisiveSuggestion, describe, grounds, staticCheck, verifyRevision, type StoreView, type StoredRevision, type VerifyContext } from "./gate.js";
+import { boundTo, decisiveSuggestion, describe, grounds, staticCheck, verifyRevision, writeReasons, type StoreView, type StoredRevision, type VerifyContext } from "./gate.js";
 import { validate } from "./schemas.js";
 import type { TestEnvironment } from "./env.js";
 import {
@@ -21,7 +22,7 @@ export type SubmitResult =
 
 const PORTAL_RE = /^[a-z0-9][a-z0-9._-]{0,80}$/;
 /** The portalRef of a mapped site ("127.0.0.1:8770" -> "127.0.0.1-8770"): the registry keeps the site as mapped. */
-export const portalKey = (site: string) => String(site).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+|-+$/g, "").slice(0, 81) || "portal";
+export const portalKey = R.siteKey;
 const ACTION_RE = /^act_[0-9]+$/;
 const SECRET_NAME = /pass|clave|contrase|pwd|secret|token|\bpin\b|session|cookie|authorization|api[-_]?key/i;
 const PH = /^\{\{\s*[A-Za-z0-9_.-]+\s*\}\}$/;
@@ -44,6 +45,22 @@ export class MappingStore implements StoreView {
     writeFileSync(path, JSON.stringify(v, null, 2) + "\n", once ? { flag: "wx" } : undefined);
   }
   private now() { return (this.ctx.now || (() => new Date().toISOString()))(); }
+
+  // ---------------------------------------------------------------- record signatures: only this store's verify writes valid ones
+  private key(): Buffer {
+    const p = join(this.dir, ".store-key");
+    if (!existsSync(p)) {
+      try { writeFileSync(p, randomBytes(32).toString("hex") + "\n", { mode: 0o600, flag: "wx" }); } catch { /* created concurrently */ }
+    }
+    return Buffer.from(readFileSync(p, "utf8").trim(), "hex");
+  }
+  private mac(rec: VerificationRecord) { return createHmac("sha256", this.key()).update(canonical(rec)).digest("hex"); }
+  private signed(portal: string, rec: VerificationRecord): boolean {
+    const p = this.p(portal, "verifications", `${rec.id}.mac`);
+    if (!/^ver_[0-9a-f]+$/.test(rec.id) || !existsSync(p)) return false;
+    const a = Buffer.from(readFileSync(p, "utf8").trim(), "hex"), b = Buffer.from(this.mac(rec), "hex");
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
 
   // ---------------------------------------------------------------- evidence and templates (content-addressed, redacted)
   putEvidence(e: Evidence): Ref {
@@ -106,9 +123,14 @@ export class MappingStore implements StoreView {
     return Object.entries(this.index(portal)).filter(([a]) => a !== actionId).map(([a, e]) => this.revision(portal, a, e.latest)).filter(Boolean) as StoredRevision[];
   }
 
+  /** The site a portalRef was mapped under (the registry keeps sites as mapped, e.g. "127.0.0.1:8770"); else the portalRef. */
+  private siteFor(reg: R.Registry, P: string): string {
+    return (Object.values(reg.actions).find((e: any) => portalKey(e.site) === P) as any)?.site ?? P;
+  }
+
   /** The one entry point for new content: direct submissions, imports, edits, agent output and clarifications all land here.
    *  A caller-supplied assessment is ignored: the stored revision starts unverified and only the gate can decide. */
-  submit(p: Proposal, via: SubmittedVia): SubmitResult {
+  submit(p: Proposal, via: SubmittedVia, hint: { signature?: string | null } = {}): SubmitResult {
     const errors: Reason[] = [];
     const notes: string[] = [];
     if (!PORTAL_RE.test(p?.portalRef || "")) return { status: "rejected", errors: [{ code: "portal_invalid", detail: `invalid portalRef ${p?.portalRef}` }] };
@@ -140,8 +162,13 @@ export class MappingStore implements StoreView {
     if (actionId) {
       const known = idx[actionId];
       const reg = R.load(this.registryPath).actions[actionId];
-      const same = known ? R.normName(known.businessAction) === nm && known.verb === p.meaning.verb
-        : reg ? portalKey(reg.site) === P && reg.verb === p.meaning.verb && (reg.names.includes(nm) || R.normName(reg.name) === nm) : false;
+      const regHere = !!reg && portalKey(reg.site) === P && R.verbMatches(reg.verb, p.meaning.verb);
+      // the mapping pipeline follows the registry: it kept the id across runs because the request signature matched (the
+      // label may have changed, e.g. "Guardar" -> "Save"), so the stored business action takes the run's new name
+      const renamedByRegistry = via === "pipeline" && regHere && (!!hint.signature && reg.signatures.includes(hint.signature) || reg.names.includes(nm));
+      const same = (known ? R.normName(known.businessAction) === nm && R.verbMatches(known.verb, p.meaning.verb)
+        : regHere && (reg.names.includes(nm) || R.normName(reg.name) === nm)) || renamedByRegistry;
+      if (same && known && R.normName(known.businessAction) !== nm) notes.push(`business_action_renamed: "${known.businessAction}" -> "${p.meaning.businessAction}" (the registry kept ${actionId})`);
       if (!same) {
         return { status: "rejected", errors: [{ code: known || reg ? "business_action_changed" : "action_unknown",
           detail: known || reg ? `${actionId} is "${known?.businessAction ?? reg.name}" (${known?.verb ?? reg.verb}); a different business action needs a new id`
@@ -151,7 +178,7 @@ export class MappingStore implements StoreView {
       actionId = Object.entries(idx).find(([, e]) => R.normName(e.businessAction) === nm && e.verb === p.meaning.verb)?.[0] || null;
       if (!actionId) {
         const reg = R.load(this.registryPath);
-        actionId = R.assign(reg, P, [{ name: p.meaning.businessAction, verb: p.meaning.verb, named: true, signature: `handoff:${nm}`,
+        actionId = R.assign(reg, this.siteFor(reg, P), [{ name: p.meaning.businessAction, verb: p.meaning.verb, named: true, signature: `handoff:${nm}`,
           fingerprint: sha256(p.binding).slice(7, 23) }])[0].action_id;
         R.save(reg);
       }
@@ -196,7 +223,7 @@ export class MappingStore implements StoreView {
   verifications(portal: string, actionId: string, revision: number): VerificationRecord[] {
     const d = this.p(portal, "verifications");
     if (!existsSync(d)) return [];
-    return readdirSync(d).map((f) => this.read<VerificationRecord>(join(d, f))!)
+    return readdirSync(d).filter((f) => f.endsWith(".json")).map((f) => this.read<VerificationRecord>(join(d, f))!)
       .filter((v) => v && v.actionId === actionId && v.revision === revision).sort((a, b) => (a.finishedAt < b.finishedAt ? 1 : a.finishedAt > b.finishedAt ? -1 : 0));
   }
   verification(portal: string, id: string): VerificationRecord | null {
@@ -208,6 +235,10 @@ export class MappingStore implements StoreView {
     if (!rev) throw new NotFound(`${portal}/${actionId}@${revision} not found`);
     const rec = await verifyRevision(this, rev, env, this.ctx);
     this.write(this.p(portal, "verifications", `${rec.id}.json`), rec);
+    writeFileSync(this.p(portal, "verifications", `${rec.id}.mac`), this.mac(rec) + "\n");
+    // the environment that ran the case reports the portal fixture it runs now: records made on another version are stale
+    const fx = rev.evidence.acceptanceCase?.initialState.fixture;
+    if (env && fx && env.fixture.id === fx.id && this.currentFixture(portal, fx.id) !== env.fixture.version) this.registerFixture(portal, fx.id, env.fixture.version);
     if (rec.status === "verification_incomplete") {
       appendFileSync(this.p(portal, "test-owner-queue.jsonl"), JSON.stringify({ at: rec.finishedAt, portalRef: portal, actionId, revision,
         verificationRecord: rec.id, fault: rec.infraFault, environment: rec.environment?.id ?? null }) + "\n");
@@ -220,14 +251,25 @@ export class MappingStore implements StoreView {
     return existsSync(p) ? readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
   }
 
+  /** A record counts only if this store's verify wrote it (schema, id = hash of its content, store signature), it is bound to
+   *  this exact content and to the fixture the portal runs now, and, for "complete", the case really ran: candidate and every
+   *  look-alike executed, every look-alike failed, in an environment authorized for whatever the check sends. */
   private fresh(rev: StoredRevision, rec: VerificationRecord): boolean {
+    const P = rev.identity.portalRef;
+    if (!validate("verification-record.v1", rec).valid) return false;
+    const { id, ...rest } = rec;
+    if (id !== shortId("ver_", rest) || !this.signed(P, rec)) return false;
+    if (rec.portalRef !== P || rec.actionId !== rev.identity.actionId || rec.revision !== rev.identity.revision) return false;
     if (rec.status !== "decided" || rec.boundTo.checkVersion !== CHECK_VERSION) return false;
     const st = staticCheck(this, rev);
     if (canonical(rec.boundTo) !== canonical(boundTo(this, rev, st.contrasts))) return false;
     const fx = rec.boundTo.fixture;
-    if (fx) {
-      const cur = this.currentFixture(rev.identity.portalRef, fx.id);
-      if (cur && cur !== fx.version) return false;
+    if (fx && this.currentFixture(P, fx.id) !== fx.version) return false; // no known current version: nothing says the portal is unchanged
+    if (rec.decision === "complete") {
+      const env = rec.environment;
+      if (!env || !rec.candidate.executed || rec.reasons.length || rec.contrast.some((c) => !c.executed || c.passedSameCheck !== false)) return false;
+      if (fx && env.fixtureVersion !== fx.version) return false;
+      if (writeReasons(this, rev, st.contrasts).length && !env.authorizedForWrites) return false;
     }
     return true;
   }
@@ -277,7 +319,7 @@ export class MappingStore implements StoreView {
   }
   private findGap(req: AskMapping) {
     const key = sha256({ p: req.portalRef, a: req.actionId, r: req.sourceRevision, k: req.kind, q: req.question.trim().toLowerCase(), n: req.neededToClose });
-    const own = this.read<any>(this.gapPath(req.portalRef, req.gapId));
+    const own = this.loadGap(req.portalRef, req.gapId); // an id seen before (an alias stub leads to the gap it names)
     if (own) return own;
     const d = this.p(req.portalRef, "gaps");
     const same = existsSync(d) ? readdirSync(d).map((f) => this.read<any>(join(d, f))).find((g) => g?.key === key) : null;
@@ -369,7 +411,8 @@ export class MappingStore implements StoreView {
 
   /** The mapping side answers a gap. A bare assertion is recorded and leaves the gap open; evidence creates a new revision
    *  (through the same gate) and makes the case eligible for retesting. */
-  async answerGap(portal: string, gapId: string, answer: { assertion?: string; evidence?: Evidence[]; acceptanceCase?: (ac: AcceptanceCase, refs: Ref[]) => AcceptanceCase },
+  async answerGap(portal: string, gapId: string,
+    answer: { assertion?: string; evidence?: Evidence[]; acceptanceCase?: AcceptanceCase | ((ac: AcceptanceCase | null, refs: Ref[]) => AcceptanceCase) },
     env: TestEnvironment | null = null) {
     const g = this.loadGap(portal, gapId);
     if (!g) throw new NotFound(`gap ${gapId} not found`);
@@ -379,16 +422,25 @@ export class MappingStore implements StoreView {
       this.write(this.gapPath(portal, g.gapId), g);
       return { revision: null, record: null, reply: { ...this.disposition(g), gapId } };
     }
+    const latest = this.actions(portal)[q.actionId]?.latest;
+    const cur = latest ? this.revision(portal, q.actionId, latest) : null;
+    if (!cur) throw new NotFound(`${portal}/${q.actionId} not found`);
+    if (!cur.evidence.acceptanceCase && !answer.acceptanceCase) { // checked before anything is stored
+      return { revision: null, record: null, reply: { ...this.disposition(g), gapId }, rejected: [{ code: "acceptance_case_missing",
+        detail: `${q.actionId}@${latest} has no acceptance case: send one with the evidence (handoff answer ... --acceptance-case ac.json)` }] };
+    }
     const refs = answer.evidence.map((e) => this.putEvidence(e));
-    const r = this.edit(portal, q.actionId, this.actions(portal)[q.actionId].latest, (p) => {
-      const ac = p.evidence.acceptanceCase!;
+    const withNeed = (ac: AcceptanceCase): AcceptanceCase => ({
+      ...ac,
+      observationSource: { ...ac.observationSource, evidence: [...ac.observationSource.evidence, ...refs.filter((x) => !ac.observationSource.evidence.some((y) => y.id === x.id))] },
+      expectedObservation: { assertions: q.neededToClose.assertion && !ac.expectedObservation.assertions.some((a) => canonical(a) === canonical(q.neededToClose.assertion))
+        ? [...ac.expectedObservation.assertions, q.neededToClose.assertion] : ac.expectedObservation.assertions },
+    });
+    const r = this.edit(portal, q.actionId, latest!, (p) => {
+      const ac = p.evidence.acceptanceCase;
       p.evidence.refs = [...p.evidence.refs, ...refs.filter((x) => !p.evidence.refs.some((y) => y.id === x.id))];
-      p.evidence.acceptanceCase = answer.acceptanceCase ? answer.acceptanceCase(ac, refs) : {
-        ...ac,
-        observationSource: { ...ac.observationSource, evidence: [...ac.observationSource.evidence, ...refs] },
-        expectedObservation: { assertions: q.neededToClose.assertion && !ac.expectedObservation.assertions.some((a) => canonical(a) === canonical(q.neededToClose.assertion))
-          ? [...ac.expectedObservation.assertions, q.neededToClose.assertion] : ac.expectedObservation.assertions },
-      };
+      const given = answer.acceptanceCase;
+      p.evidence.acceptanceCase = typeof given === "function" ? given(ac, refs) : withNeed(given || ac!);
       p.proposedBy = { kind: "person", note: `answer to gap ${g.gapId}` };
       return p;
     }, "clarification");

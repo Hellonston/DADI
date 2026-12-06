@@ -8,7 +8,7 @@ export const REPLY_SCHEMA = "dadi.ask-mapping-reply/1";
 export const EVIDENCE_SCHEMA = "dadi.evidence/1";
 export const TEMPLATE_SCHEMA = "dadi.request-template/1";
 /** Version of the acceptance check implemented in gate.ts. Bump it when the check changes: older records go stale. */
-export const CHECK_VERSION = "dadi-acceptance-check/1.0.0";
+export const CHECK_VERSION = "dadi-acceptance-check/1.1.0";
 
 /** A content-addressed reference: id plus the sha256 of the canonical content it points to. */
 export type Ref = { id: string; version: string };

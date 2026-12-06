@@ -141,10 +141,16 @@ export function publishRun(store: MappingStore, runDir: string, o: { portalRef?:
   const site = String(h.site || replay.site || "portal");
   const portalRef = o.portalRef || portalKey(site);
   const out: { actionId: string | null; name: string; result: SubmitResult; notes: string[] }[] = [];
+  // the request signature under which the registry kept each id (mapping.json), so a renamed action keeps its id
+  const sigOf: Record<string, string> = {};
+  if (existsSync(join(runDir, "mapping.json"))) {
+    const m = readJson(join(runDir, "mapping.json"));
+    for (const x of [...Object.values<any>(m.actions || {}), ...(m.unexecuted_forms || [])]) if (x?.action_id && x.signature) sigOf[x.action_id] = x.signature;
+  }
   for (const a of h.actions || []) {
     const { proposal, notes: n } = proposalFromRunAction(store, portalRef, a, replay, { dir: runDir, site, decidedBy: h.decided_by ?? null }, h.connection);
     const notes = [...(a.gaps || []).map((g: string) => `run gap: ${g}`), ...n];
-    out.push({ actionId: a.action_id ?? null, name: proposal.meaning.businessAction, result: store.submit(proposal, "pipeline"), notes });
+    out.push({ actionId: a.action_id ?? null, name: proposal.meaning.businessAction, result: store.submit(proposal, "pipeline", { signature: sigOf[a.action_id] ?? null }), notes });
   }
   return { portalRef, site, actions: out };
 }

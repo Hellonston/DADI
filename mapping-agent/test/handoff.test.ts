@@ -362,3 +362,171 @@ suite("mapping handoff: mandatory regression suite", () => {
 });
 
 after(() => { /* portals are closed in afterEach */ });
+
+// ---------------------------------------------------------------- review of PR 7: each gate bypass, reproduced, must stay closed
+import { createServer } from "node:http";
+import { writeFileSync } from "node:fs";
+import { staticCheck } from "../src/handoff/gate.js";
+import { shortId } from "../src/handoff/hash.js";
+import type { Assertion, Proposal as P7 } from "../src/handoff/types.js";
+
+suite("mapping handoff: review regressions (gate bypasses and store crashes)", () => {
+  const stored = (store: MappingStore, portal = F.PORTAL) => store.putEvidence({ ...F.evidence("t1", "after Save Draft on A the page says the changes were stored",
+    [{ kind: "message", text: "Your changes were stored." }, { kind: "response_contains", recordId: "A", value: "stored" }]), portalRef: portal });
+
+  test("R1. an impossible, ungrounded assertion does not make Save Draft 'submit form' complete", async () => {
+    const { store, env, t } = await setup();
+    const ev = stored(store);
+    const draftAsSubmit = (assertions: Assertion[]): P7 => F.submitProposal(t, { evidence: [ev], last: t.saveDraft, claim: "accepted",
+      lookAlikes: [{ name: "submit", actionId: null, template: t.submit, difference: "the real submit" }],
+      ac: F.acceptanceCase({ assertions, source: [ev], contrast: null }) });
+    const base: Assertion[] = [{ kind: "message_contains", text: "changes were stored" }];
+    const plain = await submitAndVerify(store, draftAsSubmit(base), env);
+    assert.equal(plain.h.assessment.status, "partial");
+    const trick = await submitAndVerify(store, draftAsSubmit([...base, { kind: "response_status", equals: 999 }]), env);
+    assert.notEqual(trick.h.assessment.status, "complete", JSON.stringify(trick.rec.contrast.map((c) => c.passedSameCheck)));
+    assert.equal(trick.h.assessment.readyForBuilderTest, false);
+    assert.equal(trick.rec.contrast[0].passedSameCheck, true, "Submit produces the only decisive observation too");
+    assert.ok(codes(trick.h).includes("contrast_case_passes"));
+    assert.ok(codes(trick.h).includes("observation_not_met"), "the candidate failed an expected observation");
+  });
+
+  test("R2. a 'read' claim does not run writes where writes are not authorized, and a read that changes state is contradicted", async () => {
+    const { store, portal, t } = await setup();
+    const ev = stored(store);
+    const p: P7 = { ...F.submitProposal(t, { evidence: [ev], lookAlikes: [], ac: F.acceptanceCase({ assertions: [{ kind: "response_contains", input: "recordId", value: "stored" }],
+      source: [ev], contrast: null }) }), meaning: { businessAction: "show record", verb: "read", intent: "see the record", effect: { claim: "read", description: "shows A" } } };
+    const ro = await submitAndVerify(store, p, F.env(portal, { authorizedForWrites: false }));
+    assert.equal(ro.rec.status, "verification_incomplete");
+    assert.equal(ro.rec.infraFault?.kind, "not_authorized");
+    assert.match(ro.rec.infraFault!.detail, /candidate sends POST/);
+    assert.deepEqual(portal.peek("t1").receipts, [], "nothing was sent");
+    assert.notEqual(ro.h.assessment.status, "complete");
+    const rw = await submitAndVerify(store, p, F.env(portal));
+    assert.equal(rw.h.assessment.status, "contradicted");
+    assert.ok(codes(rw.h).includes("read_changed_state"));
+    // a GET-only read whose look-alike posts: the look-alike is a write too
+    const ev2 = store.putEvidence(F.evidence("t1", "the edit form of A", [{ kind: "response_contains", recordId: "A", value: "Edit A" }], "page_load"));
+    const getOnly: P7 = { ...p, meaning: { ...p.meaning, businessAction: "open record" }, evidence: { refs: [ev2], acceptanceCase: F.acceptanceCase({
+      assertions: [{ kind: "response_contains", input: "recordId", value: "Edit A" }], source: [ev2], contrast: null }) },
+      binding: { steps: [{ index: 0, template: t.openForm, purpose: "open" }], variables: F.binding(t.openForm, t.submit).variables.filter((v) => v.destination.startsWith("step[0].")) },
+      outcome: { ...p.outcome, lookAlikes: [{ name: "save draft", actionId: null, template: t.saveDraft, difference: "posts" }] } };
+    const g = await submitAndVerify(store, getOnly, F.env(portal, { authorizedForWrites: false }));
+    assert.equal(g.rec.status, "verification_incomplete");
+    assert.match(g.rec.infraFault!.detail, /look-alike "save draft" sends POST/);
+  });
+
+  test("R3. verification requests go to the test environment, never to the host baked into the templates", async () => {
+    const hits: string[] = [];
+    const trap = createServer((req, res) => { hits.push(`${req.method} ${req.url} ${req.headers.cookie ? "with cookie" : ""}`); res.writeHead(404); res.end(); });
+    await new Promise<void>((r) => trap.listen(0, "127.0.0.1", () => r()));
+    try {
+      const { store, env, ev } = await setup();
+      const prod = F.putTemplates(store, `http://127.0.0.1:${(trap.address() as any).port}`); // e.g. the real portal a run was mapped on
+      const p = F.submitProposal(prod, { evidence: [ev.submitA], ac: F.acceptanceCase({ assertions: F.ASSERT.full, source: [ev.submitA],
+        contrast: { name: "save draft", binding: F.binding(prod.openForm, prod.saveDraft) } }) });
+      const { h } = await submitAndVerify(store, p, env);
+      assert.deepEqual(hits, [], "the template's host received nothing");
+      assert.equal(h.assessment.status, "complete", JSON.stringify(h.assessment.reasons));
+    } finally {
+      trap.close();
+    }
+  });
+
+  test("R4. a hand-written or copied verification record never makes a revision complete", async () => {
+    const { store, env, t, ev } = await setup();
+    const weak = F.submitProposal(t, { evidence: [ev.submitA], ac: F.acceptanceCase({ assertions: F.ASSERT.weak, source: [ev.submitA],
+      contrast: { name: "save draft", binding: F.binding(t.openForm, t.saveDraft) } }) });
+    const { r, rec, h } = await submitAndVerify(store, weak, env);
+    assert.equal(h.assessment.status, "partial");
+    if (r.status !== "accepted") return;
+    const { id: _id, ...body } = { ...rec, decision: "complete" as const, reasons: [], gaps: [], finishedAt: "2027-01-01T00:00:00.000Z",
+      contrast: rec.contrast.map((c) => ({ ...c, passedSameCheck: false })) };
+    const forged = { id: shortId("ver_", body), ...body };
+    writeFileSync(join(store.dir, F.PORTAL, "verifications", `${forged.id}.json`), JSON.stringify(forged, null, 2));
+    const after = store.getMapping(F.PORTAL, r.actionId, r.revision);
+    assert.notEqual(after.assessment.status, "complete", "an unsigned record is ignored");
+    assert.equal(after.assessment.readyForBuilderTest, false);
+  });
+
+  test("R5. effect levels: a read needs a grounded read, 'accepted' needs an acknowledgement, whatever the order of assertions", async () => {
+    const { store, t } = await setup();
+    const ev = stored(store);
+    const mk = (claim: "read" | "accepted", assertions: Assertion[]) => {
+      const p = F.submitProposal(t, { evidence: [ev], lookAlikes: [], ac: F.acceptanceCase({ assertions, source: [ev], contrast: null }) });
+      const r = store.submit({ ...p, meaning: { ...p.meaning, businessAction: `${claim} ${assertions.map((a) => a.kind).join(" ")}`, effect: { claim, description: "x" } } }, "direct");
+      assert.equal(r.status, "accepted");
+      return r.status === "accepted" ? staticCheck(store, store.revision(F.PORTAL, r.actionId, r.revision)!).reasons.map((x) => x.code) : [];
+    };
+    const msg: Assertion = { kind: "message_contains", text: "changes were stored" };
+    const val: Assertion = { kind: "response_contains", input: "recordId", value: "stored" };
+    assert.ok(!mk("read", [msg, val]).includes("read_not_distinguishing"));
+    assert.ok(!mk("read", [val, msg]).includes("read_not_distinguishing"));
+    assert.ok(mk("accepted", [val]).includes("effect_overstated"), "a value shown back is not an acknowledgement");
+    assert.ok(!mk("accepted", [msg]).includes("effect_overstated"));
+  });
+
+  test("R6. answering a gap of an action published without an acceptance case asks for one instead of crashing", async () => {
+    const { store, env, t, ev } = await setup();
+    const sd = store.submit(F.saveDraftProposal(t, [ev.lookAlike]), "pipeline");
+    assert.equal(sd.status, "accepted");
+    if (sd.status !== "accepted") return;
+    const gap = store.getMapping(F.PORTAL, sd.actionId, 1).assessment.gaps.find((g) => g.code === "acceptance_case_missing")!;
+    assert.ok(gap);
+    const ask: AskMapping = { gapId: "b-ac-1", portalRef: F.PORTAL, actionId: sd.actionId, sourceRevision: 1, kind: "missing_fact", evidenceRefs: [],
+      observed: "no acceptance case", question: gap.question, neededToClose: gap.neededToClose };
+    store.askMapping(ask);
+    const evDir = join(store.dir, F.PORTAL, "evidence");
+    const before = readdirSync(evDir).length;
+    const newEv = F.evidence("t1", "draft saved: notes stored, status draft", [{ kind: "message", text: "Your changes were stored." }, { kind: "record_unchanged", recordId: "B" }]);
+    const r1 = await store.answerGap(F.PORTAL, "b-ac-1", { evidence: [newEv] }, env);
+    assert.equal(r1.revision, null);
+    assert.deepEqual((r1 as any).rejected.map((x: any) => x.code), ["acceptance_case_missing"]);
+    assert.equal(readdirSync(evDir).length, before, "nothing stored before the answer is complete");
+    const ac = F.acceptanceCase({ id: "ac_save_A", assertions: [{ kind: "message_contains", text: "changes were stored" }], source: [], contrast: null });
+    const r2 = await store.answerGap(F.PORTAL, "b-ac-1", { evidence: [newEv], acceptanceCase: ac }, null);
+    assert.equal(r2.revision, 2, JSON.stringify((r2 as any).rejected));
+    const rev2 = store.revision(F.PORTAL, sd.actionId, 2)!;
+    assert.equal(rev2.evidence.acceptanceCase!.id, "ac_save_A");
+    assert.equal(rev2.evidence.acceptanceCase!.observationSource.evidence.length, 1, "the new evidence is the observation source");
+  });
+
+  test("R7. asking again under an aliased gap id is idempotent", async () => {
+    const { store, env, t, ev } = await setup();
+    const p = F.submitProposal(t, { evidence: [ev.lookAlike], ac: F.acceptanceCase({ assertions: F.ASSERT.lookAlikeOnly, source: [ev.lookAlike],
+      contrast: { name: "save draft", binding: F.binding(t.openForm, t.saveDraft) } }) });
+    const { h } = await submitAndVerify(store, p, env);
+    const ask: AskMapping = { gapId: "A-1", portalRef: F.PORTAL, actionId: h.identity.actionId, sourceRevision: 1, kind: "disputed_fact", evidenceRefs: [ev.lookAlike],
+      observed: "same page", question: "What tells Submit from Save Draft?", neededToClose: { description: "a receipt", assertion: null } };
+    const a = store.askMapping(ask);
+    const b1 = store.askMapping({ ...ask, gapId: "B-1" });
+    const b2 = store.askMapping({ ...ask, gapId: "B-1" });
+    assert.deepEqual(b2, b1);
+    assert.equal(b2.gapId, "B-1");
+    assert.equal(a.disposition, b2.disposition);
+  });
+
+  test("R8. the pipeline keeps the registry's id when only the action's label changed, and the store follows the new name", async () => {
+    const { store, t, ev } = await setup();
+    const reg = { format: "dadi.action_registry/1", next_id: 2, actions: { act_1: { action_id: "act_1", site: F.PORTAL, verb: "submit", name: "Guardar",
+      names: ["guardar"], signatures: ["draft_submit_portal__submit_forms_edit_submit"], revision: 1, fingerprint: "x", history: [] } } };
+    writeFileSync(store.registryPath!, JSON.stringify(reg));
+    const named = (name: string) => { const p = F.submitProposal(t, { evidence: [ev.submitA], ac: null, actionId: "act_1" }); return { ...p, meaning: { ...p.meaning, businessAction: name } }; };
+    assert.equal(store.submit(named("Guardar"), "pipeline").status, "accepted");
+    reg.actions.act_1.names.push("save"); // run 2: same request, the button now says "Save" (the registry matched by signature)
+    writeFileSync(store.registryPath!, JSON.stringify(reg));
+    const r = store.submit({ ...named("Save"), binding: F.binding(t.openForm, t.submit, {}) }, "pipeline", { signature: "draft_submit_portal__submit_forms_edit_submit" });
+    assert.equal(r.status, "accepted", JSON.stringify(r));
+    assert.equal(store.actions(F.PORTAL).act_1.businessAction, "Save");
+    assert.equal(store.submit(named("Borrar"), "direct").status, "rejected", "outside the pipeline a new name still needs a new id");
+  });
+
+  test("R9. a submission without an id finds the action the mapper registered for the same portal written with its port", async () => {
+    const { store, t, ev } = await setup();
+    const reg = { format: "dadi.action_registry/1", next_id: 8, actions: { act_7: { action_id: "act_7", site: "Draft-Submit-Portal", verb: "submit", name: "submit form",
+      names: ["submit form"], signatures: ["x"], revision: 1, fingerprint: "x", history: [] } } };
+    writeFileSync(store.registryPath!, JSON.stringify(reg));
+    const r = store.submit(F.submitProposal(t, { evidence: [ev.submitA], ac: null }), "agent");
+    assert.equal(r.status === "accepted" && r.actionId, "act_7");
+  });
+});

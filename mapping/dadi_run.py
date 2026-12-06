@@ -667,19 +667,26 @@ def cmd_verify(a):
             out = run_op(replay, k, inp, user, pwd, state_dir(sdir), force_browser=a.browser)
             r = out["result"]
             last = (op.get("steps") or [{}])[-1].get("response") or {}
+            # the session probe has no steps and no form: logging in (or reaching the site) is its evidence. A form the explorer
+            # never submitted has no steps either, but it has no recorded result to compare with: it is never "verified".
+            probe = not op.get("steps") and not op.get("form")
             if op.get("effect") == "read":
                 vals = [str(v) for v in inp.values()] + [str(x) for i in op["inputs"].values()
                                                          for x in (i.get("values") or []) + [i.get("sample")] if x not in (None, "")]
                 same = (last.get("title") and r.get("title") and title_shape(last["title"], vals) == title_shape(r["title"], vals)) or \
                        (last.get("mime") and (r.get("mime") or "").split(";")[0] == last["mime"].split(";")[0]) or "json" in r or \
-                       not op.get("steps")   # the session probe: logging in (or reaching the site) is the evidence
+                       probe
                 # the result must carry something: an empty body or {"data":"0"} is not evidence that the operation works
-                real = not op.get("steps") or U.substantive(r)
-                ok = out["ok"] and (r.get("status") or 200) < 400 and bool(same) and real
-                results[k] = {"status": "verified" if ok else "failed", "via": out["via"], "ms": out["ms"], "input": inp,
-                              **({"reason": "empty or trivial result"} if out["ok"] and same and not real else {}),
+                real = probe or U.substantive(r)
+                ran = out["ok"] and (r.get("status") or 200) < 400 and real
+                unrecorded = not op.get("steps") and bool(op.get("form"))
+                ok = ran and bool(same) and not unrecorded
+                results[k] = {"status": "verified" if ok else ("ran_without_evidence" if ran and unrecorded else "failed"),
+                              "via": out["via"], "ms": out["ms"], "input": inp,
+                              **({"reason": "empty or trivial result"} if out["ok"] and same and not real else
+                                 {"reason": "form never submitted while mapping: no recorded result to compare with"} if ran and unrecorded else {}),
                               "evidence": (r.get("title") or r.get("file") or (str(r.get("json"))[:80] if "json" in r else "") or
-                                           ("" if op.get("steps") else ("logged in" if replay.get("login") else "site reachable")))}
+                                           (("logged in" if replay.get("login") else "site reachable") if probe else ""))}
             else:
                 after = snapshot()
                 new_lines = [ln for ln in re.split(r"[\[\]{},]", after) if ln.strip() and ln not in before]

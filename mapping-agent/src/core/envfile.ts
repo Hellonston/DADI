@@ -16,8 +16,8 @@ export function loadEnv(paths?: string[]): string[] {
       const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
       if (!m) continue;
       let v = m[2].trim();
-      if (v.length >= 2 && (v[0] === "'" || v[0] === '"') && v[v.length - 1] === v[0]) v = v.slice(1, -1);
-      else v = v.replace(/\s+#.*$/, "");
+      const q = /^(["'])(.*?)\1(\s+#.*|\s*)$/.exec(v);
+      v = q ? q[2] : v.replace(/(^|\s+)#.*$/, "").trim();
       if (v && !process.env[m[1]]) process.env[m[1]] = v;
     }
     loaded.push(abs);

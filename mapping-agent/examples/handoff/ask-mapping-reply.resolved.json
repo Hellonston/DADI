@@ -21,7 +21,7 @@
     "checkToRerun": {
       "acceptanceCaseId": "ac_submit_A",
       "acceptanceCaseVersion": "sha256:29881e49629c1eaca263d2eee07cc0b4cbcb81dd9cc8a5cd0a7098a0ef575811",
-      "verificationRecord": "ver_a1f81b87cb0c55d8"
+      "verificationRecord": "ver_e6e495b7e5f15211"
     }
   },
   "mappingConfirmed": null,

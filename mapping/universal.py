@@ -74,6 +74,7 @@ WAF_COOKIE = re.compile(r"\b(incap_ses_\w+|visid_incap_\w+|nlbi_\w+|__cf_bm|cf_c
 # Language switches: the same site again in another language, not an action.
 LANG_SWITCH = re.compile(r"(update|set|change|switch|select)[_-]?lang(uage)?\b|/i18n/setlang|/lang(uage)?/[a-z]{2}([_-][a-z]{2})?/?$", re.I)
 LANG_PARAM = re.compile(r"^(languageId|lang|language|locale|lng|hl|culture|idioma)$", re.I)
+RETURN_PARAM = re.compile(r"^(redirect|redirect_?url|return|return_?url|return_?to|returnurl|next|back|from|referer|ref|url|r)$", re.I)
 
 
 def antibot(path):
@@ -85,7 +86,7 @@ def timing_beacon(params):
     if len(params) < 8:
         return False
     short = sum(1 for k in params if len(str(k)) <= 4)
-    numeric = sum(1 for v in params.values() if re.fullmatch(r"-?\d+(\.\d+)?", str(v if v is not None else "0").strip() or "0"))
+    numeric = sum(1 for v in params.values() if v is not None and re.fullmatch(r"-?\d+(\.\d+)?", str(v).strip()))
     return short >= 0.8 * len(params) and numeric >= 0.8 * len(params)
 
 
@@ -93,8 +94,9 @@ def language_switch(method, path, query, status):
     """A request that only switches the UI language (it redirects back to the same content)."""
     if LANG_SWITCH.search(path or ""):
         return True
-    keys = [k for k, _ in parse_qsl(query or "")]
-    return bool(keys) and status in (301, 302, 303, 307, 308) and any(LANG_PARAM.match(k) for k in keys)
+    keys = [k for k, _ in parse_qsl(query or "", keep_blank_values=True)]
+    return (str(method).upper() == "GET" and status in (301, 302, 303, 307, 308) and any(LANG_PARAM.match(k) for k in keys)
+            and all(LANG_PARAM.match(k) or RETURN_PARAM.match(k) for k in keys))
 
 
 STATIC_EXT = re.compile(r"\.(js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg|m4a|wasm)$", re.I)

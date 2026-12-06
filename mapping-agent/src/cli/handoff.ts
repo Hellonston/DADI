@@ -4,7 +4,9 @@
 //   npm run handoff -- get <portal> <actionId> [revision]          the exact revision (default: latest), with its assessment
 //   npm run handoff -- questions <portal>                           open gaps (questions the mapping side raises)
 //   npm run handoff -- ask <ask.json|->                             ask_mapping: one missing/disputed fact -> reply
-//   npm run handoff -- answer <portal> <gapId> --evidence ev.json [--env env.json]   evidence -> new revision (+ verify)
+//   npm run handoff -- answer <portal> <gapId> --evidence ev.json [--acceptance-case ac.json] [--env env.json]
+//                                                                   evidence -> new revision (+ verify); an action published
+//                                                                   from a run has no acceptance case yet: send one with it
 //   npm run handoff -- close <portal> <gapId> --check-ref <id>      the builder's own check passed
 //   npm run handoff -- submit <proposal.json> [--via direct|agent]  a new revision (a caller assessment is ignored)
 //   npm run handoff -- import <handoff.json>                        re-checked; its assessment is ignored
@@ -60,7 +62,8 @@ async function main() {
     case "answer": {
       const [portal, gapId] = rest;
       const ev = opts.evidence ? readIn(String(opts.evidence)) : null;
-      const r = await store.answerGap(portal, gapId, ev ? { evidence: Array.isArray(ev) ? ev : [ev] } : { assertion: str(opts.assertion) || "" },
+      const ac = opts.acceptanceCase ? readIn(String(opts.acceptanceCase)) : undefined;
+      const r = await store.answerGap(portal, gapId, ev ? { evidence: Array.isArray(ev) ? ev : [ev], acceptanceCase: ac } : { assertion: str(opts.assertion) || "" },
         opts.env ? envFromFile(String(opts.env)) : null);
       return out(r);
     }

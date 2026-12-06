@@ -59,6 +59,7 @@ export const WAF_COOKIE = /\b(incap_ses_\w+|visid_incap_\w+|nlbi_\w+|__cf_bm|cf_
 // Language switches: the same site again in another language, not an action.
 export const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang|\/lang(uage)?\/[a-z]{2}([_-][a-z]{2})?\/?$/i;
 export const LANG_PARAM = /^(languageId|lang|language|locale|lng|hl|culture|idioma)$/i;
+const RETURN_PARAM = /^(redirect|redirect_?url|return|return_?url|return_?to|returnurl|next|back|from|referer|ref|url|r)$/i;
 
 export const antibot = (path: string | null | undefined) => ANTIBOT_PATH.test(path || "");
 
@@ -69,8 +70,7 @@ export function timingBeacon(params: Record<string, unknown>): boolean {
   const short = keys.filter((k) => k.length <= 4).length;
   const numeric = keys.filter((k) => {
     const v = params[k];
-    const s = String(v ?? "0").trim() || "0";
-    return /^-?\d+(\.\d+)?$/.test(s);
+    return v !== null && v !== undefined && /^-?\d+(\.\d+)?$/.test(String(v).trim());
   }).length;
   return short >= 0.8 * keys.length && numeric >= 0.8 * keys.length;
 }
@@ -78,8 +78,9 @@ export function timingBeacon(params: Record<string, unknown>): boolean {
 /** A request that only switches the UI language (it redirects back to the same content). */
 export function languageSwitch(method: string, path: string, query: string, status: number): boolean {
   if (LANG_SWITCH.test(path || "")) return true;
-  const keys = parseQsl(query || "").map(([k]) => k);
-  return keys.length > 0 && [301, 302, 303, 307, 308].includes(status) && keys.some((k) => LANG_PARAM.test(k));
+  const keys = parseQsl(query || "", true).map(([k]) => k);
+  return String(method).toUpperCase() === "GET" && [301, 302, 303, 307, 308].includes(status) && keys.some((k) => LANG_PARAM.test(k)) &&
+    keys.every((k) => LANG_PARAM.test(k) || RETURN_PARAM.test(k));
 }
 
 export const STATIC_EXT = /\.(js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg|m4a|wasm)$/i;

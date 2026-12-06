@@ -3,7 +3,7 @@
 // observation in independent evidence, effect level (acceptance vs completion), contrast cases for look-alikes.
 // Executed part (test environment): run the candidate binding from a known state, observe through the independent
 // readback, then run every look-alike from the same state and require it to FAIL the same check.
-import { sha256, shortId } from "./hash.js";
+import { canonical, sha256, shortId } from "./hash.js";
 import { InfraError, type AuthContext, type EnvResponse, type StateSnapshot, type TestEnvironment } from "./env.js";
 import {
   CHECK_VERSION, VERIFICATION_SCHEMA, type AcceptanceCase, type Assertion, type Binding, type Decision, type Evidence, type Fact, type Gap,
@@ -20,7 +20,7 @@ export interface StoreView {
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
 const norm = (s: unknown) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-const LEVEL = { none: 0, read: 1, acceptance: 1, completion: 2 } as const;
+const LEVEL = { none: 0, read: 1, acceptance: 2, completion: 3 } as const; // for reporting the strongest; claims check the set
 type Level = keyof typeof LEVEL;
 
 // ---------------------------------------------------------------- what each assertion can establish
@@ -184,18 +184,18 @@ export function staticCheck(store: StoreView, rev: StoredRevision): StaticResult
   });
   if (!ac.expectedObservation.assertions.length) reasons.push({ code: "expected_observation_empty", detail: "the acceptance case expects nothing" });
 
-  // 5. what the grounded observations can establish vs what the meaning claims (acceptance is not completion)
+  // 5. what the grounded observations can establish vs what the meaning claims (acceptance is not completion; a value shown
+  //    back is neither): a read needs a grounded read, accepted needs acceptance or completion, completed needs completion
+  const levels = new Set<Level>(ac.expectedObservation.assertions.filter((_, i) => grounded[i]).map(assertionLevel));
   let level = "none" as Level;
-  ac.expectedObservation.assertions.forEach((a, i) => {
-    if (grounded[i] && LEVEL[assertionLevel(a)] > LEVEL[level]) level = assertionLevel(a);
-  });
+  for (const l of levels) if (LEVEL[l] > LEVEL[level]) level = l;
   const claim = rev.meaning.effect.claim;
   const need: Level = claim === "completed" ? "completion" : claim === "accepted" ? "acceptance" : "read";
-  const enough = claim === "read" ? level === "read" : LEVEL[level] >= LEVEL[need];
+  const enough = claim === "read" ? levels.has("read") : claim === "accepted" ? levels.has("acceptance") || levels.has("completion") : levels.has("completion");
   if (!enough) {
     const sug = decisiveSuggestion(rev);
     reasons.push({ code: claim === "read" ? "read_not_distinguishing" : "effect_overstated",
-      detail: `the meaning claims "${claim}" but the grounded observations establish at most "${level}"`, expected: need, observed: level });
+      detail: `the meaning claims "${claim}" but the grounded observations establish ${levels.size ? [...levels].map((l) => `"${l}"`).join(", ") : "nothing"}`, expected: need, observed: level });
     gaps.push(mkGap(rev, "effect_overstated", claim,
       claim === "read" ? `Which value does "${name}" show for ${input[ac.actorAndTarget.target.recordInput]} that another record does not have?`
         : `What shows that "${name}" ${claim === "completed" ? "was carried out" : "was accepted"} for ${input[ac.actorAndTarget.target.recordInput]}, beyond an HTTP status, an echo or an acknowledgement?`,
@@ -309,7 +309,8 @@ function evaluate(a: Assertion, input: Record<string, string>, last: EnvResponse
   }
 }
 
-async function runCase(store: StoreView, P: string, env: TestEnvironment, ac: AcceptanceCase, b: Binding, grounded: boolean[]): Promise<Observation[]> {
+async function runCase(store: StoreView, P: string, env: TestEnvironment, ac: AcceptanceCase, b: Binding, grounded: boolean[]):
+  Promise<{ obs: Observation[]; changed: boolean }> {
   await env.reset(ac.initialState.seed);
   const auth = await env.login({ account: ac.actorAndTarget.actor.account, tenant: ac.actorAndTarget.actor.tenant });
   const tenant = ac.actorAndTarget.target.tenant;
@@ -319,7 +320,27 @@ async function runCase(store: StoreView, P: string, env: TestEnvironment, ac: Ac
   const secrets = env.secrets();
   const mask = (s: string) => secrets.reduce((acc, x) => acc.split(x).join("<secret>"), s);
   const last = responses.filter(Boolean).pop();
-  return ac.expectedObservation.assertions.map((a, i) => ({ assertion: a, grounded: grounded[i], ...evaluate(a, ac.input, last, before, after, mask) }));
+  const obs = ac.expectedObservation.assertions.map((a, i) => ({ assertion: a, grounded: grounded[i], ...evaluate(a, ac.input, last, before, after, mask) }));
+  return { obs, changed: canonical({ r: before.records, c: before.receipts }) !== canonical({ r: after.records, c: after.receipts }) };
+}
+
+const SAFE_METHODS = ["GET", "HEAD"];
+/** Why running this revision and its contrasts can change portal state (empty = nothing it sends is a write). Decided from
+ *  the requests and the actions' own claims, never only from the claim of the revision under test. */
+export function writeReasons(store: StoreView, rev: StoredRevision, contrasts: Contrast[]): string[] {
+  const P = rev.identity.portalRef;
+  const unsafe = (b: Binding) => b.steps.map((s) => store.template(P, s.template)).filter((t) => !t || !SAFE_METHODS.includes(t.method.toUpperCase()))
+    .map((t) => (t ? `${t.method.toUpperCase()} ${t.url.split("?")[0]}` : "an unresolved request"));
+  const others = new Map(store.otherActions(P, rev.identity.actionId).map((o) => [o.identity.actionId, o]));
+  const out: string[] = [];
+  if (rev.meaning.effect.claim !== "read") out.push(`the meaning claims "${rev.meaning.effect.claim}"`);
+  for (const u of unsafe(rev.binding)) out.push(`the candidate sends ${u}`);
+  for (const c of contrasts) {
+    for (const u of unsafe(c.binding)) out.push(`look-alike "${c.name}" sends ${u}`);
+    const o = c.actionId ? others.get(c.actionId) : undefined;
+    if (o && o.meaning.effect.claim !== "read") out.push(`look-alike "${c.name}" is mapped as "${o.meaning.effect.claim}"`);
+  }
+  return [...new Set(out)];
 }
 
 export type VerifyContext = { now?: () => string; currentFixtureVersion?: string | null };
@@ -362,15 +383,21 @@ export async function verifyRevision(store: StoreView, rev: StoredRevision, env:
   if (env.fixture.id !== ac.initialState.fixture.id || env.fixture.version !== ac.initialState.fixture.version) {
     return incomplete("fixture_mismatch", `the environment runs ${env.fixture.id}@${env.fixture.version.slice(0, 19)}, the case needs ${ac.initialState.fixture.id}@${ac.initialState.fixture.version.slice(0, 19)}`);
   }
-  if (rev.meaning.effect.claim !== "read" && !env.authorizedForWrites) return incomplete("not_authorized", "state-changing checks need an environment authorized for writes");
+  // nothing is sent before this: a write (by method, or by the action's own mapping) runs only where writes are authorized
+  const writes = writeReasons(store, rev, st.contrasts);
+  if (writes.length && !env.authorizedForWrites) return incomplete("not_authorized", `state-changing checks need an environment authorized for writes: ${writes.join("; ")}`);
 
   let cand: Observation[];
+  let candChanged = false;
   const contrastOut: VerificationRecord["contrast"] = [];
   try {
-    cand = await runCase(store, P, env, ac, rev.binding, st.grounded);
+    ({ obs: cand, changed: candChanged } = await runCase(store, P, env, ac, rev.binding, st.grounded));
+    // a look-alike is told apart only by an observation that establishes the effect, is grounded in the independent
+    // evidence and that the candidate itself produced: an impossible or ungrounded assertion fails on both and proves nothing
+    const decisive = cand.map((o) => o.passed && o.grounded && assertionLevel(o.assertion) !== "none");
     for (const c of st.contrasts) {
-      const obs = await runCase(store, P, env, ac, c.binding, st.grounded);
-      contrastOut.push({ name: c.name, actionId: c.actionId, executed: true, passedSameCheck: obs.every((o) => o.passed), observations: obs });
+      const { obs } = await runCase(store, P, env, ac, c.binding, st.grounded);
+      contrastOut.push({ name: c.name, actionId: c.actionId, executed: true, passedSameCheck: !obs.some((o, i) => !o.passed && decisive[i]), observations: obs });
     }
   } catch (ex: any) {
     if (ex instanceof InfraError) return incomplete(ex.kind, ex.message);
@@ -387,14 +414,27 @@ export async function verifyRevision(store: StoreView, rev: StoredRevision, env:
   const gaps: Gap[] = [...st.gaps];
   const evRefs = ac.observationSource.evidence;
   const failedGrounded = cand.filter((o) => o.grounded && !o.passed);
+  const failedUngrounded = cand.filter((o) => !o.grounded && !o.passed);
+  const readWrote = rev.meaning.effect.claim === "read" && candChanged;
   let decision: Decision;
-  if (failedGrounded.length) {
+  if (failedGrounded.length || readWrote) {
     decision = "contradicted";
+    if (readWrote) {
+      reasons.unshift({ code: "read_changed_state", detail: `the meaning claims "read" but the readback of tenant ${ac.actorAndTarget.target.tenant} changed after the candidate ran`,
+        expected: "unchanged readback", observed: "changed", refs: rev.binding.steps.map((s) => s.template) });
+    }
     for (const o of failedGrounded) {
       reasons.unshift({ code: "observation_conflicts", detail: `expected ${describe(o.assertion, ac.input)}; the portal did otherwise`,
         expected: o.expected, observed: o.observed, refs: [...rev.binding.steps.map((s) => s.template), ...evRefs] });
     }
   } else {
+    // every expected observation must hold for the candidate, grounded or not: an assertion it fails blocks "complete"
+    for (const o of failedUngrounded) {
+      reasons.push({ code: "observation_not_met", detail: `the acceptance case expects ${describe(o.assertion, ac.input)}; the candidate did otherwise`,
+        expected: o.expected, observed: o.observed });
+      gaps.push(mkGap(rev, "observation_not_met", o.assertion, `The acceptance case expects ${describe(o.assertion, ac.input)}, but running "${rev.meaning.businessAction}" did otherwise. Is the expectation or the mapping wrong?`,
+        "a corrected expected observation, or evidence that the portal produces it", o.assertion, evRefs, "disputed_fact"));
+    }
     const fooled = contrastOut.filter((c) => c.passedSameCheck);
     for (const c of fooled) {
       reasons.push({ code: "contrast_case_passes", detail: `"${c.name}" passes the same check, so the check cannot tell it from "${rev.meaning.businessAction}"`,
@@ -405,7 +445,7 @@ export async function verifyRevision(store: StoreView, rev: StoredRevision, env:
         `Which observation does "${rev.meaning.businessAction}" produce for ${ac.input[ac.actorAndTarget.target.recordInput]} that "${c.name}" does not?`,
         `an observation that "${c.name}" does not produce, e.g. ${sug ? describe(sug, ac.input) : "a readback of the target"}`, sug, evRefs));
     }
-    decision = fooled.length || st.reasons.length ? "partial" : "complete";
+    decision = fooled.length || failedUngrounded.length || st.reasons.length ? "partial" : "complete";
   }
   if (decision === "contradicted") gaps.length = 0; // a contradiction is reported as expected vs observed, not as a question
   return finish({ status: "decided", decision, reasons, candidate: { executed: true, observations: cand }, contrast: contrastOut, gaps, routedTo: null, infraFault: null });

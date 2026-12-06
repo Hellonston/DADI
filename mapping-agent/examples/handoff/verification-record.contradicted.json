@@ -1,5 +1,5 @@
 {
-  "id": "ver_38399aa2f2832c09",
+  "id": "ver_d7d930cd815dc840",
   "schema": "dadi.verification-record/1",
   "portalRef": "draft-submit-portal",
   "actionId": "act_1",
@@ -18,7 +18,7 @@
       "id": "draft-submit",
       "version": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace"
     },
-    "checkVersion": "dadi-acceptance-check/1.0.0"
+    "checkVersion": "dadi-acceptance-check/1.1.0"
   },
   "environment": {
     "id": "draft-submit-local",
@@ -148,7 +148,7 @@
       "name": "save draft",
       "actionId": null,
       "executed": true,
-      "passedSameCheck": false,
+      "passedSameCheck": true,
       "observations": [
         {
           "assertion": {

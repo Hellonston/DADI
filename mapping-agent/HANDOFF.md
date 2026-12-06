@@ -103,6 +103,8 @@ Rules:
 - **Idempotent.** The same `gapId` gets the same reply. The same question under a new `gapId` becomes an alias of the same gap.
 - **Bare assertions do not count.** A reply such as "yes, that is Submit" with no evidence is recorded and the gap stays `open`.
 - **Evidence makes a new revision.** The mapping side answers with evidence through `store.answerGap(...)` or `npm run handoff -- answer`. That creates a new revision through the same gate and verifies it.
+  An action published from a mapping run has no acceptance case yet: the answer must bring one (`--acceptance-case ac.json`), otherwise it is
+  rejected with `acceptance_case_missing` before anything is stored.
 - **You close the gap.** Only the builder closes a gap, after its own check passes: `store.closeGap(portal, gapId, { passed: true, ref })` or
   `npm run handoff -- close <portal> <gapId> --check-ref <id>`.
 
@@ -115,7 +117,7 @@ npm run demo:enforcement   # swaps Save Draft in for Submit: shows the failing c
 npm run test:ambiguity     # held-out ambiguity detection, separate from the gate (add -- --model for the Decisions API)
 ```
 
-`test:handoff` runs 12 mandatory tests, a secrets test and one agent-output test. They use the Save Draft vs Submit fixture portal in
+`test:handoff` runs 12 mandatory tests, a secrets test, 9 review regressions (R1–R9) and one agent-output test. They use the Save Draft vs Submit fixture portal in
 `test/fixtures/draft-submit/`: same URL, same HTTP 200 page and the same echo for both buttons, and only Submit issues a receipt.
 Model proposals are stubbed, including confidently wrong ones with confidence 0.99 that claim to be `complete`.
 
@@ -133,6 +135,12 @@ Model proposals are stubbed, including confidently wrong ones with confidence 0.
 | 10 | timeout, hung portal, expired test login | `unverified`, `verification_incomplete` routed to the test owner, no mapping question |
 | 11 | freshness and bypass | a new revision or a new fixture makes old records stale. Direct, forged import and agent output can never be `complete` |
 | 12 | contract | complete, partial and contradicted handoffs, records, and ask and reply all validate against the committed schemas, and the schemas match the producer |
+| R1 | Save Draft as "submit form" plus an impossible assertion (`response_status 999`) | not complete: a look-alike is told apart only by a grounded, effect-establishing observation the candidate produced (`contrast_case_passes`), and an expected observation the candidate fails blocks `complete` (`observation_not_met`) |
+| R2 | Submit claimed as `read` | not run in an environment without `authorizedForWrites` (any non-GET step, in the candidate or a look-alike, needs it); where it runs, a read that changes the readback is `contradicted` (`read_changed_state`) |
+| R3 | templates carry another host (the production URL of the mapped site) | every request goes to the environment's `baseUrl`; the template host gets nothing |
+| R4 | a hand-written record that says `complete` | ignored: records count only with this store's signature |
+| R5 | assertion order, read vs acknowledgement | a read needs a grounded read, `accepted` needs an acknowledgement or completion, `completed` needs completion |
+| R6–R9 | answering a gap without an acceptance case, an aliased gap asked again, a renamed action from the pipeline, a portal written with its port | rejection instead of a crash, idempotent reply, the registry's id kept, one id for one portal |
 
 CI: `.github/workflows/mapping-agent.yml` runs these steps:
 
@@ -151,7 +159,7 @@ CI: `.github/workflows/mapping-agent.yml` runs these steps:
   "boundTo": {                         // a record only counts for exactly this content
     "contentHash": "sha256:…", "evidenceVersions": { "ev_…": "sha256:…" }, "templateVersions": { "tpl_…": "sha256:…" },
     "acceptanceCaseVersion": "sha256:…", "fixture": { "id": "draft-submit", "version": "sha256:…" },
-    "checkVersion": "dadi-acceptance-check/1.0.0"
+    "checkVersion": "dadi-acceptance-check/1.1.0"
   },
   "environment": { "id": "…", "fixtureVersion": "sha256:…", "authorizedForWrites": true },
   "startedAt": "…", "finishedAt": "…",
@@ -168,8 +176,15 @@ CI: `.github/workflows/mapping-agent.yml` runs these steps:
 
 A record is fresh only if:
 
-- its `boundTo` equals the revision's current content, evidence, template, acceptance case and fixture versions, and
+- it was written by this store's `verify`: it matches the schema, its `id` is the hash of its content, and its signature
+  (`verifications/<id>.mac`, an HMAC with the store's own key `.store-key`) is valid,
+- its `boundTo` equals the revision's current content, evidence, template, acceptance case and fixture versions,
+- its fixture version is the one the portal runs now (the version the last environment that ran the case reported; no known
+  version means stale), and
 - its `checkVersion` equals the gate's current one.
+
+A `complete` record must also show the candidate and every look-alike executed, every look-alike failing, and an environment authorized
+for whatever the check sends.
 
 Anything else leaves the revision `unverified` with `verification_stale`. Infrastructure faults never decide anything and never ask the
 mapping side a question. They go to the test owner's queue (`npm run handoff -- queue <portal>`). Test passwords, admin keys
@@ -179,7 +194,11 @@ the example generator refuses to write a file that contains one.
 ## 5. Running acceptance checks against a test environment
 
 State-changing checks run only in an environment marked `authorizedForWrites`. Otherwise the record is
-`verification_incomplete` (`not_authorized`).
+`verification_incomplete` (`not_authorized`) and nothing is sent. What counts as state-changing is decided from the requests, before
+anything runs: a claim other than `read`, any non-GET/HEAD step in the candidate or in a look-alike, or a look-alike mapped as a write.
+
+Templates keep the URL of the site they were mapped on. Only their path and query are used: they are resolved against the
+environment's `baseUrl`, so a check never reaches the production portal and the test session cookie never leaves the test host.
 
 ```bash
 npm run handoff -- verify <portal> <actionId> <revision> --env env.json

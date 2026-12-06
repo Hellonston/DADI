@@ -453,18 +453,25 @@ export async function verify(site: string, o: { replay?: string; ops?: string; a
       const r = out.result;
       const steps = op.steps && op.steps.length ? op.steps : [{}];
       const last = steps[steps.length - 1].response || {};
+      // the session probe has no steps and no form: logging in (or reaching the site) is its evidence. A form the explorer
+      // never submitted has no steps either, but it has no recorded result to compare with: it is never "verified".
+      const probe = !(op.steps || []).length && !op.form;
       if (op.effect === "read") {
         const vals = [...Object.values(inp).map((v) => String(v)), ...Object.values<any>(op.inputs)
           .flatMap((i) => [...(i.values || []), i.sample]).filter((x) => x !== null && x !== undefined && x !== "").map((x) => String(x))];
         const same = (last.title && r.title && titleShape(last.title, vals) === titleShape(r.title, vals)) ||
           (last.mime && String(r.mime || "").split(";")[0] === String(last.mime).split(";")[0]) || "json" in r ||
-          !(op.steps || []).length; // the session probe: logging in (or reaching the site) is the evidence
+          probe;
         // the result must carry something: an empty body or {"data":"0"} is not evidence that the operation works
-        const real = !(op.steps || []).length || U.substantive(r);
-        const ok = out.ok && (r.status || 200) < 400 && !!same && real;
-        results[k] = { status: ok ? "verified" : "failed", via: out.via, ms: out.ms, input: inp, ...(out.ok && same && !real ? { reason: "empty or trivial result" } : {}),
+        const real = probe || U.substantive(r);
+        const ran = out.ok && (r.status || 200) < 400 && real;
+        const unrecorded = !(op.steps || []).length && !!op.form;
+        const ok = ran && !!same && !unrecorded;
+        results[k] = { status: ok ? "verified" : ran && unrecorded ? "ran_without_evidence" : "failed", via: out.via, ms: out.ms, input: inp,
+          ...(out.ok && same && !real ? { reason: "empty or trivial result" }
+            : ran && unrecorded ? { reason: "form never submitted while mapping: no recorded result to compare with" } : {}),
           evidence: r.title || r.file || ("json" in r ? JSON.stringify(r.json).slice(0, 80) : "") ||
-            ((op.steps || []).length ? "" : replay.login ? "logged in" : "site reachable") };
+            (probe ? (replay.login ? "logged in" : "site reachable") : "") };
       } else {
         const after = await snapshot();
         const newLines = after.split(/[\[\]{},]/).filter((ln) => ln.trim() && !before.includes(ln));

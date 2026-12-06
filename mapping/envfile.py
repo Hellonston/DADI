@@ -16,10 +16,8 @@ def load(paths=None):
                 if not m:
                     continue
                 k, v = m.group(1), m.group(2).strip()
-                if v[:1] in ("'", '"') and v[-1:] == v[:1] and len(v) >= 2:
-                    v = v[1:-1]
-                else:
-                    v = re.sub(r"\s+#.*$", "", v)
+                q = re.match(r"""^(["'])(.*?)\1(\s+#.*|\s*)$""", v)
+                v = q.group(2) if q else re.sub(r"(^|\s+)#.*$", "", v).strip()
                 if v and not os.environ.get(k):
                     os.environ[k] = v
         loaded.append(p)

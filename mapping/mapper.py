@@ -771,7 +771,7 @@ def response_evidence(c, fields_):
     if c["res_json"] is not None:
         j = c["res_json"]
         j = j.get("d", j) if isinstance(j, dict) and set(j) == {"d"} else j   # ASP.NET page methods wrap in {"d": ...}
-        out["json_keys"] = list(j.keys())[:20] if isinstance(j, dict) else (list(j[0].keys())[:20] if j and isinstance(j[0], dict) else [])
+        out["json_keys"] = list(j.keys())[:20] if isinstance(j, dict) else (list(j[0].keys())[:20] if isinstance(j, list) and j and isinstance(j[0], dict) else [])
     # caller values the response shows back (e.g. the requested id): evidence that it answered that request
     out["echoes"] = [k for k, f in fields_.items() if f["kind"] == "parameter" and isinstance(f.get("sample"), str)
                      and len(f["sample"]) >= 3 and f["sample"] in txt]

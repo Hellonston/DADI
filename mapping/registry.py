@@ -12,6 +12,8 @@ Matching a mapped action to the registry, in this order, always within the same 
 2. same request signature (universal.request_signature: the request that carries the effect) and verb.
    This keeps the id when only the name changed.
 Otherwise it is a new business action: the next act_N.
+A form the explorer saw and did not submit has the generic verb "write": it matches the same request once a later run
+executes it (create/update/delete), so seeing a form and then submitting it never makes two ids.
 
 The registry is a JSON file (default mapping/action_registry.json, or --registry / DADI_REGISTRY).
 """
@@ -24,6 +26,24 @@ import universal as U  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PATH = os.path.join(HERE, "action_registry.json")
+
+
+WRITES = ("create", "update", "delete", "write")
+
+
+def site_key(site):
+    """The portal a site names, as a store key ("127.0.0.1:8770" and "127.0.0.1-8770" are one portal)."""
+    k = re.sub(r"^[^a-z0-9]+|-+$", "", re.sub(r"[^a-z0-9._-]+", "-", str(site).lower()))[:81]
+    return k or "portal"
+
+
+def verb_matches(a, b):
+    """Same verb, or a not-yet-submitted form ("write") and the executed write it turns into."""
+    return a == b or (("write" in (a, b)) and a in WRITES and b in WRITES)
+
+
+def _sig_key(s):
+    return re.sub(r"__(create|update|delete|write)_", "__write_", str(s), count=1)
 
 
 def norm_name(name):
@@ -88,14 +108,18 @@ def assign(reg, site, items, run=None):
     claimed, out = set(), []
     today = date.today().isoformat()
     for it in items:
+        sk = site_key(site)
         cands = [e for e in reg["actions"].values()
-                 if e["site"] == site and e["verb"] == it["verb"] and e["action_id"] not in claimed]
+                 if site_key(e["site"]) == sk and verb_matches(e["verb"], it["verb"]) and e["action_id"] not in claimed]
         nm = norm_name(it["name"])
         match = None
         if it["named"]:
-            match = next((e for e in cands if nm in e["names"]), None)
+            match = next((e for e in cands if e["verb"] == it["verb"] and nm in e["names"]), None)
         if match is None:
-            match = next((e for e in cands if it["signature"] in e["signatures"]), None)
+            match = next((e for e in cands if e["verb"] == it["verb"] and it["signature"] in e["signatures"]), None)
+        if match is None:
+            match = next((e for e in cands if e["verb"] != it["verb"]
+                          and any(_sig_key(s) == _sig_key(it["signature"]) for s in e["signatures"])), None)
         if match is None:
             aid = f"act_{reg['next_id']}"
             reg["next_id"] += 1
@@ -111,6 +135,8 @@ def assign(reg, site, items, run=None):
             change = "revised"
         else:
             change = "same"
+        if match["verb"] == "write" and it["verb"] != "write":
+            match["verb"] = it["verb"]   # the form was submitted: its verb is now known
         if it["named"]:
             if nm not in match["names"]:
                 match["names"].append(nm)

@@ -76,7 +76,19 @@ export class HttpTestEnvironment implements TestEnvironment {
     const j: any = await r.json().catch(() => ({}));
     return { account: actor.account, tenant: actor.tenant, csrf: j.csrf ?? null, cookie };
   }
+  /** Templates keep the URL of the portal they were mapped on (e.g. the production site). Only their path and query are
+   *  used: they are resolved against this environment's baseUrl, so no request (and no test session cookie) ever goes to
+   *  another host. */
+  target(url: string): string {
+    const base = new URL(this.o.baseUrl);
+    let u: URL;
+    try { u = new URL(url, base); } catch { throw new InfraError("error", "a request template has an invalid URL"); }
+    const t = new URL(u.pathname + u.search, base);
+    if (t.origin !== base.origin) throw new InfraError("error", "a request would leave the test environment");
+    return t.toString();
+  }
   async send(req: SentRequest, auth: AuthContext): Promise<EnvResponse> {
+    const url = this.target(req.url);
     const headers: Record<string, string> = { ...req.headers, cookie: auth.cookie };
     let body: string | undefined;
     if (req.bodyKind === "form") {
@@ -86,7 +98,7 @@ export class HttpTestEnvironment implements TestEnvironment {
       headers["content-type"] = "application/json";
       body = JSON.stringify(req.body);
     }
-    const r = await this.call(req.url, { method: req.method, headers, body }, `${req.method} ${new URL(req.url).pathname}`);
+    const r = await this.call(url, { method: req.method, headers, body }, `${req.method} ${new URL(url).pathname}`);
     const text = await r.text();
     const loc = r.headers.get("location") || "";
     if (r.status === 401 || /\/login\b/.test(loc)) throw new InfraError("login_expired", "the test session expired during verification");

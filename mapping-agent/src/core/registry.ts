@@ -7,6 +7,8 @@
 // - A different business action gets a new actionId.
 // Matching, always within the same site: 1) same business name and verb (when the name is a business action);
 // 2) same request signature and verb. Otherwise it is a new business action: the next act_N.
+// A form the explorer saw and did not submit has the generic verb "write": it matches the same request once a later run
+// executes it (create/update/delete), so seeing a form and then submitting it never makes two ids.
 // The registry file is shared with the Python version (same format, same fingerprints).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,17 +66,27 @@ export function save(reg: Registry): string {
 
 export type Item = { name: string; verb: string; named: boolean; signature: string; fingerprint: string };
 
+const WRITES = ["create", "update", "delete", "write"];
+/** The portal a site names, as a store key ("127.0.0.1:8770" and "127.0.0.1-8770" are one portal). */
+export const siteKey = (site: string) => String(site).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+|-+$/g, "").slice(0, 81) || "portal";
+/** Same verb, or a not-yet-submitted form ("write") and the executed write it turns into. */
+export const verbMatches = (a: string, b: string) => a === b || ((a === "write" || b === "write") && WRITES.includes(a) && WRITES.includes(b));
+const sigKey = (s: string) => String(s).replace(/__(create|update|delete|write)_/, "__write_");
+const sigMatches = (a: string, b: string, generic: boolean) => a === b || (generic && sigKey(a) === sigKey(b));
+
 /** Returns [{action_id, revision, change}] with change in new | same | revised. */
 export function assign(reg: Registry, site: string, items: Item[], run: string | null = null) {
   const claimed = new Set<string>();
   const out: { action_id: string; revision: number; change: string }[] = [];
   const today = new Date().toISOString().slice(0, 10);
   for (const it of items) {
-    const cands = Object.values(reg.actions).filter((e: any) => e.site === site && e.verb === it.verb && !claimed.has(e.action_id));
+    const site_ = siteKey(site);
+    const cands = Object.values(reg.actions).filter((e: any) => siteKey(e.site) === site_ && verbMatches(e.verb, it.verb) && !claimed.has(e.action_id));
     const nm = normName(it.name);
     let match: any = null;
-    if (it.named) match = cands.find((e: any) => e.names.includes(nm)) || null;
-    if (!match) match = cands.find((e: any) => e.signatures.includes(it.signature)) || null;
+    if (it.named) match = cands.find((e: any) => e.verb === it.verb && e.names.includes(nm)) || null;
+    if (!match) match = cands.find((e: any) => e.verb === it.verb && e.signatures.includes(it.signature)) || null;
+    if (!match) match = cands.find((e: any) => e.verb !== it.verb && e.signatures.some((s: string) => sigMatches(s, it.signature, true))) || null;
     let change: string;
     if (!match) {
       const aid = `act_${reg.next_id}`;
@@ -88,6 +100,7 @@ export function assign(reg: Registry, site: string, items: Item[], run: string |
       match.history.push({ revision: match.revision, fingerprint: it.fingerprint, mapped_at: today, run });
       change = "revised";
     } else change = "same";
+    if (match.verb === "write" && it.verb !== "write") match.verb = it.verb; // the form was submitted: its verb is now known
     if (it.named) {
       if (!match.names.includes(nm)) match.names.push(nm);
       match.name = it.name;
