@@ -1,7 +1,10 @@
 // DADI mapping: captura HAR + log de acciones de la persona (clicks, submits, inputs).
-// Uso: node capture.js <url> [outDir] [--headless] [--script=flujo.js]
+// Uso: node capture.js <url> [outDir] [--headless] [--script=flujo.js] [--repeat=2]
 //   Sin --script se abre el navegador y tú haces el trabajo; cierra la ventana para terminar.
 //   Marca intenciones de negocio desde la consola del navegador: __dadiMark("crear orden")
+//   --repeat=2 corre el flujo dos veces con inputs distintos (el flujo recibe {run}); el mapper compara
+//   las dos pasadas para separar parámetros de constantes.
+//   La clave de DADI_PASS se borra del HAR al terminar.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -11,6 +14,8 @@ const url = args.find(a => !a.startsWith('--'));
 const outDir = args.filter(a => !a.startsWith('--'))[1] || 'capture';
 const headless = args.includes('--headless');
 const scriptArg = args.find(a => a.startsWith('--script='));
+const repeat = parseInt((args.find(a => a.startsWith('--repeat=')) || '--repeat=1').split('=')[1], 10);
+const { scrubHar } = require('./scrub');
 if (!url) { console.error('uso: node capture.js <url> [outDir] [--headless] [--script=flujo.js]'); process.exit(1); }
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -31,12 +36,16 @@ const { INIT } = require('./instrument');
   await page.goto(url);
   if (scriptArg) {
     const flow = require(path.resolve(scriptArg.split('=')[1]));
-    await flow(page, intent => log({ kind: 'intent', t: Date.now(), intent }));
+    for (let run = 0; run < repeat; run++) {
+      if (run) await page.goto(url);
+      await flow(page, intent => log({ kind: 'intent', t: Date.now(), intent }), { run, repeat });
+    }
   } else {
     console.log('Haz el trabajo en el navegador. Cierra la ventana para terminar.');
     await new Promise(r => page.on('close', r));
   }
   await context.close();
   await browser.close();
-  console.log('listo:', outDir);
+  const n = scrubHar(path.join(outDir, 'network.har'));
+  console.log('listo:', outDir, n ? `(${n} apariciones de la clave borradas del HAR)` : '');
 })();

@@ -162,6 +162,7 @@ async function login(page) {
   fs.writeFileSync(path.join(outDir, 'forms.json'), JSON.stringify(formsSeen, null, 1));
   await context.close();
   await browser.close();
+  require('./scrub').scrubHar(path.join(outDir, 'network.har'));
   const writes = formsSeen.filter(f => !f.executed).length;
   console.log(`Listo: ${visited.size} páginas, ${formsSeen.length} formularios (${writes} de escritura sin ejecutar, ver forms.json) -> ${outDir}`);
 })();

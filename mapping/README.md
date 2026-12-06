@@ -31,6 +31,27 @@ Por qué `transport: cli` (`dadi-run`) y no `http`: el transport http del host m
 
 Para mapear escrituras reales (crear, editar, anular) en un sitio de verdad, lo correcto es que una persona o el agente CUA haga el trabajo con `capture.js` (graba lo mismo mientras alguien opera), porque el explorador automático no debe escribir en sistemas reales.
 
+## dadi-run: ejecutar las operaciones mapeadas (etapa Build)
+
+`dadi-run` repite por HTTP lo que el Mapping dejó en `replay.json`, como lo haría el navegador, y devuelve JSON. Es el `command` del transport `cli` de la integration definition.
+
+```bash
+./dadi-run install runs/<sitio>_<hora>          # deja replay.json en sites/<id>/
+export DADI_PORTAL_SECRET='usuario:clave'        # el nombre exacto sale en credentialEnv
+echo '{"estado":"Emitida"}' | ./dadi-run run --site <id> --op buscar_guia
+./dadi-run list                                  # operaciones e inputs de cada sitio
+./dadi-run verify --site <id> [--allow-writes]   # repite cada operación con los valores grabados
+ln -s "$PWD/dadi-run" /usr/local/bin/dadi-run    # para que Harness lo encuentre en el PATH
+```
+
+Lo que resuelve solo, con reglas universales: login y cookies (y vuelve a entrar si la sesión expira), estado de página fresco antes de cada POST (`__VIEWSTATE`, `__EVENTVALIDATION`, `javax.faces.ViewState`, csrf, sin nombres fijos), ids y tokens que salen de respuestas anteriores, timestamps anti-caché, y combos por su texto visible ("Metropolitana" -> valor de la opción). Si el replay HTTP falla, repite la operación en un navegador real llenando los mismos campos (`DADI_FORCE_BROWSER=1` lo fuerza).
+
+Cada campo de cada paso queda clasificado en `replay.json`: `parametro` (lo escribe la persona; pasa al inputSchema con el nombre de su etiqueta visible y, si es un combo fijo, con `enum`), `estado_pagina`, `dependencia`, `sesion`, `boton`, `constante`, `timestamp` o `secreto`. Con dos pasadas de inputs distintos (`capture.js --repeat=2`) la variación entre pasadas confirma qué es parámetro.
+
+Portal de prueba vivo, estilo ASP.NET WebForms con ViewState firmado y EventValidation de verdad: `python3 ejemplo/portales/webforms.py` (usuario `operador`, clave `sgt2026`), con el flujo del operador en `ejemplo/flujos/webforms.js`.
+
+Las contraseñas nunca quedan en los artefactos: `capture.js` y `explore.js` las borran del HAR y el mapper las enmascara por nombre de campo o por valor.
+
 ## Principio: nada específico del sitio en el código
 
 El código solo tiene reglas que valen para cualquier sitio y stack. Todo lo que depende del sitio lo decide la **Decisions API (Jev)** de OpenRouter.
@@ -76,5 +97,7 @@ Pendiente: correr con una `OPENROUTER_API_KEY` real y comparar contra la línea 
 - `instrument.js`: script que registra clicks, submits e intenciones en cada página.
 - `capture.js`: Playwright, graba HAR + log de clicks/submits/intenciones.
 - `mapper.py`: pipeline (solo librería estándar).
+- `universal.py`: reglas universales compartidas por mapper y dadi-run (ruido e ids portados de har2sdk, MIT; ver NOTICE).
+- `dadi-run`, `dadi_run.py`: runner de las operaciones.
 - `evaluar.py`: precisión y recall contra etiquetas.
 - `ejemplo/`: portales de juguete. `portal_php.py` (login demo/demo, listados, búsqueda, formularios de escritura, links de eliminar) sirve para probar `./dadi map http://127.0.0.1:8770/` sin internet.
