@@ -1,0 +1,157 @@
+{
+  "site": "127.0.0.1",
+  "decided_by": "baseline",
+  "stats": {
+    "har_entries": 40,
+    "tras_reglas_universales": 16,
+    "descartadas": {
+      "estatico": 24
+    },
+    "criticas": 8,
+    "costo_jev": 0
+  },
+  "acciones": {
+    "intención: iniciar sesión": {
+      "uso_pct": 25.0,
+      "veces": 1,
+      "verbo": "auth",
+      "pasos": [
+        {
+          "har_index": 3,
+          "method": "POST",
+          "url": "http://127.0.0.1:8770/login.php",
+          "query": [],
+          "verb": "auth",
+          "role": "auth",
+          "p_critical": 0.8,
+          "decided_by": "baseline",
+          "critical_reason": null,
+          "body": {
+            "usuario": "demo",
+            "clave": "demo"
+          },
+          "ui_trigger": "intención: iniciar sesión",
+          "depends_on": []
+        }
+      ]
+    },
+    "buscar cliente": {
+      "uso_pct": 75.0,
+      "veces": 3,
+      "verbo": "read",
+      "pasos": [
+        {
+          "har_index": 19,
+          "method": "GET",
+          "url": "http://127.0.0.1:8770/buscar.php",
+          "query": [
+            "q"
+          ],
+          "verb": "read",
+          "role": "business_read",
+          "p_critical": 0.7,
+          "decided_by": "baseline",
+          "critical_reason": null,
+          "body": null,
+          "ui_trigger": "intención: formulario \"Buscar\" GET /buscar.php",
+          "depends_on": []
+        },
+        {
+          "har_index": 28,
+          "method": "GET",
+          "url": "http://127.0.0.1:8770/cliente.php",
+          "query": [
+            "id"
+          ],
+          "verb": "read",
+          "role": "business_read",
+          "p_critical": 0.7,
+          "decided_by": "baseline",
+          "critical_reason": null,
+          "body": null,
+          "ui_trigger": "intención: ver /cliente.php?id={…}",
+          "depends_on": []
+        },
+        {
+          "har_index": 31,
+          "method": "GET",
+          "url": "http://127.0.0.1:8770/api/saldo.php",
+          "query": [
+            "id"
+          ],
+          "verb": "read",
+          "role": "business_read",
+          "p_critical": 0.7,
+          "decided_by": "baseline",
+          "critical_reason": null,
+          "body": null,
+          "ui_trigger": "intención: ver /cliente.php?id={…}",
+          "depends_on": []
+        }
+      ]
+    }
+  },
+  "formularios_sin_ejecutar": [
+    {
+      "page": "http://127.0.0.1:8770/nuevo_pedido.php",
+      "page_title": "Nuevo pedido",
+      "method": "POST",
+      "action": "http://127.0.0.1:8770/guardar_pedido.php",
+      "id": "",
+      "submits": [
+        "Crear pedido"
+      ],
+      "fields": [
+        {
+          "name": "cliente_id",
+          "type": "select-one",
+          "label": ""
+        },
+        {
+          "name": "producto",
+          "type": "text",
+          "label": ""
+        },
+        {
+          "name": "cantidad",
+          "type": "number",
+          "label": ""
+        },
+        {
+          "name": "",
+          "type": "submit",
+          "label": ""
+        }
+      ],
+      "hidden_fields": [],
+      "executed": false
+    },
+    {
+      "page": "http://127.0.0.1:8770/cliente.php?id=1",
+      "page_title": "Cliente ACME LTDA",
+      "method": "POST",
+      "action": "http://127.0.0.1:8770/guardar_cliente.php",
+      "id": "ref: <Node>",
+      "submits": [
+        "Guardar cambios"
+      ],
+      "fields": [
+        {
+          "name": "telefono",
+          "type": "text",
+          "label": "Teléfono"
+        },
+        {
+          "name": "",
+          "type": "submit",
+          "label": ""
+        }
+      ],
+      "hidden_fields": [
+        "id",
+        "token"
+      ],
+      "executed": false
+    }
+  ]
+}

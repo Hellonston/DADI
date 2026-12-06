@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DADI — Conector MCP</title>
+  <style>
+    :root {
+      --bg-page: #ffffff;
+      --bg-header: #fafafa;
+      --bg-card: #ffffff;
+      --bg-code: #f5f4f4;
+      --bg-chip: #eceaea;
+      --bg-tab: #f6f4f4;
+      --bg-tab-active: #dbd8d8;
+      --bg-btn-black: #050505;
+      --bg-copy-hover: #eae8e8;
+
+      --ink-wordmark: #050505;
+      --ink-heading: #111111;
+      --ink-active: #333333;
+      --ink-chip: #3d3b3b;
+      --ink-ui: #555555;
+      --ink-body: #666666;
+      --ink-lead: #777777;
+      --ink-muted: #999999;
+      --ink-faint: #aaaaaa;
+      --ink-white: #ffffff;
+
+      --line-hairline: #eeeeee;
+      --line-input: #dddddd;
+      --line-email: #666666;
+
+      --copy-idle: #65a18d;
+      --copy-done: #3b82f6;
+
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03);
+
+      --font-sans: Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-serif: Georgia, "Times New Roman", serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg-page: #0e0e0e;
+      --bg-header: #121212;
+      --bg-card: #141414;
+      --bg-code: #1c1c1c;
+      --bg-chip: #1f1f1f;
+      --bg-tab: #1a1a1a;
+      --bg-tab-active: #2e2e2e;
+      --bg-btn-black: #f5f5f5;
+      --bg-copy-hover: #262626;
+
+      --ink-wordmark: #f5f5f5;
+      --ink-heading: #f2f2f2;
+      --ink-active: #f2f2f2;
+      --ink-chip: #cccccc;
+      --ink-ui: #b0b0b0;
+      --ink-body: #a0a0a0;
+      --ink-lead: #969696;
+      --ink-muted: #777777;
+      --ink-faint: #666666;
+      --ink-white: #0e0e0e;
+
+      --line-hairline: #222222;
+      --line-input: #2e2e2e;
+      --line-email: #555555;
+
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-page);
+      color: var(--ink-heading);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 20px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Header */
+    .header {
+      width: 100%;
+      background-color: var(--bg-header);
+      border-bottom: 1px solid var(--line-hairline);
+      padding: 10px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .wordmark {
+      font-family: var(--font-serif);
+      font-size: 34px;
+      line-height: 34px;
+      font-weight: 400;
+      letter-spacing: -2px;
+      color: var(--ink-wordmark);
+      text-decoration: none;
+      user-select: none;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .theme-toggle {
+      width: 44px;
+      height: 22px;
+      border-radius: 999px;
+      background-color: var(--bg-tab);
+      border: 1px solid var(--line-hairline);
+      padding: 0 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      color: var(--ink-faint);
+      transition: background-color 150ms ease;
+    }
+
+    .theme-toggle:focus-visible {
+      outline: 2px solid var(--ink-heading);
+      outline-offset: 2px;
+    }
+
+    .theme-toggle svg {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+    }
+
+    /* Quiet centered column with side hairlines */
+    .column-wrap {
+      max-width: 630px;
+      margin: 0 auto;
+      padding: 0 20px;
+      border-left: 1px solid var(--line-hairline);
+      border-right: 1px solid var(--line-hairline);
+      min-height: calc(100vh - 55px);
+    }
+
+    .main {
+      max-width: 590px;
+      margin: 0 auto;
+      padding: 56px 0 80px;
+    }
+
+    /* Page intro */
+    .intro {
+      margin-bottom: 36px;
+    }
+
+    .page-title {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 37px;
+      font-weight: 700;
+      letter-spacing: -1px;
+      color: var(--ink-heading);
+    }
+
+    .page-title span {
+      color: var(--ink-faint);
+    }
+
+    .page-lead {
+      margin: 0;
+      font-size: 16px;
+      line-height: 22px;
+      font-weight: 400;
+      color: var(--ink-lead);
+      max-width: 480px;
+    }
+
+    /* Cards */
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--line-hairline);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .card-heading {
+      margin: 0 0 14px;
+      font-size: 20px;
+      line-height: 26px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      color: var(--ink-heading);
+    }
+
+    .step-label {
+      display: block;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-ui);
+      margin-bottom: 8px;
+    }
+
+    /* Email + Generate field */
+    .input-group {
+      display: flex;
+      align-items: center;
+      height: 44px;
+      background-color: var(--bg-card);
+      border: 1px solid var(--line-input);
+      border-radius: 6px;
+      padding: 4px 4px 4px 12px;
+      gap: 8px;
+      transition: border-color 150ms ease;
+    }
+
+    .input-group:focus-within {
+      border-color: var(--ink-heading);
+      outline: 2px solid var(--ink-heading);
+      outline-offset: 2px;
+    }
+
+    .input-group input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-heading);
+      outline: none;
+    }
+
+    .input-group input::placeholder {
+      color: var(--ink-muted);
+    }
+
+    .btn-black {
+      height: 34px;
+      padding: 0 12px;
+      border: none;
+      border-radius: 4px;
+      background-color: var(--bg-btn-black);
+      color: var(--ink-white);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 400;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+
+    .btn-black:hover {
+      opacity: 0.9;
+    }
+
+    .btn-black:active {
+      transform: translateY(1px);
+    }
+
+    .btn-black:focus-visible {
+      outline: 2px solid var(--ink-heading);
+      outline-offset: 2px;
+    }
+
+    /* Code blocks */
+    .code-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background-color: var(--bg-code);
+      border-radius: 10px;
+      padding: 8px 8px 8px 12px;
+      min-height: 40px;
+    }
+
+    .code-text {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 400;
+      color: var(--ink-heading);
+      white-space: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .code-text::-webkit-scrollbar {
+      display: none;
+    }
+
+    .btn-copy {
+      flex-shrink: 0;
+      height: 24px;
+      padding: 0 8px;
+      border: none;
+      border-radius: 6px;
+      background-color: var(--bg-code);
+      color: var(--copy-idle);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      line-height: 16px;
+      font-weight: 400;
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .btn-copy:hover {
+      background-color: var(--bg-copy-hover);
+    }
+
+    .btn-copy.copied {
+      color: var(--copy-done);
+    }
+
+    .btn-copy:focus-visible {
+      outline: 2px solid var(--ink-heading);
+      outline-offset: 2px;
+    }
+
+    /* Token reveal area */
+    .token-output {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line-hairline);
+    }
+
+    .token-output[hidden] {
+      display: none;
+    }
+
+    .chip {
+      margin-top: 10px;
+      background-color: var(--bg-chip);
+      color: var(--ink-chip);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 18px;
+    }
+
+    /* Client tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .tab-btn {
+      height: 36px;
+      padding: 0 12px;
+      border: none;
+      border-radius: 5px;
+      background-color: var(--bg-tab);
+      color: var(--ink-ui);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 400;
+      cursor: pointer;
+      transition: background-color 180ms ease, color 180ms ease, border-radius 180ms ease;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background-color: var(--bg-tab-active);
+      color: var(--ink-active);
+      border-radius: 8px;
+    }
+
+    .tab-btn:focus-visible {
+      outline: 2px solid var(--ink-heading);
+      outline-offset: 2px;
+    }
+
+    .tab-panel[hidden] {
+      display: none;
+    }
+
+    .guide-path {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 700;
+      color: var(--ink-heading);
+      margin: 0 0 6px;
+    }
+
+    .guide-copy {
+      margin: 0;
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--ink-body);
+    }
+
+    /* Tools list */
+    .tools-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .tool-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 0;
+      border-top: 1px solid var(--line-hairline);
+    }
+
+    .tool-row:first-child {
+      border-top: none;
+      padding-top: 0;
+    }
+
+    .tool-row:last-child {
+      padding-bottom: 0;
+    }
+
+    .tool-name {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-heading);
+      white-space: nowrap;
+    }
+
+    .tool-desc {
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-body);
+      text-align: right;
+    }
+
+    /* Subtle entrance motion */
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .card {
+      animation: fadeUp 320ms ease-out both;
+    }
+    .card:nth-child(2) { animation-delay: 50ms; }
+    .card:nth-child(3) { animation-delay: 100ms; }
+    .card:nth-child(4) { animation-delay: 150ms; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .card {
+        animation: none;
+      }
+      .btn-black, .btn-copy, .tab-btn, .theme-toggle {
+        transition: none;
+      }
+    }
+
+    @media (max-width: 520px) {
+      .column-wrap {
+        border-left: none;
+        border-right: none;
+      }
+      .main {
+        padding: 36px 0 60px;
+      }
+      .page-title {
+        font-size: 26px;
+        line-height: 31px;
+      }
+      .tool-row {
+        flex-direction: column;
+        gap: 2px;
+      }
+      .tool-desc {
+        text-align: left;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <a href="/" class="wordmark">DADI</a>
+    <div class="header-right">
+      <button type="button" class="theme-toggle" id="themeToggle" aria-label="Cambiar tema claro u oscuro">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <line x1="12" y1="2" x2="12" y2="5"></line>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+          <line x1="4.93" y1="4.93" x2="7.05" y2="7.05"></line>
+          <line x1="16.95" y1="16.95" x2="19.07" y2="19.07"></line>
+          <line x1="2" y1="12" x2="5" y2="12"></line>
+          <line x1="19" y1="12" x2="22" y2="12"></line>
+          <line x1="4.93" y1="19.07" x2="7.05" y2="16.95"></line>
+          <line x1="16.95" y1="7.05" x2="19.07" y2="4.93"></line>
+        </svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5Z"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="column-wrap">
+    <main class="main">
+      <section class="intro">
+        <h1 class="page-title">Configura tu MCP <span>en 2 min</span></h1>
+        <p class="page-lead">Convierte tu sitio legacy sin API en una API y conéctalo como servidor MCP.</p>
+      </section>
+
+      <div class="stack">
+        <!-- 1. Token de acceso -->
+        <section class="card" aria-labelledby="step-token">
+          <h2 class="card-heading" id="step-token">1. Token de acceso</h2>
+          <form id="tokenForm">
+            <label class="step-label" for="emailInput">Ingresa tu correo para generar tu bearer token</label>
+            <div class="input-group">
+              <input
+                type="email"
+                id="emailInput"
+                name="email"
+                placeholder="dev@empresa.com"
+                autocomplete="email"
+                required
+              />
+              <button type="submit" class="btn-black">Generar token</button>
+            </div>
+          </form>
+
+          <div class="token-output" id="tokenOutput" hidden>
+            <div class="code-row">
+              <code class="code-text" id="tokenValue"></code>
+              <button type="button" class="btn-copy" data-copy-target="tokenValue">Copiar</button>
+            </div>
+            <div class="chip" id="tokenNote">Solo se muestra una vez. Guárdalo ahora en un lugar seguro.</div>
+          </div>
+        </section>
+
+        <!-- 2. URL del conector MCP -->
+        <section class="card" aria-labelledby="step-url">
+          <h2 class="card-heading" id="step-url">2. URL del conector MCP</h2>
+          <div class="code-row">
+            <code class="code-text" id="mcpUrl">https://dadi.example/mcp</code>
+            <button type="button" class="btn-copy" data-copy-target="mcpUrl">Copiar</button>
+          </div>
+        </section>
+
+        <!-- 3. Conectar cliente -->
+        <section class="card" aria-labelledby="step-connect">
+          <h2 class="card-heading" id="step-connect">3. Conectar cliente</h2>
+          <div class="tabs" role="tablist" aria-label="Clientes MCP">
+            <button type="button" class="tab-btn" role="tab" id="tab-claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-chatgpt" aria-controls="panel-chatgpt" aria-selected="false">ChatGPT</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-claudecode" aria-controls="panel-claudecode" aria-selected="false">Claude Code</button>
+          </div>
+
+          <div class="tab-panel" id="panel-claude" role="tabpanel" aria-labelledby="tab-claude">
+            <p class="guide-path">Ajustes &gt; Conectores &gt; Agregar conector personalizado</p>
+            <p class="guide-copy">Pega la URL del conector MCP y pulsa Conectar. Se abre la pantalla de DADI: pega ahí tu token de acceso.</p>
+          </div>
+
+          <div class="tab-panel" id="panel-chatgpt" role="tabpanel" aria-labelledby="tab-chatgpt" hidden>
+            <p class="guide-path">Ajustes &gt; Conectores &gt; Modo desarrollador &gt; Crear</p>
+            <p class="guide-copy">Pega la URL del conector MCP, elige autenticación OAuth y pega tu token en la pantalla de DADI.</p>
+          </div>
+
+          <div class="tab-panel" id="panel-claudecode" role="tabpanel" aria-labelledby="tab-claudecode" hidden>
+            <div class="code-row">
+              <code class="code-text" id="claudeCodeCmd">claude mcp add dadi https://dadi.example/mcp --transport http</code>
+              <button type="button" class="btn-copy" data-copy-target="claudeCodeCmd">Copiar</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Herramientas disponibles -->
+        <section class="card" aria-labelledby="step-tools">
+          <h2 class="card-heading" id="step-tools">4. Herramientas disponibles</h2>
+          <ul class="tools-list" id="toolsList">
+            <li class="tool-row">
+              <code class="tool-name">dadi_catalogo</code>
+              <span class="tool-desc">Cargando el catálogo…</span>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // Theme toggle
+    const themeToggle = document.getElementById('themeToggle');
+    themeToggle.addEventListener('click', () => {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      if (isDark) {
+        document.documentElement.removeAttribute('data-theme');
+      } else {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    });
+
+    // URL real del conector y lista real de herramientas (desde el servidor)
+    const mcpUrlEl = document.getElementById('mcpUrl');
+    const claudeCodeCmd = document.getElementById('claudeCodeCmd');
+    let mcpUrl = location.origin + '/mcp';
+    let currentToken = '';
+    function renderCmd() {
+      claudeCodeCmd.textContent = `claude mcp add dadi ${mcpUrl} --transport http` +
+        (currentToken ? ` --header "Authorization: Bearer ${currentToken}"` : '');
+    }
+    mcpUrlEl.textContent = mcpUrl;
+    renderCmd();
+
+    const toolsList = document.getElementById('toolsList');
+    function toolRow(name, desc) {
+      const li = document.createElement('li');
+      li.className = 'tool-row';
+      const code = document.createElement('code');
+      code.className = 'tool-name';
+      code.textContent = name;
+      const span = document.createElement('span');
+      span.className = 'tool-desc';
+      span.textContent = desc;
+      li.append(code, span);
+      return li;
+    }
+    fetch('/api/info').then((r) => r.json()).then((info) => {
+      mcpUrl = info.mcp_url || mcpUrl;
+      mcpUrlEl.textContent = mcpUrl;
+      renderCmd();
+      toolsList.replaceChildren(toolRow('dadi_catalogo', 'Lista los portales mapeados y sus acciones'));
+      for (const t of info.tools) {
+        const efecto = t.efecto === 'write' ? 'escribe en el portal' : 'solo lectura';
+        const uso = t.uso_pct != null ? ` · uso ${t.uso_pct}%` : '';
+        toolsList.append(toolRow(t.name, `${t.title} · ${t.sitio} · ${efecto}${uso}`));
+      }
+    }).catch(() => {
+      toolsList.replaceChildren(toolRow('—', 'No se pudo cargar el catálogo'));
+    });
+
+    // Token generation
+    const tokenForm = document.getElementById('tokenForm');
+    const tokenOutput = document.getElementById('tokenOutput');
+    const tokenValue = document.getElementById('tokenValue');
+    const tokenNote = document.getElementById('tokenNote');
+
+    tokenForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('emailInput').value;
+      try {
+        const r = await fetch('/api/token', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || 'No se pudo generar el token');
+        currentToken = data.token;
+        tokenValue.textContent = data.token;
+        tokenNote.textContent = 'Solo se muestra una vez. Guárdalo ahora en un lugar seguro.';
+        renderCmd();
+      } catch (err) {
+        tokenValue.textContent = '';
+        tokenNote.textContent = err.message;
+      }
+      tokenOutput.hidden = false;
+    });
+
+    // Copy buttons
+    document.querySelectorAll('.btn-copy').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const targetId = btn.getAttribute('data-copy-target');
+        const target = document.getElementById(targetId);
+        if (!target) return;
+        const text = target.textContent.trim();
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        btn.textContent = '¡Copiado!';
+        btn.classList.add('copied');
+        clearTimeout(btn._timer);
+        btn._timer = setTimeout(() => {
+          btn.textContent = 'Copiar';
+          btn.classList.remove('copied');
+        }, 1200);
+      });
+    });
+
+    // Client tabs
+    const tabs = document.querySelectorAll('[role="tab"]');
+    const panels = document.querySelectorAll('[role="tabpanel"]');
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        tabs.forEach((t) => t.setAttribute('aria-selected', 'false'));
+        panels.forEach((p) => { p.hidden = true; });
+        tab.setAttribute('aria-selected', 'true');
+        const panel = document.getElementById(tab.getAttribute('aria-controls'));
+        if (panel) panel.hidden = false;
+      });
+    });
+  </script>
+</body>
+</html>

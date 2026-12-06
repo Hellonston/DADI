@@ -1,0 +1,69 @@
+# DADI connector: el portal legacy como conector MCP
+
+Servidor MCP remoto (Streamable HTTP) que toma el `mapping.json` que produce el Mapping (`mapper.py` / `./dadi map`) y expone cada acción del portal como una herramienta, para ChatGPT, Claude y Claude Code. Incluye la página donde el dev saca su token.
+
+```
+Mapping (mapping.json + network.har)  →  catalog/  →  DADI connector  →  Claude / ChatGPT / Claude Code
+```
+
+## Probarlo en 1 minuto
+
+```bash
+cd connector
+npm install
+npm run demo           # levanta el portal PHP de juguete (demo/demo) y el conector en http://localhost:8787
+npm test -- '[["buscar_cliente",{"q":"acme"}],["crear_pedido",{"cliente_id":"1","producto":"Tornillos","cantidad":"5"}]]'
+npm run test:oauth     # simula el flujo OAuth que hacen Claude.ai y ChatGPT
+```
+
+Abre http://localhost:8787 para la página del token.
+
+## Cómo se conecta cada cliente
+
+| Cliente | Cómo | Auth |
+|---|---|---|
+| Claude (web/desktop) | Ajustes > Conectores > Agregar conector personalizado, URL `https://<host>/mcp` | OAuth: se abre la pantalla de DADI y el dev pega su token |
+| ChatGPT | Ajustes > Conectores > Modo desarrollador > Crear, URL `https://<host>/mcp`, auth OAuth | igual que Claude |
+| Claude Code | `claude mcp add dadi https://<host>/mcp --transport http --header "Authorization: Bearer dadi_..."` | Bearer directo |
+| Clientes que solo aceptan URL | `https://<host>/mcp/t/<token>` | token en la ruta |
+
+Claude.ai y ChatGPT no dejan poner un header fijo en sus conectores, por eso el servidor trae un OAuth mínimo (descubrimiento, registro dinámico, PKCE): el token DADI del dev pasa a ser el access token. Así es un solo token por usuario para todos los clientes.
+
+## Qué hace con el mapping (sin nada específico del sitio)
+
+- **Acciones** (`acciones` del mapping): una tool por acción. Sus parámetros salen de los pasos HTTP: ids en la ruta, query params y campos del body. Los campos opacos (token, csrf, ViewState) y los que el mapping marca en `depends_on` no se le piden al agente: se resuelven solos con lo que devolvieron las respuestas anteriores (inputs ocultos, links, JSON, cookies).
+- **Formularios de escritura** (`formularios_sin_ejecutar`, que el explorador vio pero no envió): una tool por formulario. Al ejecutarla abre la página del formulario, toma sus campos ocultos y lo envía con lo que pasó el agente.
+- **Login**: si el mapping tiene un paso `auth`, el conector inicia sesión solo con las credenciales del usuario para ese sitio, guardadas cifradas (AES-256-GCM). Si la sesión se cae, vuelve a entrar y reintenta.
+- **Respuesta**: JSON tal cual; HTML resumido a título, tablas, texto visible, links y formularios, para que el agente lo entienda.
+- **Anotaciones MCP**: `readOnlyHint` en lecturas y `destructiveHint` en updates/deletes, para que Claude y ChatGPT pidan confirmación antes de escribir.
+- `dadi_catalogo`: lista portales, acciones, % de uso y si faltan credenciales.
+
+## Seguridad
+
+- Los tokens se guardan solo como SHA-256; el token en claro se muestra una vez. Generar otro con el mismo correo invalida el anterior.
+- Las credenciales de los portales se guardan cifradas (`DADI_SECRET` o una llave generada en `data/secret.key`).
+- El conector solo hace requests al origen de cada sitio mapeado (no se puede usar para llamar a otros hosts).
+
+## API de la página
+
+- `POST /api/token {email}` → `{token, mcp_url, mcp_url_con_token}`
+- `POST /api/credentials {site, user, pass}` con `Authorization: Bearer dadi_...` → guarda las credenciales del portal (cifradas)
+- `GET /api/info` → URL del conector y lista de tools
+- `GET /api/me`, `GET /health`
+
+## Variables
+
+| Variable | Para qué |
+|---|---|
+| `PUBLIC_URL` | URL pública (https) con que lo ven Claude/ChatGPT. Obligatoria fuera de localhost. |
+| `DADI_CATALOG` | Carpeta con los runs del Mapping (busca `mapping.json` recursivo). Por defecto `./catalog`. |
+| `DADI_DATA_DIR` | Dónde guarda usuarios, credenciales y clientes OAuth. Por defecto `./data`. |
+| `DADI_SECRET` | Llave para cifrar credenciales. |
+| `DADI_SITE_CREDS` | Solo demo: credenciales por host, `{"host:puerto":{"user":"..","pass":".."}}`. |
+| `PORT` | Por defecto 8787. |
+
+## Desplegar
+
+Claude.ai y ChatGPT necesitan una URL https pública. Cualquier host de Node o Docker sirve (`Dockerfile` incluido). Para la demo desde un notebook: `cloudflared tunnel --url http://localhost:8787` y `PUBLIC_URL=<la url que entrega>`.
+
+Stack: TypeScript + SDK oficial de MCP (`@modelcontextprotocol/sdk`) + Express. La página es un diseño de Juice usado tal cual, con el JS conectado a la API.
