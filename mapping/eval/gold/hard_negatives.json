@@ -1,14 +1,15 @@
 {
   "har": "mapping/eval/captures/hard_negatives/network.har",
-  "request_set_sha256": "ac88221d93b9046fbb64b64ec1a4ecd1e9eec6acacd3ea88fb7cb88483d7664d",
+  "request_set_sha256": "4193df00cfbf38d1859967ce145f34afbc079ddf087a65b8c2d0da2b695bfff7",
   "portal": "hard_negatives",
   "split": "holdout",
-  "workflow_steps": {},
-  "hard_negatives": {
+  "workflow_steps": {
     "GET /apps/valoresCuotaFondo/vcfAFP.php @8ce1004f1641dcf0 #1": {
-      "kind": "unsubmitted_form",
-      "note": "Date-filter form was observed but not submitted."
-    },
+      "kind": "form_prep",
+      "note": "Opens the Fund A filter with default-date data."
+    }
+  },
+  "hard_negatives": {
     "GET /apps/valoresCuotaFondo/calculaCuofon.php @8ce1004f1641dcf0 #1": {
       "kind": "unsubmitted_form",
       "note": "Value calculation form was observed but not submitted."
