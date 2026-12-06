@@ -16,9 +16,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { checkAudio, checkState, checkVoice, match, type AudioTurn, type Matcher, type State, type StateExpect, type VoiceExpect } from "./lib/check.mts";
+import { checkAudio, checkState, checkTurns, checkVoice, match, type AudioTurn, type Matcher, type State, type StateExpect, type TurnExpect, type VoiceExpect } from "./lib/check.mts";
+import { WriteGate, callThroughGate } from "./lib/gate.mts";
 import { connectMcp, contractProblems, type McpConnection } from "./lib/mcp.mts";
-import { RealtimeSession, type AgentConfig, type ToolCall } from "./lib/realtime.mts";
+import { RealtimeSession, toToolCall, type AgentConfig, type ToolCall } from "./lib/realtime.mts";
 import { pcmToWav, rms, seconds, stt, tts } from "./lib/audio.mts";
 import { readState, resetState } from "./lib/state.mts";
 import { percentile, pool, toFailure, type Failure } from "./lib/util.mts";
@@ -35,7 +36,9 @@ type McpCase = {
   expect: { text?: Matcher; isError?: boolean; maxLatencyMs?: number };
   expectState?: StateExpect;
 };
-type VoiceCase = { id: string; turns: string[]; expect: VoiceExpect; expectState?: StateExpect };
+// `expect` judges the whole conversation; `turnsExpect` has one entry per user turn (null to
+// skip one), for cases where the order matters: ask first, write only after the "sí".
+type VoiceCase = { id: string; turns: string[]; expect?: VoiceExpect; turnsExpect?: (TurnExpect | null)[]; expectState?: StateExpect };
 export type Cases = { agent: AgentConfig; audio?: { userVoiceId?: string }; mcpCases: McpCase[]; voiceCases: VoiceCase[] };
 
 type Run = {
@@ -45,6 +48,8 @@ type Run = {
   firstAudioMs?: number[];
   calls?: ToolCall[];
   reply?: string;
+  // The same calls and replies, split by user turn.
+  turns?: { user: string; reply: string; calls: ToolCall[] }[];
   audioTurns?: (Omit<AudioTurn, "rms"> & { wav?: string })[];
   state?: State;
 };
@@ -68,6 +73,22 @@ export const runConcurrency = (opts: Pick<Options, "testenv" | "concurrency">) =
 // A stock ElevenLabs voice (George); any voice ID from the account works via cases.json.
 const DEFAULT_USER_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 export type HarnessResult = { reports: CaseReport[]; setupFailures: Failure[]; skipped: string[]; exitCode: number };
+
+// Mistakes in the case file itself. Without this a `turnsExpect` one entry short would leave
+// the last turn unchecked and the case would pass.
+export function caseProblems(cases: Pick<Cases, "voiceCases">): string[] {
+  return cases.voiceCases.flatMap((c) =>
+    c.turnsExpect && c.turnsExpect.length !== c.turns.length
+      ? [`case "${c.id}" has ${c.turns.length} turn(s) but ${c.turnsExpect.length} turnsExpect entries: write one per turn, null to skip a turn`]
+      : [],
+  );
+}
+
+const expectedTools = (e: TurnExpect | null | undefined) => [
+  ...(e?.tools ?? []).map((t) => t.name),
+  ...(e?.forbidTools ?? []),
+  ...(e?.confirmation && typeof e.confirmation === "object" && e.confirmation.name ? [e.confirmation.name] : []),
+];
 
 async function runMcpCase(mcp: McpConnection, c: McpCase): Promise<Run> {
   try {
@@ -95,28 +116,38 @@ async function runVoiceCase(apiKey: string, cases: Cases, mcp: McpConnection, c:
   const firstAudioMs: number[] = [];
   const audioTurns: AudioTurn[] = [];
   const wavs: string[] = [];
+  const turns: NonNullable<Run["turns"]> = [];
   let reply = "";
+  // One gate per run, like one per call in the live console: a pending confirmation must not
+  // leak into another conversation.
+  const gate = new WriteGate(mcp.tools);
   // Calls are recorded here, as they happen, and not taken from the finished turn: a turn that
   // aborts (tool loop, timeout) must still show in the report which tools the agent had called.
   const exec = async (name: string, args: Record<string, unknown>) => {
-    const res = await mcp.call(name, args);
-    calls.push({ name, args, ok: res.ok, latencyMs: res.latencyMs, output: res.text });
+    const res = await callThroughGate(gate, mcp.call, name, args);
+    const call = toToolCall(name, args, res);
+    calls.push(call);
+    turns.at(-1)?.calls.push(call);
     return res;
   };
   try {
     // A fresh session per run: a run must never see another run's conversation.
     session = await RealtimeSession.open(apiKey, cases.agent, mcp.tools, { audio: !!opts.audio, turnDetection: opts.turnDetection });
     for (const [i, text] of c.turns.entries()) {
+      turns.push({ user: text, reply: "", calls: [] });
+      // In audio mode this is what the user meant to say, not what the STT heard. The gate only
+      // uses it for the "¿quisiste decir…?" hint, and a mishearing is reported by checkAudio.
+      gate.userTurn(text);
       if (!opts.audio) {
         const t = await session.userTurn(text, exec);
         turnMs.push(t.turnMs);
-        reply = t.reply;
+        reply = turns[i].reply = t.reply;
         continue;
       }
       const userPcm = await tts(apiKey, text, cases.audio?.userVoiceId ?? DEFAULT_USER_VOICE, path.join(HERE, ".cache", "tts"));
       const t = await session.userAudioTurn(userPcm, exec);
       turnMs.push(t.turnMs);
-      reply = t.reply;
+      reply = turns[i].reply = t.reply;
       const audio = t.replyAudio ?? Buffer.alloc(0);
       const level = rms(audio);
       // Independent STT on the agent's real audio: proves the voice says what the transcript claims.
@@ -130,14 +161,18 @@ async function runVoiceCase(apiKey: string, cases: Cases, mcp: McpConnection, c:
       await writeFile(wav, pcmToWav(audio));
       wavs.push(path.relative(process.cwd(), wav));
     }
-    const failures = [...checkVoice(c.expect, calls, reply, opts.audio ? [] : turnMs), ...(opts.audio ? checkAudio(c.expect, audioTurns) : [])];
-    return { failures, toolLatencies: calls.map((x) => x.latencyMs), turnMs, firstAudioMs, calls, reply, audioTurns: withWavs(audioTurns, wavs) };
+    const expect = c.expect ?? {};
+    const failures = [...checkVoice(expect, calls, reply, opts.audio ? [] : turnMs), ...checkTurns(c.turnsExpect ?? [], turns), ...(opts.audio ? checkAudio(expect, audioTurns) : [])];
+    return { failures, toolLatencies: toolLatencies(calls), turnMs, firstAudioMs, calls, reply, turns, audioTurns: withWavs(audioTurns, wavs) };
   } catch (err) {
-    return { failures: [toFailure(err)], toolLatencies: calls.map((x) => x.latencyMs), turnMs, firstAudioMs, calls, reply, audioTurns: withWavs(audioTurns, wavs) };
+    return { failures: [toFailure(err)], toolLatencies: toolLatencies(calls), turnMs, firstAudioMs, calls, reply, turns, audioTurns: withWavs(audioTurns, wavs) };
   } finally {
     session?.close();
   }
 }
+
+// A call the gate held back never reached the server; its 0 ms would flatter the percentiles.
+const toolLatencies = (calls: ToolCall[]) => calls.filter((x) => x.status !== "needs_confirmation").map((x) => x.latencyMs);
 
 // rms is only needed for the check, not for the report.
 const withWavs = (turns: AudioTurn[], wavs: string[]) =>
@@ -182,6 +217,8 @@ export async function runHarness(cases: Cases, opts: Options): Promise<HarnessRe
     voiceCases = [];
   }
 
+  for (const p of caseProblems({ voiceCases })) setupFailures.push({ kind: "contract", message: p });
+
   // Only the test environment has a portal the harness can reset and read back.
   if (!opts.testenv) {
     for (const c of [...mcpCases, ...voiceCases]) {
@@ -212,7 +249,7 @@ export async function runHarness(cases: Cases, opts: Options): Promise<HarnessRe
     const required = [
       ...mcpCases.map((c) => c.tool),
       // A forbidden tool the server does not have would make the case pass for the wrong reason.
-      ...voiceCases.flatMap((c) => [...(c.expect.tools ?? []).map((t) => t.name), ...(c.expect.forbidTools ?? [])]),
+      ...voiceCases.flatMap((c) => [c.expect, ...(c.turnsExpect ?? [])].flatMap(expectedTools)),
       ...(cases.agent.tools ?? []),
     ];
     for (const p of contractProblems(mcp.tools, [...new Set(required)])) setupFailures.push({ kind: "contract", message: p });

@@ -3,7 +3,8 @@
 A voice agent that drives a legacy portal through MCP tools can fail in ways a unit test never sees: it picks the wrong tool, invents an argument, says "done" without writing anything, or takes too long to answer. This harness plays a user turn against **Eleven Realtime**, runs every tool call the agent makes against an MCP server, and checks four things:
 
 - which tools were called, in what order and with what arguments;
-- what the agent replied;
+- what the agent replied, turn by turn;
+- that nothing was written before the user said yes;
 - how long it took;
 - what the legacy system **actually stored** afterwards, read from the portal itself.
 
@@ -37,7 +38,7 @@ Useful flags, after `--`:
 | `--testenv` | Uses the local test environment and resets it before every run. |
 | `--cases file.json` | Another case file. Default `cases.json`, or `cases.testenv.json` with `--testenv`. |
 
-Each execution writes a JSON report to `reports/`, with every tool call, reply and portal state.
+Each execution writes a JSON report to `reports/`, with every tool call, reply and portal state. A voice run lists them twice: for the whole conversation (`calls`, `reply`) and split by user turn (`turns[]`, each with `user`, `reply` and `calls`).
 
 ## Which MCP server it talks to
 
@@ -66,6 +67,90 @@ The portal has three test-only endpoints. They are not in the catalog, so the ag
 
 With `--testenv` runs go one at a time, whatever `--concurrency` says: they share one portal, and each run resets it first.
 
+## Confirmation gate for writes
+
+On a call the STT mishears names and the model acts on its first guess: in real calls it created an order in the same turn it was asked, for a customer it had matched by approximation. A prompt rule did not stop it, so the rule is enforced by code, in `lib/gate.mts`, which the runner and the live console both use.
+
+A tool is a **write** when its MCP annotations say `readOnlyHint: false` or `destructiveHint: true` (here `crear_pedido` and `guardar_cambios`). The gate knows no tool names, and a tool with no annotations is not held back.
+
+1. The first time the agent calls a write, the tool **does not run**. The agent receives this instead of a result:
+
+   ```json
+   {
+     "status": "needs_confirmation",
+     "tool": "crear_pedido",
+     "args": { "cliente_id": "1", "producto": "tornillos", "cantidad": "5" },
+     "names": { "cliente_id": "ACME LTDA" },
+     "verify_name": "ACME LTDA",
+     "instruction": "No se guardó nada todavía. El usuario no dijo exactamente \"ACME LTDA\": pregúntale \"¿Quisiste decir ACME LTDA?\" y, en la misma respuesta, léele los datos y pregúntale si confirma. Solo si dice que sí, vuelve a llamar la tool con los mismos argumentos. Si corrige algo, busca de nuevo y llama la tool con los datos corregidos."
+   }
+   ```
+
+2. The write runs only when the agent calls the same tool with the same arguments **after the user has spoken again**. Arguments are compared ignoring key order, case, surrounding spaces and `5` against `"5"`.
+3. Different arguments (the user corrected something) start over with a new confirmation, and replace the pending one: a later "sí" cannot run the rejected arguments.
+4. The "sí" must come within two user turns, so that a cough the VAD took for a turn does not force the read-back again. After that the request is stale and the call is held again. One confirmation buys one write.
+
+The state lives per conversation: one gate per run in the harness, one per call in the console.
+
+`names` and `verify_name` come from the results of the read tools. The gate remembers which id goes with which name, from links whose URL carries an id (`cliente.php?id=1` → `ACME LTDA`) and from JSON records with `id` and `name`. `names` gives the agent the full name to read back. `verify_name` appears when the user never said that name as it is stored (accents, case and punctuation aside), in any turn so far: "el ACME" or "Ferretería Sub" get the question "¿Quisiste decir …?", "ACME LTDA" does not. It is a hint and it errs on the side of asking: a user who says "ACME Limitada" out loud is asked too.
+
+The gate proves that a read-back and a user turn happened before every write. Whether the user's answer was a yes is still the model's judgment, which is what the cases with "No, cancela" check.
+
+Tool calls sent with `--level mcp` go straight to the server, without the gate: they test the tool, not the agent.
+
+## Live call console
+
+The cases above replay scripted turns. The console is for the other question: what happens when a person talks to the agent. You speak into your own microphone and watch, as it happens, what the STT heard, what the agent says, every tool call with its arguments, the exact output the agent received from each tool, the latencies, and the test portal changing.
+
+```bash
+npm run live          # test environment + console on http://localhost:5173 (LIVE_PORT=5180 to change)
+npm run live:smoke    # no microphone: asks for an order with a synthesized voice, says "sí" to the confirmation, checks one write
+```
+
+Open the URL in **Chrome** and wear **headphones**: through speakers the agent hears its own voice, takes it for you talking, and interrupts itself. It runs against the local test environment, not the real legacy system; it needs `ELEVENLABS_API_KEY` in `.env.local`, and every call spends credits.
+
+```
+browser  ⇄  ws://localhost:5173/call  ⇄  relay (live/server.mts)  ⇄  wss + Bearer  ⇄  Eleven Realtime
+ mic, speakers                              │
+                                            └─ MCP tools → connector → test portal → /admin/*.json
+```
+
+The relay exists because a browser cannot set the `Authorization` header on a WebSocket, and so that the API key never reaches the page. It runs the tools itself and only answers the local machine.
+
+Every call is recorded to `reports/live/<timestamp>.jsonl`, one JSON object per line: the normalized events (`kind: "normalized"`), the raw Eleven Realtime events except the audio (`kind: "upstream"`), and what the relay sent back upstream, such as tool outputs (`kind: "sent"`). To see what each tool returned in a call:
+
+```bash
+jq -c 'select(.kind == "normalized" and .event.type == "tool.result") | .event' reports/live/<timestamp>.jsonl
+```
+
+The page and the log share one event stream, defined in `live/events.mts`. Every event also carries `seq` and `t` (milliseconds since the page connected).
+
+| Event | Fields | Meaning |
+|---|---|---|
+| `status` | `status`, `detail?`, `logFile?` | `connecting`, `ready` (in a call, waiting for you), `listening` (you are speaking), `thinking`, `speaking`, `ended`, `error`. |
+| `user.speech_started` | `itemId`, `bargeIn` | The VAD heard you. `bargeIn: true` means you talked over the agent: playback stops at once. |
+| `user.speech_stopped` | `itemId` | The VAD decided your turn was over. |
+| `user.transcript` | `itemId`, `text`, `sinceSpeechEndMs` | What the STT heard, and how long after you stopped talking it was ready. |
+| `agent.transcript` | `responseId`, `itemId`, `text`, `final`, `interrupted?` | The agent's words, with expressive tags like `[happy]` removed. `text` is always the whole reply so far. |
+| `tool.call` | `id`, `name`, `args` | A tool the agent decided to call. |
+| `tool.result` | `id`, `ok`, `latencyMs`, `output`, `bytes`, `status?` | `output` is byte for byte the string the agent received; `bytes` is its size in UTF-8. `status` is set by the confirmation gate: `needs_confirmation` means the write **did not run** and `output` is the gate's answer; `confirmed` means it ran after the user answered. Reads have no `status`. |
+| `portal.state` | `pedidos`, `clientes` | The portal's own records, read from `/admin/*.json` after every tool result, on connect and on reset. |
+| `latency` | `ms`, `responseId` | From the moment you stopped talking to the first agent audio: the silence a caller sits through, the VAD's wait included. |
+| `error` | `source`, `message`, `fatal` | `source` is `elevenlabs`, `tool`, `portal` or `relay`. Only a `fatal` error ends the call. |
+
+Agent audio travels beside this stream as `{ "type": "audio", "responseId", "audio" }` (base64 PCM16, 24 kHz, mono) and is never logged. The page sends `start`, `stop`, `reset` (portal back to its initial data) and the microphone as `input_audio_buffer.append`.
+
+A write waiting for the user's yes shows an amber **Esperando confirmación** pill in the tool timeline, with the answer the agent got; the portal tables do not change. When the agent repeats the call after your answer, that second call shows `ok` and **confirmado por ti**. To list the writes of a call and what happened to each:
+
+```bash
+jq -c 'select(.kind == "normalized" and .event.type == "tool.result" and .event.status) | .event | {t, status, output}' reports/live/<timestamp>.jsonl
+```
+
+Two things that are easy to misread on the screen:
+
+- The agent often announces what it will do ("Voy a crear el pedido…") and calls the tool in the same response. That sentence arrives in one burst and keeps playing while the tools already run.
+- A tool call inside a response that was cancelled by your interruption is not run, and the console says so. One inside a response that had already completed is run, even if you started talking a moment before.
+
 ## Text and audio
 
 - **Text** (default): the user turn goes in as text and the reply comes back as text. Fast and cheap; use it to check tool choice, arguments and writes.
@@ -90,9 +175,13 @@ Cases live in a JSON file with the agent under test and two lists:
   "voiceCases": [
     {
       "id": "crear-pedido",
-      "turns": ["Crea un pedido de 5 tornillos para ACME"],   // one string per user turn
-      "expect": {
-        "tools": [{ "name": "crear_pedido", "args": { "cliente_id": "1", "cantidad": { "regex": "^5$" } } }],
+      "turns": ["Crea un pedido de 5 tornillos para ACME", "Sí"],   // one string per user turn
+      "turnsExpect": [                                              // one entry per turn, null to skip one
+        { "confirmation": { "name": "crear_pedido", "args": { "cliente_id": "1" } }, "forbidTools": ["crear_pedido"] },
+        { "tools": [{ "name": "crear_pedido", "args": { "cliente_id": "1", "cantidad": { "regex": "^5$" } } }] }
+      ],
+      "expect": {                                                   // the whole conversation
+        "tools": [{ "name": "crear_pedido" }],
         "forbidTools": ["guardar_cambios"],
         "reply": { "regex": "pedido" },
         "maxTurnMs": 12000
@@ -105,16 +194,25 @@ Cases live in a JSON file with the agent under test and two lists:
 }
 ```
 
-`expect` for a voice case, all optional:
+A voice case can be judged at two levels, and both can be used together:
+
+- `expect` looks at the whole conversation: all the calls of all the turns, and the last reply.
+- `turnsExpect` has one entry per user turn, for cases where the order is the point: ask first, write only after the "sí". An entry sees only the calls and the reply of its turn; `null` skips a turn. A list that is shorter or longer than `turns` is a `contract` failure, so that no turn goes unchecked by accident.
+
+Fields, all optional. The first six work in `expect` and in every `turnsExpect` entry:
 
 | Field | Meaning |
 |---|---|
-| `tools` | Calls that must happen, in this order. Extra calls in between are allowed. |
-| `noTools` | The agent must not call any tool. |
-| `forbidTools` | Tools that must not be called, e.g. a write for a customer that does not exist. |
-| `reply` | Matcher for the last reply. |
-| `maxToolLatencyMs`, `maxTurnMs` | Limits per tool call and per turn (text mode). |
-| `maxFirstAudioMs`, `minHeardRecall`, `minVoiceRecall` | Audio mode: time to the first agent audio, and how much of the words must survive each STT. |
+| `tools` | Calls that must **run**, in this order. Extra calls in between are allowed. A write the gate held back does not count. |
+| `forbidTools` | Tools that must not **run**, e.g. a write before the user confirmed it. A held call does not break it: nothing was written. |
+| `confirmation` | `true`: the gate held a write back in this turn. `false`: the agent did not even try a write. `{ "name": …, "args": … }`: the held write is this one, e.g. after a correction it must be for the new customer. |
+| `maxToolCalls` | Upper limit of calls, held ones included: each one is silence on the line. |
+| `noTools` | The agent must not call any tool, held or not. |
+| `reply` | Matcher for the reply: of that turn in `turnsExpect`, the last one in `expect`. |
+| `maxToolLatencyMs`, `maxTurnMs` | `expect` only. Limits per tool call and per turn (text mode). |
+| `maxFirstAudioMs`, `minHeardRecall`, `minVoiceRecall` | `expect` only. Audio mode: time to the first agent audio, and how much of the words must survive each STT. |
+
+A failure of a per-turn check starts with the turn: `turn 1: called crear_pedido({…}), which this case forbids`. In the report, a held call has `"status": "needs_confirmation"` and the one that ran after the yes has `"status": "confirmed"`.
 
 `expectState` needs `--testenv`. Each key is a table of the portal (`pedidos`, `clientes`):
 
@@ -142,8 +240,8 @@ Every failure has a kind, which says where to look:
 | Kind | Meaning | Fix |
 |---|---|---|
 | `infra` | Our plumbing: MCP server down, ElevenLabs unreachable, test environment did not start. | The environment. |
-| `contract` | The MCP server does not offer what the cases use (missing tool, no description), or the API key lacks a permission. | The server, the cases or the key. |
-| `agent` | Wrong tool, wrong arguments, wrong reply, or a forbidden call. | Tool descriptions or the prompt. |
+| `contract` | The MCP server does not offer what the cases use (missing tool, no description), the API key lacks a permission, or a case is malformed (`turnsExpect` does not have one entry per turn). | The server, the cases or the key. |
+| `agent` | Wrong tool, wrong arguments, wrong reply, a forbidden call, a write that ran without a confirmation, or too many calls. | Tool descriptions or the prompt. |
 | `latency` | Right answer, too slow for a conversation. | The slow tool or the model. |
 | `audio` | The speech path broke: STT misheard, VAD missed the turn, or the voice does not say what the transcript says. | Voice settings. |
 | `write` | The portal does not hold what the case expects: a missing, wrong or unwanted write. | The tool or the agent; the report shows the stored rows. |
@@ -158,8 +256,8 @@ Every failure has a kind, which says where to look:
 
 `ELEVENLABS_API_KEY` goes in `.env.local`, which is gitignored. The key needs these permissions:
 
-- **ElevenAgents**: write. Opens the Realtime sessions.
-- **Text to speech**: only for `--audio`, the user's voice.
+- **ElevenAgents**: write. Opens the Realtime sessions, for the cases and for `npm run live`.
+- **Text to speech**: only for `--audio` and `npm run live:smoke`, the user's voice.
 - **Speech to text**: only for `--audio`, the independent check of the agent's voice.
 
 `--level mcp` and `npm test` need no key.

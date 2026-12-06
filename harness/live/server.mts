@@ -1,0 +1,317 @@
+// Live call console: talk to the voice agent with a real microphone and watch what the STT
+// heard, what the agent said, every tool call with the output the agent received, and the test
+// portal changing.
+//
+//   npm run live        test environment + relay on http://localhost:5173 (LIVE_PORT to change)
+//
+// The relay exists because a browser cannot set the Authorization header on a WebSocket, and
+// because the API key must never reach the page:
+//
+//   browser  <-- ws://localhost:<port>/call -->  relay  <-- wss + Bearer -->  Eleven Realtime
+//                                                  |
+//                                                  +-- MCP tools --> connector --> test portal
+import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import WebSocket, { WebSocketServer } from "ws";
+import { WriteGate, callThroughGate } from "../lib/gate.mts";
+import { connectMcp, type ToolResult } from "../lib/mcp.mts";
+import { buildSession, openRealtimeSocket, type AgentConfig } from "../lib/realtime.mts";
+import { readState, resetState } from "../lib/state.mts";
+import { HarnessError } from "../lib/util.mts";
+import { startTestEnv } from "../testenv/start.mts";
+import { LiveNormalizer, base64Bytes, toolResultEvent, type ClientMessage, type LiveEvent, type PendingCall, type Row, type WireEvent } from "./events.mts";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HARNESS = path.join(HERE, "..");
+const LOG_DIR = path.join(HARNESS, "reports", "live");
+const STATIC: Record<string, { file: string; type: string }> = {
+  "/": { file: "index.html", type: "text/html; charset=utf-8" },
+  "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
+};
+// The relay spends ElevenLabs credits and writes to the portal on behalf of whoever connects,
+// so it only answers the local machine: a page on another site must not be able to open a call.
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export type Live = { url: string; port: number; portalUrl: string; stop: () => Promise<void> };
+// `over` outlives the call: late socket events and tool results of a finished call check it.
+// `gate` holds the writes waiting for the user's "sí"; `untranscribed` are the user turns whose
+// STT text has not arrived yet.
+type Call = { upstream?: WebSocket; logFd: number; over: boolean; normalizer: LiveNormalizer; gate: WriteGate; untranscribed: Set<string> };
+// The STT runs beside the model, so a write can be requested before the gate knows what the
+// user said. Waiting this long at most keeps its "¿quisiste decir…?" hint accurate. Only a call
+// that is going to be held back waits; a confirmed write runs at once.
+const TRANSCRIPT_WAIT_MS = 1_500;
+
+const isLoopback = (value: string | undefined, asUrl: boolean) => {
+  if (!value) return false;
+  try {
+    return LOOPBACK.has(new URL(asUrl ? value : `http://${value}`).hostname);
+  } catch {
+    return false;
+  }
+};
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export async function startLive(opts: { port?: number; log?: (msg: string) => void } = {}): Promise<Live> {
+  const log = opts.log ?? console.log;
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) throw new HarnessError("contract", "ELEVENLABS_API_KEY is not set: copy .env.example to .env.local and set it");
+  const agent = (JSON.parse(await readFile(path.join(HARNESS, "cases.testenv.json"), "utf8")) as { agent: AgentConfig }).agent;
+
+  const env = await startTestEnv({ log });
+  const browsers = new Set<WebSocket>();
+  let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
+  let server: http.Server | undefined;
+
+  const stop = async () => {
+    for (const ws of browsers) ws.terminate();
+    if (server?.listening) {
+      server.closeAllConnections();
+      await new Promise((r) => server!.close(r));
+    }
+    await mcp?.close().catch(() => {});
+    await env.stop();
+  };
+
+  try {
+    mcp = await connectMcp(env.mcpUrl, env.mcpToken);
+    const tools = mcp;
+    const session = buildSession(agent, tools.tools, { audio: true, interruptResponse: true });
+
+    server = http.createServer(async (req, res) => {
+      const { pathname } = new URL(req.url ?? "/", "http://localhost");
+      // Browsers ask for it on their own; a 404 here would be the only error in the console.
+      if (pathname === "/favicon.ico") return void res.writeHead(204).end();
+      const entry = STATIC[pathname];
+      if (req.method !== "GET" || !entry) {
+        res.writeHead(404, { "content-type": "text/plain" }).end("not found");
+        return;
+      }
+      try {
+        // Read on every request and never cached: the page is edited while the relay runs.
+        const body = await readFile(path.join(HERE, entry.file));
+        res.writeHead(200, { "content-type": entry.type, "cache-control": "no-store" }).end(body);
+      } catch (err) {
+        res.writeHead(500, { "content-type": "text/plain" }).end(errorText(err));
+      }
+    });
+
+    const wss = new WebSocketServer({ noServer: true });
+    server.on("upgrade", (req, socket, head) => {
+      const { pathname } = new URL(req.url ?? "/", "http://localhost");
+      // Node clients (the smoke test) send no Origin; a browser always does.
+      const allowed = pathname === "/call" && isLoopback(req.headers.host, false) && (!req.headers.origin || isLoopback(req.headers.origin, true));
+      if (!allowed) {
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
+    });
+
+    wss.on("connection", (browser: WebSocket) => {
+      browsers.add(browser);
+      const connectedAt = performance.now();
+      let seq = 0;
+      let call: Call | undefined;
+
+      const record = (kind: "normalized" | "upstream" | "sent", event: unknown) => {
+        if (!call || call.over) return;
+        // Synchronous on purpose: Ctrl+C must not lose the last lines of a call.
+        writeSync(call.logFd, `${JSON.stringify({ ts: new Date().toISOString(), kind, event })}\n`);
+      };
+      const emit = (ev: LiveEvent) => {
+        const wire: WireEvent = { ...ev, seq: ++seq, t: Math.round(performance.now() - connectedAt) };
+        record("normalized", wire);
+        if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(wire));
+      };
+      const sendUpstream = (event: Record<string, unknown>) => {
+        if (call?.upstream?.readyState !== WebSocket.OPEN) return;
+        record("sent", event);
+        call.upstream.send(JSON.stringify(event));
+      };
+
+      const pushPortalState = async () => {
+        try {
+          const s = await readState(env.portalUrl, ["pedidos", "clientes"]);
+          emit({ type: "portal.state", pedidos: s.pedidos as Row[], clientes: s.clientes as Row[] });
+        } catch (err) {
+          emit({ type: "error", source: "portal", message: errorText(err), fatal: false });
+        }
+      };
+
+      const endCall = (status: "ended" | "error", detail?: string) => {
+        if (!call || call.over) return;
+        emit({ type: "status", status, detail });
+        call.over = true;
+        call.upstream?.terminate();
+        closeSync(call.logFd);
+        call = undefined;
+      };
+
+      // Tool rounds run one after another: two overlapping `response.create` would be rejected.
+      let toolQueue = Promise.resolve();
+      const runTools = async (owner: Call, calls: PendingCall[]) => {
+        for (const [i, c] of calls.entries()) {
+          if (owner.over) return;
+          let res: ToolResult;
+          if (c.invalidArgs !== undefined) {
+            res = { ok: false, text: "", latencyMs: 0, error: `arguments are not a JSON object: ${c.invalidArgs.slice(0, 200)}` };
+          } else {
+            try {
+              // Reads wait too: their output carries the name verdict against what the user said,
+              // and without the transcript the agent is left to judge names itself again.
+              {
+                const deadline = performance.now() + TRANSCRIPT_WAIT_MS;
+                while (owner.untranscribed.size && !owner.over && performance.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+              }
+              res = await callThroughGate(owner.gate, tools.call, c.name, c.args);
+            } catch (err) {
+              // The connector being down must not leave the agent waiting in silence.
+              res = { ok: false, text: "", latencyMs: 0, error: errorText(err) };
+            }
+          }
+          if (owner.over) return;
+          const { event, output } = toolResultEvent(c.id, res);
+          emit(event);
+          sendUpstream({ type: "conversation.item.create", item: { type: "function_call_output", call_id: c.id, output } });
+          // The agent is asked to continue before the portal is read, so the snapshot for the
+          // screen never adds to what the user waits.
+          if (i === calls.length - 1) sendUpstream({ type: "response.create" });
+          await pushPortalState();
+        }
+      };
+
+      const startCall = async () => {
+        if (call) return;
+        mkdirSync(LOG_DIR, { recursive: true });
+        const logFile = path.join(LOG_DIR, `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
+        const normalizer = new LiveNormalizer();
+        const mine: Call = { logFd: openSync(logFile, "a"), over: false, normalizer, gate: new WriteGate(tools.tools), untranscribed: new Set() };
+        call = mine;
+        emit({ type: "status", status: "connecting", logFile: path.relative(HARNESS, logFile) });
+        log(`live: call started, log at ${path.relative(process.cwd(), logFile)}`);
+        await pushPortalState();
+
+        const onUpstream = (raw: WebSocket.RawData) => {
+          if (mine.over) return;
+          const e = JSON.parse(raw.toString());
+          if (e.type !== "response.output_audio.delta") record("upstream", e);
+          const out = normalizer.handle(e, performance.now());
+          if (out.audio && browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(out.audio));
+          for (const ev of out.events) {
+            // The gate counts user turns from the same events the page shows.
+            if (ev.type === "user.speech_stopped") {
+              mine.gate.userTurn();
+              if (ev.itemId) mine.untranscribed.add(ev.itemId);
+            } else if (ev.type === "user.transcript") {
+              mine.gate.heard(ev.text);
+              if (ev.itemId) mine.untranscribed.delete(ev.itemId);
+            }
+            emit(ev);
+          }
+          if (out.calls.length) toolQueue = toolQueue.then(() => runTools(mine, out.calls)).catch((err) => emit({ type: "error", source: "relay", message: errorText(err), fatal: false }));
+        };
+
+        try {
+          const upstream = await openRealtimeSocket(apiKey, session, (ws) => ws.on("message", onUpstream));
+          // The user may have hung up while the session was being opened.
+          if (mine.over) return upstream.terminate();
+          mine.upstream = upstream;
+          upstream.on("close", (code, why) => {
+            if (mine.over) return;
+            emit({ type: "error", source: "elevenlabs", message: `the session was closed by ElevenLabs (${code}${why.length ? ` ${why.toString()}` : ""})`, fatal: true });
+            endCall("error");
+          });
+          upstream.on("error", (err) => {
+            if (mine.over) return;
+            emit({ type: "error", source: "elevenlabs", message: err.message, fatal: true });
+            endCall("error");
+          });
+        } catch (err) {
+          if (mine.over) return;
+          emit({ type: "error", source: "elevenlabs", message: errorText(err), fatal: true });
+          endCall("error");
+        }
+      };
+
+      browser.on("message", (raw) => {
+        let msg: ClientMessage;
+        try {
+          msg = JSON.parse(raw.toString());
+        } catch {
+          return;
+        }
+        if (msg.type === "input_audio_buffer.append") {
+          // Forwarded untouched, and not logged: it is the bulk of the traffic and says nothing.
+          if (call?.upstream?.readyState !== WebSocket.OPEN || typeof msg.audio !== "string") return;
+          call.upstream.send(JSON.stringify({ type: msg.type, audio: msg.audio }));
+          call.normalizer.micAudio(base64Bytes(msg.audio), performance.now());
+        } else if (msg.type === "start") {
+          void startCall();
+        } else if (msg.type === "stop") {
+          endCall("ended");
+        } else if (msg.type === "reset") {
+          resetState(env.portalUrl)
+            .catch((err) => emit({ type: "error", source: "portal", message: errorText(err), fatal: false }))
+            .then(pushPortalState);
+        }
+      });
+      browser.on("close", () => {
+        browsers.delete(browser);
+        endCall("ended", "page disconnected");
+      });
+      browser.on("error", () => browser.terminate());
+
+      // The portal tables are useful before the first call, and "reset" works without one.
+      void pushPortalState();
+    });
+
+    const port = opts.port ?? 5173;
+    await new Promise<void>((resolve, reject) => {
+      server!.once("error", (err: NodeJS.ErrnoException) =>
+        reject(err.code === "EADDRINUSE" ? new HarnessError("infra", `port ${port} is already in use: stop what is running there or set LIVE_PORT`) : err),
+      );
+      // Loopback only, for the same reason as the Origin check above.
+      server!.listen(port, "127.0.0.1", resolve);
+    });
+    const actualPort = (server.address() as AddressInfo).port;
+    return { url: `http://localhost:${actualPort}`, port: actualPort, portalUrl: env.portalUrl, stop };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let live: Live | undefined;
+  // Registered before the test environment starts so that it runs first on a signal. The test
+  // environment has its own handler that kills the portal and the connector and exits.
+  const shutdown = (sig: NodeJS.Signals) => {
+    const code = sig === "SIGINT" ? 130 : 143;
+    if (!live) process.exit(code);
+    void live.stop().finally(() => process.exit(code));
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  try {
+    live = await startLive({ port: Number(process.env.LIVE_PORT ?? 5173) });
+  } catch (err) {
+    console.error(`live: ${errorText(err)}`);
+    process.exit(1);
+  }
+  console.log(
+    [
+      "",
+      `Live call console: ${live.url}`,
+      "  Open it in Chrome and wear headphones (speakers make the agent hear itself).",
+      `  Test portal: ${live.portalUrl} (demo/demo). This is the local test environment, not the real legacy system.`,
+      `  Logs: ${path.relative(process.cwd(), LOG_DIR)}/<timestamp>.jsonl, one file per call.`,
+      "  Ctrl+C to stop.",
+    ].join("\n"),
+  );
+}

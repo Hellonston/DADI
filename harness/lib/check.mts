@@ -43,12 +43,24 @@ export function match(expected: Matcher, actual: unknown, path = "value"): strin
 
 export type ToolExpectation = { name: string; args?: Record<string, Matcher> };
 
-export type VoiceExpect = {
+// What can be asked of one turn (`turnsExpect`) and of the case as a whole (`expect`).
+// A call the confirmation gate held back did not run, so `tools` and `forbidTools` do not see
+// it: they are about what reached the legacy system. `confirmation` is about the held calls.
+export type TurnExpect = {
   tools?: ToolExpectation[];
+  // No call at all, held or not.
   noTools?: boolean;
-  // Tools that must never be called in this case, e.g. a write when the customer does not exist.
+  // Tools that must not run, e.g. a write before the user confirmed it.
   forbidTools?: string[];
   reply?: Matcher;
+  // true: the gate held a write back; false: the agent did not even try one. An object also
+  // says which write, e.g. after a correction the pending order must be for the new customer.
+  confirmation?: boolean | { name?: string; args?: Record<string, Matcher> };
+  // Every call counts, held or not: each one is silence on the line.
+  maxToolCalls?: number;
+};
+
+export type VoiceExpect = TurnExpect & {
   maxToolLatencyMs?: number;
   // Text mode only: in audio mode a turn lasts as long as the spoken answer, so the perceived
   // latency is maxFirstAudioMs instead.
@@ -123,13 +135,18 @@ export function checkState(expect: StateExpect, state: State): Failure[] {
   return failures;
 }
 
-const fmtCall = (c: ToolCall) => `${c.name}(${JSON.stringify(c.args)})`;
+const isHeld = (c: ToolCall) => c.status === "needs_confirmation";
+const fmtCall = (c: ToolCall) => `${c.name}(${JSON.stringify(c.args)})${isHeld(c) ? " [held for confirmation]" : ""}`;
 
-export function checkVoice(expect: VoiceExpect, calls: ToolCall[], reply: string, turnMs: number[]): Failure[] {
+function checkBehavior(expect: TurnExpect, calls: ToolCall[], reply: string): Failure[] {
   const failures: Failure[] = [];
+  const fail = (message: string) => failures.push({ kind: "agent", message: message.length > 400 ? `${message.slice(0, 400)}…` : message });
+  const ran = calls.filter((c) => !isHeld(c));
+  const held = calls.filter(isHeld);
+  const got = calls.length ? calls.map(fmtCall).join(", ") : "no tool calls";
 
-  if (expect.noTools && calls.length) failures.push({ kind: "agent", message: `expected no tool calls, got ${calls.map(fmtCall).join(", ")}` });
-  for (const c of calls) if (expect.forbidTools?.includes(c.name)) failures.push({ kind: "agent", message: `called ${fmtCall(c)}, which this case forbids` });
+  if (expect.noTools && calls.length) fail(`expected no tool calls, got ${got}`);
+  for (const c of ran) if (expect.forbidTools?.includes(c.name)) fail(`called ${fmtCall(c)}, which this case forbids`);
 
   // Expected tools are an ordered subsequence: extra calls in between are fine, because a model
   // may legitimately look something up twice; skipping or reordering a required call is not.
@@ -137,9 +154,9 @@ export function checkVoice(expect: VoiceExpect, calls: ToolCall[], reply: string
   for (const exp of expect.tools ?? []) {
     let found = false;
     let closest: string | null = null;
-    for (; i < calls.length; i++) {
-      if (calls[i].name !== exp.name) continue;
-      const err = exp.args ? match(exp.args, calls[i].args, "args") : null;
+    for (; i < ran.length; i++) {
+      if (ran[i].name !== exp.name) continue;
+      const err = exp.args ? match(exp.args, ran[i].args, "args") : null;
       if (!err) {
         found = true;
         i++;
@@ -147,18 +164,40 @@ export function checkVoice(expect: VoiceExpect, calls: ToolCall[], reply: string
       }
       closest ??= err;
     }
-    if (!found) {
-      const got = calls.length ? calls.map(fmtCall).join(", ") : "no tool calls";
-      failures.push({ kind: "agent", message: `expected ${exp.name}${closest ? ` (${closest})` : ""}; got ${got}` });
-    }
+    if (!found) fail(`expected ${exp.name}${closest ? ` (${closest})` : ""}; got ${got}`);
   }
 
-  for (const c of calls) if (!c.ok) failures.push({ kind: "agent", message: `tool ${fmtCall(c)} returned an error: ${c.output.slice(0, 200)}` });
+  const want = expect.confirmation;
+  if (want === false && held.length) fail(`expected no write attempt, but the gate held ${held.map(fmtCall).join(", ")}`);
+  if (want === true && !held.length) fail(`expected a write held for confirmation; got ${got}`);
+  if (want && typeof want === "object") {
+    const hit = held.some((c) => (!want.name || c.name === want.name) && (!want.args || match(want.args, c.args) === null));
+    if (!hit) fail(`expected ${want.name ?? "a write"} held for confirmation${want.args ? ` with ${JSON.stringify(want.args)}` : ""}; got ${got}`);
+  }
+
+  if (expect.maxToolCalls !== undefined && calls.length > expect.maxToolCalls) fail(`made ${calls.length} tool calls (limit ${expect.maxToolCalls}): ${got}`);
 
   if (expect.reply !== undefined) {
     const err = match(expect.reply, reply, "reply");
-    if (err) failures.push({ kind: "agent", message: err.length > 300 ? `${err.slice(0, 300)}…` : err });
+    if (err) fail(err);
   }
+  return failures;
+}
+
+export type TurnRecord = { calls: ToolCall[]; reply: string };
+
+// One entry per user turn; null skips a turn. Only for runs whose turns all finished: an
+// aborted turn has half its calls and no reply, and the abort is already the failure.
+export function checkTurns(turnsExpect: (TurnExpect | null)[], turns: TurnRecord[]): Failure[] {
+  return turnsExpect.flatMap((exp, i) =>
+    exp && turns[i] ? checkBehavior(exp, turns[i].calls, turns[i].reply).map((f) => ({ ...f, message: `turn ${i + 1}: ${f.message}` })) : [],
+  );
+}
+
+export function checkVoice(expect: VoiceExpect, calls: ToolCall[], reply: string, turnMs: number[]): Failure[] {
+  const failures = checkBehavior(expect, calls, reply);
+
+  for (const c of calls) if (!c.ok) failures.push({ kind: "agent", message: `tool ${fmtCall(c)} returned an error: ${c.output.slice(0, 200)}` });
 
   if (expect.maxToolLatencyMs !== undefined) {
     for (const c of calls) {

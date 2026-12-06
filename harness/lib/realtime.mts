@@ -1,7 +1,7 @@
 import WebSocket from "ws";
 import { HarnessError, retryInfra, withTimeout } from "./util.mts";
 import { silence, stripTags } from "./audio.mts";
-import type { McpTool, ToolResult } from "./mcp.mts";
+import type { GateStatus, McpTool, ToolResult } from "./mcp.mts";
 
 // Eleven Realtime speaks the OpenAI Realtime wire protocol. Verified against the live API on
 // 2026-12-06: Bearer auth from Node works, input_text and PCM audio turns work, semantic VAD
@@ -18,7 +18,8 @@ export type AgentConfig = {
   tools?: string[];
 };
 
-export type SessionMode = { audio: boolean; turnDetection?: "vad" | "manual" };
+// `interruptResponse` is only for a live caller: scripted turns never talk over the agent.
+export type SessionMode = { audio: boolean; turnDetection?: "vad" | "manual"; interruptResponse?: boolean };
 
 export type ToolCall = {
   name: string;
@@ -26,7 +27,19 @@ export type ToolCall = {
   ok: boolean;
   latencyMs: number;
   output: string;
+  // "needs_confirmation": the confirmation gate answered and the tool did not run.
+  status?: GateStatus;
 };
+
+// Built in one place so a report, a check and the live console never disagree on what a call was.
+export const toToolCall = (name: string, args: Record<string, unknown>, res: ToolResult): ToolCall => ({
+  name,
+  args,
+  ok: res.ok,
+  latencyMs: res.latencyMs,
+  output: res.text,
+  ...(res.status ? { status: res.status } : {}),
+});
 
 export type TurnResult = {
   reply: string;
@@ -41,13 +54,69 @@ export type ToolExecutor = (name: string, args: Record<string, unknown>) => Prom
 
 // Server events are untyped JSON from the wire; the harness only reads a handful of fields.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type RtEvent = { type: string; [k: string]: any };
+export type RtEvent = { type: string; [k: string]: any };
 
 export function toFunctionTools(tools: McpTool[], only?: string[]) {
   return tools
     .filter((t) => !only || only.includes(t.name))
     .map((t) => ({ type: "function", name: t.name, description: t.description ?? "", parameters: t.inputSchema }));
 }
+
+// One place for the session shape, so the live console talks to the agent with exactly the
+// configuration the test cases were verified against.
+export function buildSession(agent: AgentConfig, tools: McpTool[], mode: SessionMode): Record<string, unknown> {
+  const session: Record<string, unknown> = {
+    type: "realtime",
+    model: agent.model,
+    instructions: agent.instructions,
+    // Text mode keeps tool-choice runs fast and cheap; audio mode exercises STT, VAD and TTS.
+    output_modalities: [mode.audio ? "audio" : "text"],
+    tools: toFunctionTools(tools, agent.tools),
+    tool_choice: agent.toolChoice ?? "auto",
+    ...(agent.temperature !== undefined ? { temperature: agent.temperature } : {}),
+  };
+  if (mode.audio) {
+    session.audio = {
+      input: {
+        format: { type: "audio/pcm", rate: 24_000 },
+        transcription: { language: "es" },
+        // VAD is what the live demo uses, so it is the default; manual commit exists to tell
+        // "VAD missed the end of speech" apart from every other audio failure.
+        turn_detection:
+          mode.turnDetection === "manual"
+            ? null
+            : {
+                type: "semantic_vad",
+                create_response: true,
+                // "low" eagerness was tried so mid-sentence pauses would not end the turn, but on a
+                // laptop mic in a noisy room it never ended it at all (one turn lasted 68 s). The
+                // page's noise gate and its 500 ms barge-in confirmation handle pauses instead.
+                ...(mode.interruptResponse ? { interrupt_response: true } : {}),
+              },
+        // "bursty" hung a response in testing on 2026-12-06; "realtime" did not.
+        pacing: "realtime",
+      },
+    };
+  }
+  return session;
+}
+
+export const functionCallItems = (response: RtEvent): RtEvent[] => (response.output ?? []).filter((o: RtEvent) => o.type === "function_call");
+
+// undefined means the model sent something that is not a JSON object; callers decide how to fail.
+export function parseToolArgs(raw: unknown): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null || raw === "") return {};
+  try {
+    const v = JSON.parse(String(raw));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The exact string the agent receives for a tool call. A failed call is still answered, so the
+// model can tell the user instead of waiting forever for an output.
+export const toolOutputForAgent = (res: ToolResult) => (res.ok ? res.text : JSON.stringify({ error: res.error }));
 
 async function mintClientSecret(apiKey: string, session: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${API}/v1/convai/realtime/client_secrets`, {
@@ -64,6 +133,29 @@ async function mintClientSecret(apiKey: string, session: Record<string, unknown>
   if (res.status === 422) throw new HarnessError("contract", `Realtime session config rejected: ${body.slice(0, 400)}`);
   if (!res.ok) throw new HarnessError("infra", `mint client secret: HTTP ${res.status} ${body.slice(0, 300)}`);
   return JSON.parse(body).value as string;
+}
+
+// A browser cannot do this step: it needs the API key to mint the secret and a header on the
+// WebSocket. `attach` runs before the socket opens, so no early server event can be missed.
+export async function openRealtimeSocket(apiKey: string, session: Record<string, unknown>, attach?: (ws: WebSocket) => void): Promise<WebSocket> {
+  const secret = await mintClientSecret(apiKey, session);
+  const ws = new WebSocket(WS_URL, { headers: { Authorization: `Bearer ${secret}` } });
+  attach?.(ws);
+  try {
+    await withTimeout(
+      new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+        ws.once("unexpected-response", (_req, res) => reject(new Error(`WebSocket upgrade HTTP ${res.statusCode}`)));
+      }),
+      10_000,
+      "Realtime WebSocket open",
+    );
+  } catch (err) {
+    ws.terminate();
+    throw err;
+  }
+  return ws;
 }
 
 export class RealtimeSession {
@@ -110,41 +202,9 @@ export class RealtimeSession {
   }
 
   static async open(apiKey: string, agent: AgentConfig, tools: McpTool[], mode: SessionMode = { audio: false }): Promise<RealtimeSession> {
-    const session: Record<string, unknown> = {
-      type: "realtime",
-      model: agent.model,
-      instructions: agent.instructions,
-      // Text mode keeps tool-choice runs fast and cheap; audio mode exercises STT, VAD and TTS.
-      output_modalities: [mode.audio ? "audio" : "text"],
-      tools: toFunctionTools(tools, agent.tools),
-      tool_choice: agent.toolChoice ?? "auto",
-      ...(agent.temperature !== undefined ? { temperature: agent.temperature } : {}),
-    };
-    if (mode.audio) {
-      session.audio = {
-        input: {
-          format: { type: "audio/pcm", rate: 24_000 },
-          transcription: { language: "es" },
-          // VAD is what the live demo uses, so it is the default; manual commit exists to tell
-          // "VAD missed the end of speech" apart from every other audio failure.
-          turn_detection: mode.turnDetection === "manual" ? null : { type: "semantic_vad", create_response: true },
-          // "bursty" hung a response in testing on 2026-12-06; "realtime" did not.
-          pacing: "realtime",
-        },
-      };
-    }
+    const session = buildSession(agent, tools, mode);
     return retryInfra(async () => {
-      const secret = await mintClientSecret(apiKey, session);
-      const ws = new WebSocket(WS_URL, { headers: { Authorization: `Bearer ${secret}` } });
-      await withTimeout(
-        new Promise<void>((resolve, reject) => {
-          ws.once("open", () => resolve());
-          ws.once("error", reject);
-          ws.once("unexpected-response", (_req, res) => reject(new Error(`WebSocket upgrade HTTP ${res.statusCode}`)));
-        }),
-        10_000,
-        "Realtime WebSocket open",
-      );
+      const ws = await openRealtimeSocket(apiKey, session);
       const s = new RealtimeSession(ws, mode);
       await s.waitFor((e) => e.type === "session.created", 15_000, "session.created");
       return s;
@@ -255,7 +315,7 @@ export class RealtimeSession {
       if (r.status !== "completed") {
         throw new HarnessError("infra", `response ended with status "${r.status}": ${JSON.stringify(r.status_details).slice(0, 300)}`);
       }
-      const calls = (r.output ?? []).filter((o: RtEvent) => o.type === "function_call");
+      const calls = functionCallItems(r);
       for (const o of r.output ?? []) {
         if (o.type !== "message") continue;
         for (const c of o.content ?? []) {
@@ -272,18 +332,11 @@ export class RealtimeSession {
       }
 
       for (const c of calls) {
-        let args: Record<string, unknown>;
-        try {
-          args = c.arguments ? JSON.parse(c.arguments) : {};
-        } catch {
-          throw new HarnessError("agent", `agent sent non-JSON arguments to ${c.name}: ${String(c.arguments).slice(0, 200)}`);
-        }
+        const args = parseToolArgs(c.arguments);
+        if (!args) throw new HarnessError("agent", `agent sent arguments that are not a JSON object to ${c.name}: ${String(c.arguments).slice(0, 200)}`);
         const res = await exec(c.name, args);
-        toolCalls.push({ name: c.name, args, ok: res.ok, latencyMs: res.latencyMs, output: res.text });
-        this.send({
-          type: "conversation.item.create",
-          item: { type: "function_call_output", call_id: c.call_id, output: res.ok ? res.text : JSON.stringify({ error: res.error }) },
-        });
+        toolCalls.push(toToolCall(c.name, args, res));
+        this.send({ type: "conversation.item.create", item: { type: "function_call_output", call_id: c.call_id, output: toolOutputForAgent(res) } });
       }
       this.send({ type: "response.create" });
     }

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>DADI: llamada en vivo</title>
+<style>
+  :root {
+    --canvas: #fdfcfc; --band: #f5f3f1; --stone: #ebe8e4;
+    --ink: #000; --graphite: #44403b; --smoke: #777169; --ash: #a59f97;
+    /* Color only where it means something: agent voice, legacy system, MCP tools, verified change, failure, a write waiting for the user's yes. */
+    --spark: #0447ff; --spark-soft: rgba(4, 71, 255, .09);
+    --ember: #ff4704; --ember-ink: #b93a06; --ember-soft: rgba(255, 71, 4, .1);
+    --mcp: #0e8a7e; --mcp-soft: rgba(14, 138, 126, .1);
+    --ok: #138a4b; --ok-soft: rgba(19, 138, 75, .13);
+    --amber: #b7791f; --amber-ink: #8a5a0b; --amber-soft: rgba(217, 149, 22, .18);
+    --fail: #d92d20; --fail-ink: #a32118; --fail-soft: rgba(217, 45, 32, .09);
+    --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--ink);
+    font: 400 15px/1.45 var(--sans); letter-spacing: .01em; -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column; height: 100dvh;
+  }
+  body > * { flex: none; }
+  h1, h2, h3, p { margin: 0; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--spark); outline-offset: 2px; }
+  .mono, .tag, .toolref, pre, .bytes, .call-name, .call-time, td.id, td.n { font-family: var(--mono); letter-spacing: 0; }
+
+  /* Top bar */
+  .bar { display: grid; grid-template-columns: minmax(260px, 1fr) auto auto; align-items: center; gap: 16px 40px; padding: 20px 28px 18px; border-bottom: 1px solid var(--stone); }
+  .bar h1 { font-size: 30px; font-weight: 300; letter-spacing: -.028em; line-height: 1.1; }
+  .hint { margin-top: 6px; font-size: 13px; color: var(--smoke); max-width: 62ch; }
+  /* Fixed width: the label changes many times per call and must not push the meter around. */
+  .state { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; width: 300px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ash); flex: none; transition: background 220ms var(--ease); }
+  .dot[data-status="connecting"] { animation: breathe 1.2s var(--ease) infinite alternate; }
+  .dot[data-status="ready"] { background: var(--ink); }
+  .dot[data-status="listening"] { background: var(--ink); animation: ring-ink 1.4s var(--ease) infinite; }
+  .dot[data-status="thinking"] { background: var(--ember); animation: breathe .8s var(--ease) infinite alternate; }
+  .dot[data-status="speaking"] { background: var(--spark); animation: ring-spark 1.4s var(--ease) infinite; }
+  .dot[data-status="error"] { background: var(--fail); }
+  @keyframes breathe { from { opacity: 1; } to { opacity: .35; } }
+  @keyframes ring-ink { from { box-shadow: 0 0 0 0 rgba(0, 0, 0, .28); } to { box-shadow: 0 0 0 7px rgba(0, 0, 0, 0); } }
+  @keyframes ring-spark { from { box-shadow: 0 0 0 0 rgba(4, 71, 255, .4); } to { box-shadow: 0 0 0 7px rgba(4, 71, 255, 0); } }
+  .meter { display: flex; align-items: center; gap: 2px; margin-left: auto; padding-left: 14px; }
+  .meter i { width: 3px; height: 14px; border-radius: 2px; background: var(--stone); transition: background 90ms linear; }
+  .meter i.on { background: var(--ink); }
+  .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+
+  .pill { height: 38px; padding: 0 18px; border-radius: 9999px; border: 1px solid var(--stone); background: var(--canvas); font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 180ms var(--ease), border-color 180ms var(--ease); }
+  .pill:hover { background: var(--band); }
+  .pill:disabled { color: var(--ash); cursor: default; background: var(--canvas); }
+  .pill.primary { background: var(--ink); border-color: var(--ink); color: var(--canvas); min-width: 148px; }
+  .pill.primary:hover { background: var(--graphite); border-color: var(--graphite); }
+  .pill.primary[data-phase="live"], .pill.primary[data-phase="starting"] { background: var(--canvas); border-color: var(--stone); color: var(--fail-ink); }
+  .pill.primary[data-phase="live"]:hover, .pill.primary[data-phase="starting"]:hover { background: var(--fail-soft); }
+  .pill.small { height: 28px; padding: 0 12px; font-size: 12px; }
+
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; cursor: pointer; padding: 0 6px; height: 38px; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .switch .track { width: 32px; height: 18px; border-radius: 9999px; background: var(--stone); position: relative; transition: background 180ms var(--ease); }
+  .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--canvas); transition: transform 180ms var(--ease); }
+  .switch input:checked + .track { background: var(--ink); }
+  .switch input:checked + .track::after { transform: translateX(14px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--spark); outline-offset: 2px; }
+
+  .banner { display: flex; align-items: center; gap: 14px; padding: 10px 28px; background: var(--fail-soft); color: var(--fail-ink); font-size: 14px; border-bottom: 1px solid var(--stone); }
+  .banner[hidden] { display: none; }
+  .banner .detail { font: 12px/1.4 var(--mono); color: var(--graphite); overflow-wrap: anywhere; }
+  .banner .pill { margin-left: auto; flex: none; background: transparent; }
+
+  /* Three columns */
+  .cols { flex: 1 1 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, .95fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+  .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--stone); }
+  .col:last-child { border-right: 0; }
+  .col h2 { display: flex; align-items: center; gap: 8px; padding: 18px 24px 10px; font-size: 14px; font-weight: 500; }
+  .mark { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .mark.spark { background: var(--spark); } .mark.mcp { background: var(--mcp); } .mark.ember { background: var(--ember); }
+  .count { color: var(--smoke); font-weight: 400; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 28px; }
+  .empty { margin-top: 18px; font-size: 14px; color: var(--smoke); max-width: 36ch; }
+
+  /* Conversation */
+  #conv { display: flex; flex-direction: column; }
+  .turn { display: flex; flex-direction: column; gap: 5px; margin-top: 16px; max-width: 90%; animation: rise 240ms var(--ease); }
+  .turn.user { align-self: flex-end; align-items: flex-end; }
+  .turn.agent { align-self: flex-start; align-items: flex-start; }
+  .who { font-size: 12px; color: var(--smoke); }
+  .bubble { padding: 10px 14px; border-radius: 18px; overflow-wrap: anywhere; }
+  .user .bubble { background: var(--band); border-bottom-right-radius: 6px; }
+  .agent .bubble { border: 1px solid var(--stone); border-bottom-left-radius: 6px; }
+  .bubble.pending { color: var(--smoke); }
+  .meta { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 9999px; background: var(--band); color: var(--graphite); font: 400 11px var(--mono); white-space: nowrap; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.fail { background: var(--fail-soft); color: var(--fail-ink); }
+  .tag.busy { background: var(--ember-soft); color: var(--ember-ink); }
+  .tag.wait { background: var(--amber-soft); color: var(--amber-ink); font-weight: 500; }
+  .toolref { align-self: center; margin-top: 14px; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 9999px; border: 0; background: var(--mcp-soft); color: var(--mcp); font: 400 11px var(--mono); cursor: pointer; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* Tool calls: a real sequence, so it is drawn as a rail with one stop per call. */
+  .call { position: relative; margin-top: 16px; padding-left: 22px; animation: rise 240ms var(--ease); }
+  .call::before { content: ""; position: absolute; left: 3px; top: 26px; bottom: -22px; width: 1px; background: var(--stone); }
+  .call:last-child::before { display: none; }
+  .call::after { content: ""; position: absolute; left: 0; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--mcp); }
+  .card { border: 1px solid var(--stone); border-radius: 20px; padding: 14px 16px 16px; transition: border-color 320ms var(--ease); }
+  .call.focus .card { border-color: var(--mcp); }
+  .call.held::after { background: var(--amber); }
+  .call-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .call-name { font: 500 14px var(--mono); overflow-wrap: anywhere; }
+  .call-time { margin-left: auto; font: 11px var(--mono); color: var(--smoke); }
+  .label { margin: 12px 0 6px; font-size: 12px; color: var(--smoke); }
+  pre.json, pre.plain { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--band); font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
+  .j-key { color: var(--graphite); } .j-str { color: var(--ok); } .j-num { color: var(--spark); } .j-lit { color: var(--ember-ink); }
+  details.out { margin-top: 14px; }
+  details.out summary { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; padding: 4px 0; border-radius: 6px; }
+  details.out summary::-webkit-details-marker { display: none; }
+  details.out summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--graphite); border-bottom: 1.5px solid var(--graphite); transform: rotate(-45deg); transition: transform 180ms var(--ease); margin: 0 3px 0 2px; }
+  details.out[open] summary::before { transform: rotate(45deg); }
+  .bytes { margin-left: auto; font: 400 11px var(--mono); color: var(--smoke); }
+  .out-tools { display: flex; justify-content: flex-end; margin: 6px 0; }
+
+  /* Portal */
+  .col h3 { margin: 14px 0 2px; font-size: 13px; font-weight: 500; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 12px; font-weight: 400; color: var(--smoke); padding: 8px 10px 8px 0; border-bottom: 1px solid var(--stone); }
+  td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--stone); vertical-align: top; overflow-wrap: anywhere; }
+  td.id, td.n { font: 12px/1.6 var(--mono); white-space: nowrap; }
+  td .sub { color: var(--smoke); font: 11px var(--mono); margin-left: 6px; }
+  td.none { color: var(--smoke); }
+  tr.changed td { animation: flash 3.2s ease-out; }
+  @keyframes flash { 0%, 35% { background: var(--ok-soft); } 100% { background: transparent; } }
+
+  /* Raw events */
+  .raw { display: flex; flex-direction: column; height: 240px; border-top: 1px solid var(--stone); background: var(--band); }
+  .raw[hidden] { display: none; }
+  .raw header { display: flex; align-items: center; gap: 14px; padding: 10px 28px 6px; }
+  .raw h2 { font-size: 14px; font-weight: 500; }
+  .raw header .mono { font-size: 12px; color: var(--smoke); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .raw header .pill { margin-left: auto; background: transparent; }
+  #raw-log { flex: 1; overflow: auto; padding: 0 28px 14px; font-size: 12px; line-height: 1.6; }
+  .raw-line { display: grid; grid-template-columns: 62px 148px minmax(0, 1fr); gap: 14px; cursor: pointer; }
+  .raw-line .t { color: var(--smoke); } .raw-line .ty { color: var(--ink); }
+  .raw-line.err .ty { color: var(--fail-ink); }
+  .raw-line .p { color: var(--graphite); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .raw-line.open .p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  @media (max-width: 1040px) {
+    body { height: auto; min-height: 100dvh; display: block; }
+    .bar { grid-template-columns: 1fr; }
+    .state { width: auto; }
+    .actions { justify-content: flex-start; }
+    .cols { grid-template-columns: 1fr; grid-template-rows: none; }
+    .col { border-right: 0; border-bottom: 1px solid var(--stone); }
+    .scroll { max-height: 70vh; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    tr.changed td { animation: none; background: var(--ok-soft); }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1>Llamada en vivo</h1>
+    <p class="hint">Entorno de prueba local, no el sistema real. Usa audífonos: con parlantes el agente se oye a sí mismo y se interrumpe.</p>
+  </div>
+  <div class="state" role="status" aria-live="polite">
+    <span id="dot" class="dot" data-status="idle"></span>
+    <span id="status-label">Sin llamada</span>
+    <div id="meter" class="meter" role="img" aria-label="Nivel del micrófono"></div>
+  </div>
+  <div class="actions">
+    <label class="switch"><input type="checkbox" id="raw-toggle"><span class="track"></span>Eventos crudos</label>
+    <button type="button" id="reset" class="pill">Reiniciar portal</button>
+    <button type="button" id="call" class="pill primary" data-phase="idle">Iniciar llamada</button>
+  </div>
+</header>
+
+<div id="banner" class="banner" role="alert" hidden>
+  <div><span id="banner-text"></span> <span id="banner-detail" class="detail"></span></div>
+  <button type="button" id="banner-close" class="pill small">Cerrar</button>
+</div>
+
+<main class="cols">
+  <section class="col" aria-labelledby="h-conv">
+    <h2 id="h-conv"><span class="mark spark"></span>Conversación</h2>
+    <div id="conv" class="scroll">
+      <p class="empty" id="conv-empty">Inicia la llamada y habla. Aquí aparece lo que oyó el STT y lo que responde el agente, con sus tiempos.</p>
+    </div>
+  </section>
+  <section class="col" aria-labelledby="h-tools">
+    <h2 id="h-tools"><span class="mark mcp"></span>Llamadas a tools <span id="tool-count" class="count"></span></h2>
+    <div id="tools" class="scroll">
+      <p class="empty" id="tools-empty">Todavía no hay llamadas. Prueba a decir «Crea un pedido de tres tornillos para ACME».</p>
+    </div>
+  </section>
+  <section class="col" aria-labelledby="h-portal">
+    <h2 id="h-portal"><span class="mark ember"></span>Portal legado de prueba</h2>
+    <div class="scroll">
+      <h3>Pedidos <span id="pedidos-count" class="count"></span></h3>
+      <table id="pedidos"></table>
+      <h3>Clientes <span id="clientes-count" class="count"></span></h3>
+      <table id="clientes"></table>
+    </div>
+  </section>
+</main>
+
+<section id="raw" class="raw" aria-labelledby="h-raw" hidden>
+  <header>
+    <h2 id="h-raw">Eventos crudos</h2>
+    <span id="log-file" class="mono"></span>
+    <button type="button" id="raw-clear" class="pill small">Vaciar</button>
+  </header>
+  <div id="raw-log" class="mono"></div>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>
