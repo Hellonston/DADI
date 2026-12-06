@@ -25,7 +25,11 @@ export type ExploreResult = { outDir: string; pages: number; visited: string[]; 
 
 // Universal safety rules
 const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eliminar|borrar|anular|remove|destroy|unsubscribe|desuscrib/i;
-const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|\bq\b|keyword|palabra|calcul|convert|simula|cotiza|quote|estimat|preview|indicador/i;
+// A POST form is submitted in safe mode only when its own name, action or button says it searches, filters or calculates
+// (or it has a search box), and its button does not say it saves, sends, requests or creates anything.
+const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|calcul|simula|estimat|indicador/i;
+const SEARCH_FIELD = /^(q|query|search|buscar|keywords?|palabras?([_-]?clave)?|term|termino|término)$/i;
+const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b/i;
 // Liferay resource phase (p_p_lifecycle=2) only serves data by spec
 const READ_ONLY_ACTION = /[?&]p_p_lifecycle=2(&|$)/;
 // Language switches: the same site again in another language
@@ -37,6 +41,14 @@ const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|st
 const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
+
+/** Submitted in safe mode: GET forms, resource-phase actions, and POST forms whose name, action or button says search/filter/
+ *  calculate (or that have a search box) and whose button does not say save, send, request, create... */
+export function safeForm(form: { method: string; action: string; id: string; submits: string[]; fields: { name: string; hidden?: boolean }[] }) {
+  const label = `${form.id} ${form.submits.join(" ")}`;
+  return form.method === "GET" || READ_ONLY_ACTION.test(form.action) ||
+    ((SAFE_FORM.test(`${label} ${form.action}`) || form.fields.some((f) => !f.hidden && SEARCH_FIELD.test(f.name))) && !WRITE_LABEL.test(label));
+}
 
 function sameSite(u: string, base: string) {
   try {
@@ -211,7 +223,7 @@ export async function explore(o: ExploreOptions): Promise<ExploreResult> {
           if (formsDone.has(sig) || form.hasPassword || !editable(form).length) continue;
           formsDone.add(sig);
           const text = `${form.id} ${form.action} ${form.submits.join(" ")} ${form.fields.map((f: any) => f.name + " " + f.label + " " + f.placeholder).join(" ")}`;
-          const safe = form.method === "GET" || SAFE_FORM.test(text) || READ_ONLY_ACTION.test(form.action);
+          const safe = safeForm(form);
           const risky = DANGEROUS.test(text);
           const record: FormRecord = { page: url, page_title: title, method: form.method, action: form.action, id: form.id,
             submits: form.submits, fields: form.fields.filter((f: any) => !f.hidden).map((f: any) => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),

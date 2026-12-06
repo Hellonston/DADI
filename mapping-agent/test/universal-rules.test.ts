@@ -71,3 +71,60 @@ print(json.dumps({"docs": [U.static_document(p, q) for p, q, _ in d["docs"]], "r
   assert.deepEqual(got.pages, PAGES.map((x) => x[1]));
   assert.deepEqual(got.msgs, U.userMessages(MSGS));
 });
+
+// ---------------------------------------------------------------- review of PR 7: writes must never pass as reads
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { baseline, formEffect } from "../src/core/mapper.js";
+import { safeForm } from "../src/explore/explore.js";
+import { runOperation } from "../src/mastra/tools.js";
+
+const FORMS: [any, "read" | "write"][] = [
+  [{ id: "frmAnular", action: "https://x.cl/cotizaciones/anular", method: "POST", submits: ["Anular"], fields: [{ name: "nro_cotizacion", type: "text" }] }, "write"],
+  [{ id: "", action: "https://x.cl/cotizaciones/nueva", method: "POST", submits: ["Solicitar cotización"], fields: [{ name: "email", type: "email" }] }, "write"],
+  [{ id: "frmBuscar", action: "https://x.cl/clientes", method: "POST", submits: ["Buscar"], fields: [{ name: "rut", type: "text" }] }, "read"],
+  [{ id: "", action: "https://x.cl/indicadores", method: "POST", submits: ["Calcular"], fields: [{ name: "monto", type: "text" }] }, "read"],
+];
+test("an unexecuted form that destroys or saves is never read, whatever read-like words its fields carry", () => {
+  for (const [f, want] of FORMS) assert.equal(formEffect(f, f.fields), want, f.submits[0]);
+  const py = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(join(ROOT, "..", "mapping"))})
+import mapper as M
+print(json.dumps([M.form_effect(f, f["fields"]) for f in json.load(sys.stdin)]))`;
+  const r = spawnSync("python3", ["-c", py], { input: JSON.stringify(FORMS.map((x) => x[0])), encoding: "utf8" });
+  if (r.error) return;
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), FORMS.map((x) => x[1]));
+});
+test("safe mode submits only POST forms that say they search or calculate, never ones whose button saves or requests", () => {
+  for (const [f, want] of FORMS) assert.equal(safeForm(f), want === "read", f.submits[0]);
+  assert.equal(safeForm({ id: "", action: "https://x.cl/cotizacion/guardar", method: "POST", submits: ["Guardar"], fields: [{ name: "q" }] }), false);
+  assert.equal(safeForm({ id: "", action: "https://x.cl/s", method: "POST", submits: ["Ir"], fields: [{ name: "q" }] }), true, "a search box");
+});
+test("a POST whose path says it saves is not a query even if the path names a quote or a search", () => {
+  const call = (url: string) => ({ method: "POST", url, polling: false, sends_secret: false, req_body: { x: "1" }, res_json: null, res_hdr: {}, res_mime: "text/html",
+    status: 200, res_text: "", referer: null, ui_action: null, ui_effect: null } as any);
+  assert.equal(baseline(call("https://x.cl/cotizaciones/guardar"), []).role, "business_write");
+  assert.equal(baseline(call("https://x.cl/busqueda/eliminar"), []).role, "business_write");
+  assert.equal(baseline(call("https://x.cl/clientes/buscar"), []).role, "business_read");
+});
+test("run-operation refuses a write named without its intent: prefix unless the caller allowed writes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dadi-sites-"));
+  const prev = process.env.DADI_SITES;
+  try {
+    mkdirSync(join(dir, "demo"), { recursive: true });
+    writeFileSync(join(dir, "demo", "replay.json"), JSON.stringify({ id: "demo", origin: "http://127.0.0.1:9", operations: {
+      act_4: { action_id: "act_4", action: "intent: void guide", effect: "write", verb: "delete", inputs: {}, steps: [{ method: "POST", url: "http://127.0.0.1:9/x", fields: {} }] } } }));
+    process.env.DADI_SITES = dir;
+    const ctx = { requestContext: { get: (k: string) => (k === "allowWrites" ? false : undefined) } };
+    for (const op of ["void guide", "intent: void guide", "act_4", "void_guide"]) {
+      const r: any = await (runOperation as any).execute({ site: "demo", op }, ctx);
+      assert.equal(r.ok, false, op);
+      assert.match(String(r.result), /did not allow writes/, op);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.DADI_SITES; else process.env.DADI_SITES = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

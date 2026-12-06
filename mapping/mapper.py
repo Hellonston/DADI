@@ -292,7 +292,21 @@ QUERY_KEY = re.compile(r"(^|[_:.\]])(q|query|term|keywords?|searchText|search)$"
 RESOURCE_PHASE = re.compile(r"(^|&)p_p_lifecycle=2(&|$)")   # Liferay resource phase: serves data, never an action
 
 
-READ_FORM = re.compile(r"search|buscar|busca|query|filtr|consult|find|lookup|calcul|convert|simula|cotiza|quote|estimat|preview|indicador", re.I)
+READ_FORM = re.compile(r"search|buscar|busca|query|filtr|consult|find|lookup|calcul|convert|simula|estimat|indicador", re.I)
+
+
+def form_effect(f, editable):
+    """The effect of a form the explorer did not submit: read only by its words, and never when it destroys or its button or
+    name says it saves (in safe mode those are exactly the forms the explorer skipped as risky)."""
+    text = " ".join([f.get("id") or "", f.get("action") or "", *(f.get("submits") or []), *(x["name"] for x in editable)])
+    label = " ".join([f.get("id") or "", *(f.get("submits") or [])])
+    looks_read = READ_FORM.search(text) or RESOURCE_PHASE.search(urlsplit(f.get("action") or "").query)
+    return "read" if looks_read and not U.DESTRUCTIVE.search(text) and not U.WRITE_LABEL.search(label) else "write"
+
+
+def query_path(path):
+    """A query by its path, unless the path itself says it saves, creates or destroys (/cotizacion/guardar, /busqueda/eliminar)."""
+    return bool(QUERY_POST.search(path)) and not U.DESTRUCTIVE.search(path) and not U.WRITE_LABEL.search(re.sub(r"[/_.-]+", " ", path))
 
 
 def body_keys(c):
@@ -325,7 +339,7 @@ def baseline(c, business_actions):
         role, verb = "business_write", "update"
     elif m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c))):
         role, verb = "ui_support", "none"   # suggestions / autocomplete while typing
-    elif m == "POST" and (QUERY_POST.search(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
+    elif m == "POST" and (query_path(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
                           or any(QUERY_KEY.search(k) for k in body_keys(c))):
         role, verb = "business_read", "read"   # a POST that only queries: search, filter, calculate, resource phase
     elif m == "POST" and (c.get("ui_effect") == "read" or image_postback(c)):
@@ -669,8 +683,7 @@ def main():
             editable = [x for x in f.get("fields") or [] if x.get("name") and x.get("type") not in ("submit", "button", "image", "reset", "hidden")]
             if f.get("executed") or not editable:   # nothing a person types or picks (action="#", hidden-only): not an action
                 continue
-            text = " ".join([f.get("id") or "", f.get("action") or "", *(f.get("submits") or []), *(x["name"] for x in editable)])
-            f["effect"] = "read" if (READ_FORM.search(text) or RESOURCE_PHASE.search(urlsplit(f.get("action") or "").query)) else "write"
+            f["effect"] = form_effect(f, editable)
             out["unexecuted_forms"].append(f)
         taken = {x["signature"] for x in out["actions"].values()}
         for f in out["unexecuted_forms"]:

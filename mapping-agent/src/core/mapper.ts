@@ -277,7 +277,17 @@ const SUGGEST = /suggest|autocomplet|typeahead|complete_?query|sugerenc/i;
 const QUERY_POST = /(^|[/_.-])(search|query|lookup|find|filter|buscar|busqueda|búsqueda|consulta|calcul\w*|simula\w*|cotiza\w*|quote|preview|estimate)([/_.-]|$)/i;
 const QUERY_KEY = /(^|[_:.\]])(q|query|term|keywords?|searchText|search)$/i;
 export const RESOURCE_PHASE = /(^|&)p_p_lifecycle=2(&|$)/; // Liferay resource phase: serves data, never an action
-export const READ_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|calcul|convert|simula|cotiza|quote|estimat|preview|indicador/i;
+export const READ_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|calcul|convert|simula|estimat|indicador/i;
+/** The effect of a form the explorer did not submit: read only by its words, and never when it destroys or its button or
+ *  name says it saves (in safe mode those are exactly the forms the explorer skipped as risky). */
+export function formEffect(f: any, editable: any[]): "read" | "write" {
+  const text = [f.id || "", f.action || "", ...(f.submits || []), ...editable.map((x: any) => x.name)].join(" ");
+  const label = [f.id || "", ...(f.submits || [])].join(" ");
+  const looksRead = READ_FORM.test(text) || RESOURCE_PHASE.test(urlsplit(f.action || "").query);
+  return looksRead && !U.DESTRUCTIVE.test(text) && !U.WRITE_LABEL.test(label) ? "read" : "write";
+}
+/** A query by its path, unless the path itself says it saves, creates or destroys (/cotizacion/guardar, /busqueda/eliminar). */
+const queryPath = (path: string) => QUERY_POST.test(path) && !U.DESTRUCTIVE.test(path) && !U.WRITE_LABEL.test(path.replace(/[/_.-]+/g, " "));
 
 const bodyKeys = (c: Call) => (isDict(c.req_body) ? Object.keys(c.req_body) : []);
 
@@ -300,7 +310,7 @@ export function baseline(c: Call, businessActions: string[]) {
   else if (m === "DELETE") [role, verb] = ["business_write", "delete"];
   else if (m === "PUT" || m === "PATCH") [role, verb] = ["business_write", "update"];
   else if (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k)))) [role, verb] = ["ui_support", "none"];
-  else if (m === "POST" && (QUERY_POST.test(path) || RESOURCE_PHASE.test(urlsplit(c.url).query || "") || bodyKeys(c).some((k) => QUERY_KEY.test(k))))
+  else if (m === "POST" && (queryPath(path) || RESOURCE_PHASE.test(urlsplit(c.url).query || "") || bodyKeys(c).some((k) => QUERY_KEY.test(k))))
     [role, verb] = ["business_read", "read"];
   else if (m === "POST" && (c.ui_effect === "read" || imagePostback(c))) [role, verb] = ["business_read", "read"]; // filters/navigation, not writes
   else if (m === "POST") [role, verb] = ["business_write", "create"];
@@ -885,8 +895,7 @@ export async function mapCapture(o: MapOptions) {
     for (const f of JSON.parse(readFileSync(fp, "utf8"))) {
       const editable = (f.fields || []).filter((x: any) => x.name && !["submit", "button", "image", "reset", "hidden"].includes(x.type));
       if (f.executed || !editable.length) continue; // nothing a person types or picks (action="#", hidden-only): not an action
-      const text = [f.id || "", f.action || "", ...(f.submits || []), ...editable.map((x: any) => x.name)].join(" ");
-      f.effect = READ_FORM.test(text) || RESOURCE_PHASE.test(urlsplit(f.action || "").query) ? "read" : "write";
+      f.effect = formEffect(f, editable);
       out.unexecuted_forms.push(f);
     }
     const taken = new Set(Object.values(out.actions).map((x: any) => x.signature));

@@ -422,6 +422,12 @@ def html_tables(html, max_rows=50):
 MSG_HINT = re.compile(r"(msg|mensaje|message|alert|aviso|error|exito|success|info|notice|warning|lbl[A-Z]?\w*(Mensaje|Msg|Error|Resultado))", re.I)
 
 
+# A form or request that changes or destroys data, by its own words (any language of the UI: Spanish and English here).
+# Read-looking words elsewhere (a "cotización" field, a "filtro" label) never make such a form a read.
+DESTRUCTIVE = re.compile(r"logout|log-out|signout|sign-out|cerrar.?sesi|delete|elimin|borrar|anular|remove|destroy|unsubscribe|desuscrib|cancel|void|rechaz|reject", re.I)
+WRITE_LABEL = re.compile(r"\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b", re.I)
+
+
 # A footnote or legend ("Notas: NC = no corresponde", "(1) ...", "Fuente: ...") sits in a message-like element but says nothing about the result.
 NOTE_TEXT = re.compile(r"^\s*(\*|\(\d+\)|\d+\)|notas?\b|notes?\b|fuente\b|source\b|n/?c\b)", re.I)
 

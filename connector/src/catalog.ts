@@ -126,13 +126,16 @@ export function loadCatalog(dir: string): Site[] {
         if (!params.some((p) => p.name === k))
           params.push({ name: k, where: "page", required: false, description: `"${k}" of the form page (${new URL(f.page).pathname}), e.g. the id of the record to edit` });
       }
-      const verb = /elimin|borrar|anular|delete|remove/i.test(label) ? "delete" : /guardar|editar|actualizar|modificar|save|edit|update/i.test(label) && new URL(f.page).search ? "update" : "create";
+      // the button's own words win: a form labeled delete/void/update is never published as read-only
+      const labelVerb = /elimin|borrar|anular|delete|remove|cancel|void|rechaz|reject/i.test(label) ? "delete"
+        : /guardar|editar|actualizar|modificar|save|edit|update/i.test(label) && new URL(f.page).search ? "update" : null;
+      const isRead = f.effect === "read" && !labelVerb;
       tools.push({
-        name: slug(label), title: label, site: m.site, origin, effect: f.effect === "read" ? "read" : "write",
-        verb: f.effect === "read" ? "read" : verb, kind: "form", form: f, params, actionId: f.action_id, revision: f.revision,
-        description: `${label}: ${f.effect === "read" ? "query" : "write"} form found on "${f.page_title || f.page}" of ${m.site}. ` +
+        name: slug(label), title: label, site: m.site, origin, effect: isRead ? "read" : "write",
+        verb: isRead ? "read" : labelVerb || "create", kind: "form", form: f, params, actionId: f.action_id, revision: f.revision,
+        description: `${label}: ${isRead ? "query" : "write"} form found on "${f.page_title || f.page}" of ${m.site}. ` +
           `Opens the form page, takes its hidden fields (tokens, ViewState) and sends ${f.method} ${new URL(f.action).pathname}.` +
-          (f.effect === "read" ? " It only reads." : " It WRITES to the real system."),
+          (isRead ? " It only reads." : " It WRITES to the real system."),
       });
     }
     if (!tools.length) continue;

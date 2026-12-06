@@ -13,7 +13,7 @@ import { validateDefinition } from "../core/validate.js";
 import { explore } from "../explore/explore.js";
 import { publishRun } from "../handoff/from-run.js";
 import { MappingStore } from "../handoff/store.js";
-import { credentials, findReplay, install, runOp, stateDir, verify } from "../runner/runner.js";
+import { credentials, findReplay, install, resolveOp, runOp, stateDir, verify } from "../runner/runner.js";
 
 type Ctx = { requestContext?: { get: (k: string) => unknown } } | undefined;
 const allowed = (ctx: Ctx) => ctx?.requestContext?.get("allowWrites") === true;
@@ -124,10 +124,15 @@ export const runOperation = createTool({
   outputSchema: z.object({ ok: z.boolean(), result: z.any() }),
   execute: async ({ site, op, input }, ctx) => {
     const [replay, sdir] = findReplay(site);
-    const k = Object.keys(replay.operations).find((x) => x === op || replay.operations[x].action_id === op || replay.operations[x].action === op);
-    if (k && replay.operations[k].effect === "write" && !allowed(ctx)) return { ok: false, result: "write operation: the caller did not allow writes on this site" };
+    // the guard and the run resolve the operation the same way (act_N, its name, with or without "intent:")
+    let k: string;
+    try { k = resolveOp(replay, op); } catch (e: any) { return { ok: false, result: String(e?.message || e) }; }
+    const o = replay.operations[k];
+    if (o.effect !== "read" && !allowed(ctx)) { // write, or an effect nobody established: only with the caller's permission
+      return { ok: false, result: "write operation: the caller did not allow writes on this site" };
+    }
     const [user, pwd] = credentials(replay);
-    const out = await runOp(replay, op, input || {}, user, pwd, stateDir(sdir));
+    const out = await runOp(replay, k, input || {}, user, pwd, stateDir(sdir));
     const text = maskEnvSecrets(JSON.stringify(out));
     return { ok: !!out.ok, result: text.length > 20000 ? { truncated: text.slice(0, 20000) } : JSON.parse(text) };
   },

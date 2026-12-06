@@ -23,7 +23,11 @@ if (!startUrl) { console.error('usage: node explore.js <url> [outDir] [--max-pag
 
 // Universal safety rules
 const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eliminar|borrar|anular|remove|destroy|unsubscribe|desuscrib/i;
-const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|\bq\b|keyword|palabra|calcul|convert|simula|cotiza|quote|estimat|preview|indicador/i;
+// A POST form is submitted in safe mode only when its own name, action or button says it searches, filters or calculates
+// (or it has a search box), and its button does not say it saves, sends, requests or creates anything.
+const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|calcul|simula|estimat|indicador/i;
+const SEARCH_FIELD = /^(q|query|search|buscar|keywords?|palabras?([_-]?clave)?|term|termino|término)$/i;
+const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b/i;
 // Liferay resource phase (p_p_lifecycle=2) only serves data by spec
 const READ_ONLY_ACTION = /[?&]p_p_lifecycle=2(&|$)/;
 // Language switches: the same site again in another language
@@ -195,7 +199,9 @@ async function login(page) {
         if (formsDone.has(sig) || form.hasPassword || !editable(form).length) continue;
         formsDone.add(sig);
         const text = `${form.id} ${form.action} ${form.submits.join(' ')} ${form.fields.map(f => f.name + ' ' + f.label + ' ' + f.placeholder).join(' ')}`;
-        const safe = form.method === 'GET' || SAFE_FORM.test(text) || READ_ONLY_ACTION.test(form.action);
+        const label = `${form.id} ${form.submits.join(' ')}`;
+        const safe = form.method === 'GET' || READ_ONLY_ACTION.test(form.action) ||
+          ((SAFE_FORM.test(`${label} ${form.action}`) || form.fields.some(f => !f.hidden && SEARCH_FIELD.test(f.name))) && !WRITE_LABEL.test(label));
         const risky = DANGEROUS.test(text);
         const record = { page: url, page_title: title, method: form.method, action: form.action, id: form.id,
                          submits: form.submits, fields: form.fields.filter(f => !f.hidden).map(f => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),
