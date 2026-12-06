@@ -355,6 +355,31 @@ class MappingTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertEqual(mapper.baseline(call, [])["role"], role)
 
+    def test_form_state_provider_with_changed_prose_reaches_openai(self):
+        form = '<form><input name="entry"><input type="hidden" name="state" value="nonce"></form>'
+        base = dict(run=0, url="https://example.com/lookup", path="/lookup", method="GET", status=200,
+                    referer=None, req_body=None, req_headers={}, res_hdr={}, res_mime="text/html", res_json=None,
+                    sends_secret=False, ui_action=None, prev=None, next=None, depends_on=[], polling=False,
+                    resource_type="document", res_text=form + "<p>Choose an entry.</p>")
+        for changed in (False, True):
+            page = dict(base)
+            result = dict(base, url=base["url"] + "?id=17", referer=base["url"])
+            if changed:
+                result["res_text"] = form + "<p>The account has a credit of 42.</p>"
+            for call in (page, result):
+                call["html_evidence"] = mapper.html_evidence(call, "Check balance")
+            result["form_state_only"] = mapper.form_state_only(result, {"state"})
+            self.assertTrue(result["form_state_only"])
+            mapper.response_context([page, result])
+            self.assertEqual(mapper.decide_with("rules", result, "", [], "example.com")["role"], "form_page")
+            with patch.object(deciders, "ask", return_value={"role": "business_read", "critical": 0.91,
+                                                             "fields": {"role": {}, "critical": {}}}) as ask:
+                decision = mapper.decide_with("openai", result, "Check balance", [], "example.com")
+            self.assertEqual(ask.call_count, int(changed))
+            self.assertEqual(decision["role"], "business_read" if changed else "form_page")
+            if changed:
+                self.assertEqual(ask.call_args.args[1]["result_assessment"], "uncertain")
+
     def test_query_without_response_evidence_does_not_ground_a_business_read(self):
         call = dict(method="GET", url="https://example.com/records?id=89", status=200, res_hdr={},
                     res_mime="text/html", res_json=None, polling=False, sends_secret=False,

@@ -995,8 +995,9 @@ def response_context(calls, credentials=()):
             continue
         trigger = c.get("trigger") or {}
         submitted = c["method"] != "GET" or trigger.get("kind") == "submit" or trigger.get("source") == "submit_control"
+        scoped_lookup = bool(c.get("form_state_only") and url[-1])
         prep = (pages.get((c["run"], referrer)) if referrer and referrer[:3] == url[:3] and
-                (submitted or referrer[:-1] == url[:-1]) else None)
+                (submitted or scoped_lookup or referrer[:-1] == url[:-1]) else None)
         prep = prep or pages.get((c["run"], url)) or pages.get((c["run"], url[:-1]))
         blocks = result_blocks(c["res_text"])
         rows = Counter(tuple(row) for group in result_rows(c["res_text"]).values() for row in group)
@@ -1008,6 +1009,8 @@ def response_context(calls, credentials=()):
             old_blocks, old_rows, old_fields = prep
             old_text = {value for _, value in old_blocks}
             changed = [value for value in content if value not in old_text]
+            if scoped_lookup and any(kind == "p" and value not in old_text for kind, value in blocks):
+                context["changed_prose"] = True
             context["result_diff"] = {"rows_added": sum((rows - old_rows).values()),
                                       "rows_removed": sum((old_rows - rows).values()),
                                       "fields_changed": [clip(k, 80) for k in sorted(fields.keys() | old_fields.keys())
@@ -1029,7 +1032,7 @@ def uncertain_result(c, role):
     return bool(c.get("response_context", {}).get("result_excerpt") and not (
         c.get("selection_query") or c.get("selection_default") or c.get("record_links_from") or
         c.get("linked_records_followed") or evidence.get("filter_result") or
-        evidence.get("document_index") or c.get("form_state_only") or c.get("command_effect")
+        evidence.get("document_index") or (c.get("form_state_only") and not changed_prose(c)) or c.get("command_effect")
     ) and (role == "form_page" or c["method"] == "GET" and role == "business_read" and evidence.get("has_form")))
 
 
@@ -1076,15 +1079,19 @@ def fallback(c, business_actions, reason):
     return out
 
 
-def decision_skip(c):
+def changed_prose(c):
+    return c.get("response_context", {}).get("changed_prose", False)
+
+
+def decision_skip(c, decider=None):
     return ("polling" if c["polling"] else "read_redirect" if read_redirect(c) else
-            "form_state_only" if c.get("form_state_only") else
+            "form_state_only" if c.get("form_state_only") and not (decider == "openai" and changed_prose(c)) else
             "unsuccessful_html" if c["method"] in ("GET", "HEAD") and "html" in c["res_mime"] and not successful(c) else None)
 
 
 def decide_with(decider, c, task, business_actions, site, cache_dir=None):
     """The decider answers; any question it declines (or answers out of range) keeps the baseline answer."""
-    reason = decision_skip(c)
+    reason = decision_skip(c, decider)
     out = fallback(c, business_actions, reason or "rules_requested")
     if decider == "rules" or reason:
         return out
@@ -1172,7 +1179,7 @@ def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execu
         trace, targets, states = [], [], {}
         for c in window:
             index = c["idx"]
-            reason = decision_skip(c)
+            reason = decision_skip(c, "openai")
             out = fallback(c, actions, reason or "rules_requested")
             decisions.append(out)
             role = out["role"]

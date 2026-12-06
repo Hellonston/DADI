@@ -303,7 +303,7 @@ export type Call = {
   login_bootstrap?: boolean;
   selection_query?: boolean; selection_default?: boolean; selection_preparation?: boolean;
   response_context?: { content_type: string; redirect_lineage?: RedirectEvidence[];
-    result_excerpt?: string; excerpt_basis?: string;
+    result_excerpt?: string; excerpt_basis?: string; changed_prose?: boolean;
     tables?: { columns: string[]; data_rows: number }[];
     result_diff?: { rows_added: number; rows_removed: number; fields_changed: string[] } };
   decider_trigger?: Omit<Trigger, "run">;
@@ -939,7 +939,8 @@ function responseContext(calls: Call[], credentials: string[]) {
     const url = captureUrl(c.url), referrer = captureUrl(c.referer);
     if (!url) continue;
     const submitted = c.method !== "GET" || c.trigger?.kind === "submit" || c.trigger?.source === "submit_control";
-    const prep = (referrer?.origin === url.origin && (submitted || referrer.route === url.route) ? pages.get(key(c, referrer.key)) : undefined) ??
+    const scopedLookup = c.form_state_only && !!url.query;
+    const prep = (referrer?.origin === url.origin && (submitted || scopedLookup || referrer.route === url.route) ? pages.get(key(c, referrer.key)) : undefined) ??
       pages.get(key(c, url.key)) ?? pages.get(key(c, url.route));
     const blocks = resultBlocks(c.res_text), rows = new Map<string, number>(), fields = new Map<string, string | null>();
     for (const group of resultRows(c.res_text).values()) for (const row of group) {
@@ -954,6 +955,7 @@ function responseContext(calls: Call[], credentials: string[]) {
     if (prep) {
       const oldText = new Set(prep.blocks.map(([, value]) => value));
       changed = content.filter(value => !oldText.has(value));
+      if (scopedLookup && blocks.some(([kind, value]) => kind === "p" && !oldText.has(value))) context.changed_prose = true;
       context.result_diff = {
         rows_added: rowDelta(rows, prep.rows), rows_removed: rowDelta(prep.rows, rows),
         fields_changed: [...new Set([...fields.keys(), ...prep.fields.keys()])].sort()
@@ -980,7 +982,7 @@ function uncertainResult(c: Call, role?: string) {
   const evidence = c.html_evidence;
   return !!(c.response_context?.result_excerpt && !(c.selection_query || c.selection_default || c.record_links_from ||
     c.linked_records_followed ||
-    evidence?.filter_result || evidence?.document_index || c.form_state_only || c.command_effect) &&
+    evidence?.filter_result || evidence?.document_index || c.form_state_only && !c.response_context?.changed_prose || c.command_effect) &&
     (role === "form_page" || c.method === "GET" && role === "business_read" && evidence?.has_form));
 }
 
@@ -1019,13 +1021,14 @@ function fallback(c: Call, actions: string[], reason: string) {
   return out;
 }
 
-function decisionSkip(c: Call) {
-  return c.polling ? "polling" : readRedirect(c) ? "read_redirect" : c.form_state_only ? "form_state_only" :
+function decisionSkip(c: Call, decider?: D.Decider) {
+  return c.polling ? "polling" : readRedirect(c) ? "read_redirect" :
+    c.form_state_only && !(decider === "openai" && c.response_context?.changed_prose) ? "form_state_only" :
     ["GET", "HEAD"].includes(c.method) && c.res_mime.includes("html") && !successful(c) ? "unsuccessful_html" : null;
 }
 
 export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
-  const reason = decisionSkip(c);
+  const reason = decisionSkip(c, decider);
   const out = fallback(c, businessActions, reason || "rules_requested");
   if (decider === "rules" || reason) return out;
   const state = requestState(c, decider, out.role);
@@ -1098,7 +1101,7 @@ async function traceDecisions(calls: Call[], task: string, actions: string[], si
     const trace: Record<string, any>[] = [], targets: [number, string[]][] = [];
     const states = new Map<number, [Call, Record<string, any>, boolean]>();
     for (const c of window) {
-      const index = c.idx, reason = decisionSkip(c), out = fallback(c, actions, reason || "rules_requested");
+      const index = c.idx, reason = decisionSkip(c, "openai"), out = fallback(c, actions, reason || "rules_requested");
       decisions.push(out);
       const role = out.role;
       const observed = observedResult(c, role, out.verb, rendered.has(index), commandProviders);
