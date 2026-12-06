@@ -145,7 +145,8 @@ def build_action(name, act, op_key, rep, reads, providers):
             "headers": sorted(st.get("headers") or {}),
             "template": "replay.json" + ptr("operations", op_key, "steps", ri),
             "example": "mapping.json" + ptr("actions", name, "steps", m_idx.get(st.get("har_index"), i)),
-            "har_index": st.get("har_index"), "recorded_status": st.get("status")})
+            "har_index": st.get("har_index"), "recorded_status": st.get("status"),
+            **({"trigger": st["trigger"]} if st.get("trigger") else {})})
         if st.get("status") and st["status"] >= 400:
             gaps.append(f"{ref} failed while mapping (HTTP {st['status']}): the recorded example is an error")
         for key, f in (st.get("fields") or {}).items():
