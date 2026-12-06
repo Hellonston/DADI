@@ -8,6 +8,23 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_postback_verb_uses_invoked_command_not_page_or_input_names(self):
+        call = dict(method="POST", url="https://example.com/search", polling=False, sends_secret=False,
+                    ui_action=None, status=200, res_text="",
+                    req_body={"__EVENTTARGET": "root$btnDeleteRecord", "filter": "red"})
+        call["command_effect"] = mapper.command_effect(call)
+        decision = mapper.baseline(call, ["search records"])
+        self.assertEqual((decision["role"], decision["verb"]), ("business_write", "delete"))
+
+        call["req_body"] = {"__EVENTTARGET": "root$grid", "__EVENTARGUMENT": "Edit$2"}
+        call["command_effect"] = mapper.command_effect(call)
+        self.assertEqual(mapper.baseline(call, [])["role"], "form_page")
+
+        call["req_body"] = {"jakarta.faces.source": "page:btnSearchRecords"}
+        call["command_effect"] = mapper.command_effect(call)
+        decision = mapper.baseline(call, [])
+        self.assertEqual((decision["role"], decision["verb"]), ("business_read", "read"))
+
     def test_partial_ui_events_are_not_business_actions(self):
         src = "page:field"
         base = {"jakarta.faces.partial.ajax": "true", "jakarta.faces.source": src,
