@@ -375,7 +375,7 @@ function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
       linked.get(key)!.add(query);
     }
     const descriptive = items.filter((item) => item[1].replace(/<a\b[^>]*>.*?<\/a>/gis, "").replace(/<[^>]+>/g, "").trim()).length;
-    const prose = descriptive >= 2 && (m[1].toLowerCase() === "ol" || (!has_form && (!hrefs.length || hrefs.length >= items.length)));
+    const prose = descriptive >= 2 && (m[1].toLowerCase() === "ol" || c.ui_filter);
     return items.length >= 2 && (prose || documents.size >= 2 || [...linked.values()].some((vs) => vs.size >= 2));
   }).map((m) => m[0]);
   const sp = urlsplit(c.url), subjects = actions.map(acronyms);

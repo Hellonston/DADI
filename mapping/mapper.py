@@ -396,7 +396,7 @@ def html_evidence(c, task, actions=()):
             if query:
                 linked[(path, tuple(k for k, _ in parse_qsl(query)))].add(query)
         descriptive = sum(bool(re.sub(r"<[^>]+>", "", re.sub(r"<a\b[^>]*>.*?</a>", "", item, flags=re.I | re.S)).strip()) for item in items)
-        prose = descriptive >= 2 and (m[1].lower() == "ol" or (not has_form and (not hrefs or len(hrefs) >= len(items))))
+        prose = descriptive >= 2 and (m[1].lower() == "ol" or submitted)
         if len(items) >= 2 and (prose or len(documents) >= 2 or any(len(values) >= 2 for values in linked.values())):
             lists.append(m[0])
     sp = urlsplit(c["url"])

@@ -65,6 +65,7 @@ function writeLiteralPages(dir: string) {
     ["/fees", page("Supervised institution directory", "<h1>Supervised institution directory</h1><table><tr><th>Fee</th><th>Amount</th></tr><tr><td>Filing</td><td>30</td></tr></table>")],
     ["/downloads", page("Site", '<h2>Institution documents</h2><ul><li><a href="/a.pdf">Notice A</a></li><li><a href="/b.pdf">Notice B</a></li></ul>')],
     ["/institutions/filter", page("Site", '<h2>Filter institutions</h2><ul><li>Choose an institution</li><li>Pick a date</li></ul><form><input name="q"></form>')],
+    ["/news", page("Site", "<h2>Supervised institutions</h2><ul><li>New rules for an institution.</li><li>The rest of the proposal.</li></ul>")],
     ["/info", page("Site", "<h2>Personal data</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
     ["/annual-report", page("Site", "<h2>XY</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
   ];
@@ -166,6 +167,7 @@ for (const c of CASES) {
         ["/fees", false, "form_page"],
         ["/downloads", true, "business_read"],
         ["/institutions/filter", false, "form_page"],
+        ["/news", false, "form_page"],
         ["/info", false, "form_page"],
         ["/annual-report", false, "form_page"],
       ]);

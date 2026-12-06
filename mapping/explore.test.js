@@ -78,8 +78,8 @@ test('uses a visible calendar to navigate to the most recent past day', { timeou
       Lookup archive</a>
       <dialog role="dialog">
         <button data-date="2099-01-01">Future</button>
-        <button data-date="2024-01-02" onclick="location.href='/result?when=archive_entry_2'">January 2</button>
         <button data-date="2024-01-01" onclick="location.href='/result?when=2024-01-01'">January 1</button>
+        <table><tr><td data-year="2024" data-month="0"><a href="/result?when=archive_entry_2">2</a></td></tr></table>
       </dialog>` : '<h1>Result</h1>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
