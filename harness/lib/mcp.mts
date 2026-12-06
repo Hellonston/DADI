@@ -2,8 +2,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { HarnessError, retryInfra, withTimeout } from "./util.mts";
 
-export type McpTool = { name: string; description?: string; inputSchema: Record<string, unknown> };
-export type ToolResult = { ok: boolean; text: string; latencyMs: number; error?: string };
+// The MCP hints the harness acts on. They are hints, not guarantees, which is why a missing
+// annotation is read as "not a write": gating every unannotated tool would make a server that
+// declares nothing unusable by voice.
+export type ToolAnnotations = { readOnlyHint?: boolean; destructiveHint?: boolean };
+export type McpTool = { name: string; description?: string; inputSchema: Record<string, unknown>; annotations?: ToolAnnotations };
+// `status` is set by the confirmation gate (gate.mts), never by the MCP server:
+// "needs_confirmation" means the call was answered without running the tool.
+export type GateStatus = "needs_confirmation" | "confirmed";
+export type ToolResult = { ok: boolean; text: string; latencyMs: number; error?: string; status?: GateStatus };
+
+export const isWriteTool = (t: McpTool) => t.annotations?.readOnlyHint === false || t.annotations?.destructiveHint === true;
 export type McpConnection = {
   tools: McpTool[];
   call: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
