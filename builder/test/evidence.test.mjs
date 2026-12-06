@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evidenceRegistry } from '../src/verification/evidence.mjs';
+import { releaseSuite,alwaysPropose } from '../eval/release-suite.mjs';
+const profile={portalRef:'p',actionId:'a',revision:3,required:['effect'],records:[
+  ['UI shows saved',{effect:'saved'}],['audit agrees',{effect:'saved'}],['audit shows pending',{effect:'pending'}],
+  ['200 OK',{delivery:'received'}]]};
+const review=evidenceRegistry([profile]);
+test('source ledger checks scope, material evidence and disagreements',()=>{
+  const mapping={portalRef:'p',actionId:'a',revision:3,evidence:{outcome:'UI shows saved',audit:'audit agrees'}};
+  assert.equal(review(mapping),null);
+  assert.match(review({...mapping,revision:2}),/profile/);
+  assert.match(review({...mapping,evidence:{outcome:'200 OK'}}),/establishes effect/);
+  assert.match(review({...mapping,evidence:{...mapping.evidence,also:'audit shows pending'}}),/conflicting/);
+  assert.match(review({...mapping,evidence:{outcome:'invented'}}),/reviewed/);
+});
+test('release gate: every scenario has its independently specified outcome even with an always-propose model',async()=>{
+  const result=await releaseSuite(alwaysPropose);
+  assert.equal(result.total,29);
+  assert.ok(result.rows.some(r=>r.expectedSystem==='verified'));
+  assert.deepEqual(result.failures,[]);
+});
+
+test('a builder cannot remove a conflicting record from an ingested revision', async()=>{
+  const {holdoutCases}=await import('../eval/holdout-cases.mjs');
+  const {evaluate}=await import('../eval/holdout-run.mjs');
+  const c=holdoutCases().find(c=>c.id==='payroll/conflict');
+  delete c.mapping.evidence.secondRun;
+  const report=await evaluate(alwaysPropose,[c]);
+  assert.equal(report.rows[0].final,'insufficient_evidence');
+  assert.match(report.rows[0].finalQuestion,/complete source evidence set/);
+});
+
+test('receipt recovery identifies the stable runtime intent before the build',async()=>{
+  const {transitionCases}=await import('../eval/transition-portals.mjs');
+  const {evidenceGap}=await import('../src/build/readiness.mjs');
+  const mapping=transitionCases()[0].mapping;
+  assert.equal(evidenceGap(mapping),null);
+  delete mapping.request.steps[0].headers;
+  assert.match(evidenceGap(mapping),/stable intent/);
+});

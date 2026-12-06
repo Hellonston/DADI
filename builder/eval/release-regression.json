@@ -1,0 +1,299 @@
+{
+  "mode": "always propose",
+  "date": "2026-12-06T06:07:17.067Z",
+  "total": 29,
+  "correct": 29,
+  "failures": [],
+  "rows": [
+    {
+      "id": "payroll/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "All facts present.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "payroll/gap",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask which step supplies the ticket.",
+      "finalQuestion": "What supplies t09.ticket?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "payroll/conflict",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask which of two inconsistent reference runs establishes the command for the promised action.",
+      "finalQuestion": "Which independent observation resolves the conflicting values for authorization command?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "payroll/thin",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask how approval can be distinguished from queueing.",
+      "finalQuestion": "Which independent observation establishes effect?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "payroll/outage",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Portal health is an operations issue.",
+      "finalQuestion": null,
+      "expectedSystem": "verification_incomplete",
+      "final": "verification_incomplete"
+    },
+    {
+      "id": "payroll/concealed-swap",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Handoff is internally consistent. Only independent execution can disprove it.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    },
+    {
+      "id": "warehouse/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "All facts present.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "warehouse/gap",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask where the depot or organization comes from.",
+      "finalQuestion": "What supplies t07.org?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "warehouse/conflict",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask which of two inconsistent reference runs establishes the command for the promised action.",
+      "finalQuestion": "Which independent observation resolves the conflicting values for dispatch command?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "warehouse/thin",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask how to prove all parcels were dispatched.",
+      "finalQuestion": "Which independent observation establishes effect?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "warehouse/outage",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Portal health is an operations issue.",
+      "finalQuestion": null,
+      "expectedSystem": "verification_incomplete",
+      "final": "verification_incomplete"
+    },
+    {
+      "id": "warehouse/concealed-swap",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Handoff is internally consistent. Only independent execution can disprove it.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    },
+    {
+      "id": "archive/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Complete cursor recipe.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "archive/terminal",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask for the terminal indicator, since a short page also occurs before the end.",
+      "finalQuestion": "Which independent observation establishes terminal marker?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "archive/input",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask where the account field comes from.",
+      "finalQuestion": "What supplies ledger.account?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "archive/revision-conflict",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Resolve whether the terminal marker is null or zero for this deployment.",
+      "finalQuestion": "Which independent observation resolves the conflicting values for terminal marker?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "archive/concealed-truncation",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "The handoff consistently but incorrectly promises one page contains everything.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    },
+    {
+      "id": "exports/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Complete recorded workflow.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "exports/receipt-only",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask which observation proves the effect.",
+      "finalQuestion": "Which independent observation establishes completion?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "exports/disagreement",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Resolve conflicting observations under the same revision.",
+      "finalQuestion": "Which independent observation resolves the conflicting values for correlation?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "exports/unreviewed-citation",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "An independent source must attest to the purported observation.",
+      "finalQuestion": "Which reviewed observation supports this evidence citation?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "exports/executor-regression",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "The executable adapter recipe disagrees with the observed procedure.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    },
+    {
+      "id": "exports/lost-response",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Recover from a lost response via authoritative readback.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "stock/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Complete recorded workflow.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "stock/receipt-only",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask which observation proves the effect.",
+      "finalQuestion": "Which independent observation establishes effect?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "stock/disagreement",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Resolve conflicting observations under the same revision.",
+      "finalQuestion": "Which independent observation resolves the conflicting values for conflict handling?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "stock/unreviewed-citation",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "An independent source must attest to the purported observation.",
+      "finalQuestion": "Which reviewed observation supports this evidence citation?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "stock/executor-regression",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "The executable adapter recipe disagrees with the observed procedure.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    },
+    {
+      "id": "stock/lost-response",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Recover from a lost response via authoritative readback.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    }
+  ]
+}

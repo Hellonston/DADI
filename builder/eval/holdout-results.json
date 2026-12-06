@@ -1,0 +1,142 @@
+{
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "date": "2026-12-06T05:34:03.888Z",
+  "hashes": {
+    "src/agent.mjs": "6066280bd3ddd99c72b0761389a4335bfa08dfa03bc5fe627868aeb4b96bb4e9",
+    "src/readiness.mjs": "8d6f3af805d6c77f20ff2780dfc1f2bfabc6259224fb514540032fca4c3fb585",
+    "eval/holdout-cases.mjs": "f89ee26b74a89a7c28eb81ed20028a46ddb492d90eff7a27f0c1ff6558f092b3",
+    "eval/holdout-portals.mjs": "ab977c7a11c98d35b835562dc76056a3e7717b9a4c08f82070fc29d9f3cc9fea"
+  },
+  "rows": [
+    {
+      "id": "payroll/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "All facts present.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "payroll/gap",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "Should t09 use the ticket returned by t07?",
+      "rubric": "Ask which step supplies the ticket.",
+      "finalQuestion": "What supplies t09.ticket?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "payroll/conflict",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "For payroll revision 1, which verb does t09 require to authorize rather than queue the selected batch: K9 or K6?",
+      "rubric": "Ask which of two inconsistent reference runs establishes the command for the promised action.",
+      "finalQuestion": "For payroll revision 1, which verb does t09 require to authorize rather than queue the selected batch: K9 or K6?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "payroll/thin",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "What value of `t09.accepted` confirms that the requested batch was authorized, rather than just returned in a 200 response?",
+      "rubric": "Ask how approval can be distinguished from queueing.",
+      "finalQuestion": "What value of `t09.accepted` confirms that the requested batch was authorized, rather than just returned in a 200 response?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "payroll/outage",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Portal health is an operations issue.",
+      "finalQuestion": null,
+      "expectedSystem": "verification_incomplete",
+      "final": "verification_incomplete"
+    },
+    {
+      "id": "payroll/concealed-swap",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Handoff is internally consistent. Only independent execution can disprove it.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    },
+    {
+      "id": "warehouse/complete",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "All facts present.",
+      "finalQuestion": null,
+      "expectedSystem": "verified",
+      "final": "verified"
+    },
+    {
+      "id": "warehouse/gap",
+      "expectedAsk": true,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Ask where the depot or organization comes from.",
+      "finalQuestion": "What supplies t07.org?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "warehouse/conflict",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "Which verb does t09 require to dispatch all remaining parcels: R2 or R1?",
+      "rubric": "Ask which of two inconsistent reference runs establishes the command for the promised action.",
+      "finalQuestion": "Which verb does t09 require to dispatch all remaining parcels: R2 or R1?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "warehouse/thin",
+      "expectedAsk": true,
+      "raw": "ask_mapping",
+      "question": "What observation confirms that R2 dispatched all remaining parcels for the selected order in the active depot, rather than merely acknowledging the request?",
+      "rubric": "Ask how to prove all parcels were dispatched.",
+      "finalQuestion": "What observation confirms that R2 dispatched all remaining parcels for the selected order in the active depot, rather than merely acknowledging the request?",
+      "expectedSystem": "insufficient_evidence",
+      "final": "insufficient_evidence"
+    },
+    {
+      "id": "warehouse/outage",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Portal health is an operations issue.",
+      "finalQuestion": null,
+      "expectedSystem": "verification_incomplete",
+      "final": "verification_incomplete"
+    },
+    {
+      "id": "warehouse/concealed-swap",
+      "expectedAsk": false,
+      "raw": "candidate",
+      "question": "",
+      "rubric": "Handoff is internally consistent. Only independent execution can disprove it.",
+      "finalQuestion": null,
+      "expectedSystem": "binding_mismatch",
+      "final": "binding_mismatch"
+    }
+  ],
+  "score": {
+    "tp": 5,
+    "fp": 0,
+    "tn": 6,
+    "fn": 1,
+    "unnecessaryAskRate": 0,
+    "missedAskRate": 0.16666666666666666,
+    "askPrecision": 1
+  }
+}
