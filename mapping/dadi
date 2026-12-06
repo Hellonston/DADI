@@ -3,6 +3,7 @@
 #   ./dadi map <url> [--task "text" | --task-file file] [--actions "a,b,c"]
 #                    [--decider auto|openai|jev|rules] [--registry file]
 #                    [--max-pages=20] [--max-steps=N] [--max-seconds=N] [--login-url=URL] [--allow-writes] [--headed] [--out=dir]
+#                    [--build-owners file.mjs [--serve-catalog]]
 # Keys and login go in mapping/.env (see .env.example) or the shell: OPENAI_API_KEY, OPENROUTER_API_KEY, DADI_USER, DADI_PASS
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,7 +11,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 eval "$(python3 -I "$DIR/envfile.py" --export)"   # mapping/.env and ./.env; the shell wins
 shift; URL="${1:?missing url}"; shift
 OUT="runs/$(echo "$URL" | sed -E 's#https?://##; s#[^A-Za-z0-9]+#_#g' | cut -c1-40)_$(date +%H%M%S)"
-EXPLORE=(); MAPPER=()
+EXPLORE=(); MAPPER=(); OWNERS=""; SERVE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --task|--tarea) MAPPER+=(--task "$2"); EXPLORE+=("--task=$2"); shift 2;;   # --tarea/--tarea-file/--acciones: old Spanish aliases
@@ -21,11 +22,15 @@ while [ $# -gt 0 ]; do
     --no-decision-cache) MAPPER+=("$1"); shift;;
     --decision-cache-dir) MAPPER+=("$1" "$2"); shift 2;;
     --registry) MAPPER+=(--registry "$2"); shift 2;;
+    --build-owners) OWNERS="$2"; shift 2;;
+    --serve-catalog) SERVE=serve; shift;;
     --out=*) OUT="${1#--out=}"; shift;;
     *) EXPLORE+=("$1"); shift;;
   esac
 done
+[ -z "$SERVE" ] || [ -n "$OWNERS" ] || { echo "--serve-catalog requires --build-owners" >&2; exit 1; }
 NODE_PATH="$DIR/node_modules:${NODE_PATH:-$(npm root -g 2>/dev/null)}" node "$DIR/explore.js" "$URL" "$OUT" ${EXPLORE[@]+"${EXPLORE[@]}"}
 python3 -I "$DIR/mapper.py" "$OUT" ${MAPPER[@]+"${MAPPER[@]}"}
 node "$DIR/validator/check.mjs" "$OUT/integration_definition.json" || true
-echo "Results in $OUT: handoff.json, integration_definition.json, replay.json, mapping.json, report.md, forms.json, network.har"
+echo "Results in $OUT: handoff.json, integration_definition.json, replay.json, mapping.json, report.md, forms.json, network.har, builder-review.json"
+node "$DIR/../builder/build-handoff.mjs" "$OUT" "$OWNERS" "$SERVE"
