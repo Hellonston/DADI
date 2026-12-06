@@ -31,8 +31,8 @@ Claude.ai y ChatGPT no dejan poner un header fijo en sus conectores, por eso el 
 
 ## Qué hace con el mapping (sin nada específico del sitio)
 
-- **Acciones** (`acciones` del mapping): una tool por acción. Sus parámetros salen de los pasos HTTP: ids en la ruta, query params y campos del body. Los campos opacos (token, csrf, ViewState) y los que el mapping marca en `depends_on` no se le piden al agente: se resuelven solos con lo que devolvieron las respuestas anteriores (inputs ocultos, links, JSON, cookies).
-- **Formularios de escritura** (`formularios_sin_ejecutar`, que el explorador vio pero no envió): una tool por formulario. Al ejecutarla abre la página del formulario, toma sus campos ocultos y lo envía con lo que pasó el agente.
+- **Acciones** (`actions` del mapping; también lee el formato viejo `acciones`/`pasos`): cada acción trae su `action_id` estable, que va en la descripción de la tool. Una tool por acción. Sus parámetros salen de los pasos HTTP: ids en la ruta, query params y campos del body. Los campos opacos (token, csrf, ViewState) y los que el mapping marca en `depends_on` no se le piden al agente: se resuelven solos con lo que devolvieron las respuestas anteriores (inputs ocultos, links, JSON, cookies).
+- **Formularios de escritura** (`unexecuted_forms`, antes `formularios_sin_ejecutar`, que el explorador vio pero no envió): una tool por formulario. Al ejecutarla abre la página del formulario, toma sus campos ocultos y lo envía con lo que pasó el agente.
 - **Login**: si el mapping tiene un paso `auth`, el conector inicia sesión solo con las credenciales del usuario para ese sitio, guardadas cifradas (AES-256-GCM). Si la sesión se cae, vuelve a entrar y reintenta.
 - **Respuesta**: JSON tal cual; HTML resumido a título, tablas, texto visible, links y formularios, para que el agente lo entienda.
 - **Anotaciones MCP**: `readOnlyHint` en lecturas y `destructiveHint` en updates/deletes, para que Claude y ChatGPT pidan confirmación antes de escribir.
