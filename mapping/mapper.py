@@ -1176,7 +1176,38 @@ def rendered_command(c):
                    text, re.S))
 
 
-def observed_result(c, role, verb, rendered, command_providers):
+def form_input_value(value):
+    return re.sub(r"[ .-]", "", value) if re.fullmatch(r"[0-9]+(?:[ .-][0-9]+)+", value) else value
+
+
+def shares_form_input(calls, i, referrer):
+    c = calls[i]
+    inherited = {form_input_value(v) for v in referrer[3].split("/")}
+    inherited.update(form_input_value(v) for _, v in parse_qsl(referrer[-1]))
+    inputs = {form_input_value(v) for k, v in request_values(c)
+              if k.startswith(("query.", "path.")) and v not in (U.USER_MARK, U.SECRET_MARK)}
+    inputs = {v for v in inputs - inherited if len(v) >= 4 and v.lower() not in ("true", "false", "null", "none")}
+    if not inputs:
+        return False
+    for j in range(i + 1, len(calls)):
+        candidate = calls[j]
+        if candidate["run"] != c["run"]:
+            break
+        if candidate.get("capture_pass") != c.get("capture_pass"):
+            continue
+        if (candidate["method"] == "POST" and candidate.get("req_kind") in ("form", "multipart") and
+                successful(candidate) and capture_url(candidate.get("referer")) == referrer and
+                any(form_input_value(v) in inputs for _, v in U.leaf_values(candidate["req_body"]))):
+            return True
+        if candidate.get("resource_type") == "document" or (candidate["method"] == "GET" and successful(candidate) and
+                "html" in candidate["res_mime"].lower() and candidate.get("resource_type") not in ("xhr", "fetch") and
+                candidate["req_headers"].get("x-requested-with", "").lower() != "xmlhttprequest"):
+            break
+    return False
+
+
+def observed_result(calls, pos, role, verb, rendered, command_providers):
+    c = calls[pos]
     if not successful(c) or role not in ("business_read", "business_write"):
         return None
     if rendered and c["command_effect"] == verb:
@@ -1200,7 +1231,7 @@ def observed_result(c, role, verb, rendered, command_providers):
     targeted = c.get("ui_filter") or (c.get("trigger") or {}).get("source") in ("target", "submit_control")
     if referrer and referrer[:3] == url[:3] and (file_response(c) or
             mime == "application/json" and isinstance(c["res_json"], (dict, list)) and c["res_json"] and
-            not prefetch and (not async_fetch or targeted)):
+            not prefetch and (not async_fetch or targeted or shares_form_input(calls, pos, referrer))):
         return "observed_result"
     return None
 
@@ -1221,7 +1252,8 @@ def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execu
             out = fallback(c, actions, reason or "rules_requested")
             decisions.append(out)
             role = out["role"]
-            observed = observed_result(c, role, out["verb"], index in rendered, command_providers)
+            pos = start + len(trace)
+            observed = observed_result(calls, pos, role, out["verb"], index in rendered, command_providers)
             fields = [f for f in D.field_names(actions) if not reason and (not observed or f == "business_action")]
             summary = {"index": index, "run": c["run"], "method": c["method"], "route": c["path"][:160], "status": c["status"]}
             if c.get("record_links_from"):
@@ -1234,7 +1266,6 @@ def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execu
                 state = request_state(c, "openai", role)
                 if observed:
                     state.pop("result_assessment", None)
-                pos = start + len(trace)
                 prep = page_for(calls, pos) if c["method"] != "GET" or state["request"]["query"] else None
                 if prep is not None and calls[prep]["run"] == c["run"]:
                     submitted = set(state["request"]["query"]) | (set(state["request"]["body"]) if isinstance(state["request"]["body"], dict) else set())

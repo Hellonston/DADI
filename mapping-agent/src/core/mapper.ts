@@ -1092,7 +1092,34 @@ function renderedCommand(c: Call) {
     .some(([, , key, fragment]) => targets.has(key) && /<[a-z][\w:-]*\b/i.test(fragment));
 }
 
-function observedResult(c: Call, role: string, verb: string, rendered: boolean, commandProviders: Set<number>) {
+function formInputValue(value: string) {
+  return /^[0-9]+(?:[ .-][0-9]+)*$/.test(value) ? value.replace(/[ .-]/g, "") : value;
+}
+
+function sharesFormInput(calls: Call[], i: number, referrer: NonNullable<ReturnType<typeof captureUrl>>) {
+  const c = calls[i];
+  const inherited = new Set([...urlsplit(referrer.key).path.split("/"), ...parseQsl(referrer.query.slice(1)).map(([, v]) => v)]
+    .map(formInputValue));
+  const inputs = new Set(requestValues(c).filter(([k, v]) =>
+    /^(query|path)\./.test(k) && v !== U.USER_MARK && v !== U.SECRET_MARK).map(([, v]) => formInputValue(v))
+    .filter(v => !inherited.has(v) && plen(v) >= 4 && !/^(true|false|null|none)$/i.test(v)));
+  if (!inputs.size) return false;
+  for (let j = i + 1; j < calls.length; j++) {
+    const candidate = calls[j];
+    if (candidate.run !== c.run) break;
+    if (candidate.capture_pass !== c.capture_pass) continue;
+    if (candidate.method === "POST" && ["form", "multipart"].includes(candidate.req_kind || "") && successful(candidate) &&
+        captureUrl(candidate.referer)?.key === referrer.key &&
+        [...U.leafValues(candidate.req_body)].some(([, v]) => inputs.has(formInputValue(v)))) return true;
+    if (candidate.resource_type === "document" || candidate.method === "GET" && successful(candidate) &&
+        candidate.res_mime.toLowerCase().includes("html") && !["xhr", "fetch"].includes(candidate.resource_type || "") &&
+        candidate.req_headers["x-requested-with"]?.toLowerCase() !== "xmlhttprequest") break;
+  }
+  return false;
+}
+
+function observedResult(calls: Call[], pos: number, role: string, verb: string, rendered: boolean, commandProviders: Set<number>) {
+  const c = calls[pos];
   if (!successful(c) || !["business_read", "business_write"].includes(role)) return null;
   if (rendered && c.command_effect === verb) return "observed_command";
   if (role !== "business_read") return null;
@@ -1109,7 +1136,7 @@ function observedResult(c: Call, role: string, verb: string, rendered: boolean, 
   const targeted = c.ui_filter || ["target", "submit_control"].includes(c.trigger?.source || "");
   if (referrer?.origin === url.origin && (fileResponse(c) ||
       mime === "application/json" && (isDict(c.res_json) || Array.isArray(c.res_json)) &&
-      Object.keys(c.res_json).length && !prefetch && (!asyncFetch || targeted))) {
+      Object.keys(c.res_json).length && !prefetch && (!asyncFetch || targeted || sharesFormInput(calls, pos, referrer)))) {
     return "observed_result";
   }
   return null;
@@ -1130,7 +1157,8 @@ async function traceDecisions(calls: Call[], task: string, actions: string[], si
       const index = c.idx, reason = decisionSkip(c, "openai"), out = fallback(c, actions, reason || "rules_requested");
       decisions.push(out);
       const role = out.role;
-      const observed = observedResult(c, role, out.verb, rendered.has(index), commandProviders);
+      const pos = start + trace.length;
+      const observed = observedResult(calls, pos, role, out.verb, rendered.has(index), commandProviders);
       const fields = D.fieldNames(actions).filter(f => !reason && (!observed || f === "business_action"));
       const summary: Record<string, any> = { index, run: c.run, method: c.method, route: c.path.slice(0, 160), status: c.status ?? null };
       if (c.record_links_from) summary.record_links_from = c.record_links_from.slice(-8);
@@ -1139,7 +1167,6 @@ async function traceDecisions(calls: Call[], task: string, actions: string[], si
       if (fields.length || observed) {
         const state = requestState(c, "openai", role);
         if (observed) delete state.result_assessment;
-        const pos = start + trace.length;
         const prep = c.method !== "GET" || Object.keys(state.request.query || {}).length ? pageFor(calls, pos) : null;
         const controls = prep != null && calls[prep].run === c.run ? {
           submitted_controls: U.parseControls(calls[prep].res_text)

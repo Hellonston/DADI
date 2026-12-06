@@ -118,6 +118,44 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(all(f"r{i}_business_action" in asked for i in range(len(calls))))
         self.assertEqual({q for q in asked if q.endswith("_critical")}, {f"r{i}_critical" for i in range(4, 9)})
 
+    def test_trace_protects_json_with_inputs_shared_by_the_same_document_form(self):
+        origin = "https://example.test"
+        page = origin + "/entry?record=9134"
+        common = dict(run=0, referer=page, status=200, req_headers={"x-requested-with": "XMLHttpRequest"}, res_hdr={},
+                      req_body=None, res_text="", ui_action=None, prev=None, next=None, depends_on=[], polling=False,
+                      sends_secret=False, html_evidence={})
+        lookup = dict(common, method="GET", path="/quote", res_mime="application/json", res_json={"value": 42})
+        submit = dict(common, method="POST", path="/entry", url=page, req_kind="form",
+                      req_body={"quantity": "5200", "reference": "45-601", "record": "9134"},
+                      res_mime="text/html", res_json=None, resource_type="document")
+        calls = [
+            dict(lookup, url=origin + "/quote?quantity=5200"),
+            dict(lookup, url=origin + "/quote/45601?at=2026-01-01", path="/quote/{id}"),
+            dict(lookup, url=origin + "/quote?record=9134", resource_type="fetch"),
+            dict(lookup, url=origin + "/quote?p=5200", req_headers={"sec-purpose": "prefetch"}, resource_type="fetch"),
+            dict(lookup, url=origin + "/quote?quantity=5200", referer=origin + "/other"),
+            submit,
+            dict(lookup, url=origin + "/quote?quantity=5200"),
+            dict(submit, method="GET", req_kind=None, req_body=None, url=origin + "/new"),
+            submit,
+        ]
+        calls = [dict(c, idx=i) for i, c in enumerate(calls)]
+        requested = set()
+
+        def answer(body, actions, roles, verbs, cache_dir):
+            requested.update(q["name"] for q in body["questions"])
+            return deciders.read_openai_trace({"answers": [
+                {"name": f"r{i}_critical", "type": "predicate", "probability": 0} for i in (0, 1, 2, 3, 4, 6)
+            ]}, body, actions, roles, verbs)
+
+        mapper.response_context(calls)
+        with patch.object(deciders, "ask_openai_trace", side_effect=answer):
+            decisions, failures = mapper.trace_decisions(calls, "", [], origin)
+        self.assertEqual(failures, 0)
+        self.assertEqual([decisions[i]["critical"] for i in (0, 1, 2, 3, 4, 6)], [0.7, 0.7, 0, 0, 0, 0])
+        self.assertEqual(requested & {f"r{i}_critical" for i in (0, 1, 2, 3, 4, 6)},
+                         {"r2_critical", "r3_critical", "r4_critical", "r6_critical"})
+
     def test_openai_payload_contains_bounded_changed_content_and_capture_evidence(self):
         def table(value):
             return f"<table><tr><th>Item</th><th>Value</th></tr><tr><td>Sample</td><td>{value}</td></tr></table>"

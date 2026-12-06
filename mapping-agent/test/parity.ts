@@ -226,9 +226,15 @@ function writeGeneralistResults(dir: string) {
       '<form><input name="entry"><input type="hidden" name="state" value="nonce123"></form><p>The account has a credit of 42.</p>'],
     [56, "POST", "/lookup", 200, "text/xml", "<partial-response/>",
       "state=nonce123&javax.faces.source=entry&javax.faces.partial.ajax=true&javax.faces.partial.render=entry"],
+    [57, "GET", "/quote?quantity=5200", 200, json, '{"value":42}', undefined, undefined, "xhr"],
+    [58, "GET", "/quote/45601?at=2026-01-01", 200, json, '{"value":42}', undefined, undefined, "xhr"],
+    [59, "GET", "/widget?record=9134", 200, json, '{"value":42}', undefined, undefined, "fetch"],
+    [60, "POST", "/entry?record=9134", 200, html, "<p>Submitted.</p>",
+      "quantity=5200&reference=45-601&record=9134", undefined, "document"],
   ];
   const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"],
-    [16, "/directory"], [17, "/directory"], [18, "/directory"], [25, "/directory"], [27, "/lookup"]]);
+    [16, "/directory"], [17, "/directory"], [18, "/directory"], [25, "/directory"], [27, "/lookup"],
+    ...[29, 30, 31, 32].map(i => [i, "/entry?record=9134"] as [number, string])]);
   const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers], i) => ({
     _dadiAction: action, _resourceType: resource, startedDateTime: new Date(start + seconds * 1000).toISOString(),
     request: { method, url: site + path, headers: referrers.has(i) ?
@@ -298,8 +304,8 @@ for (const c of CASES) {
     assert.equal(state(27).result_assessment, "uncertain");
     assert.equal(state(27).response.result_excerpt, "The account has a credit of 42.");
     assert.ok(body.questions.some((q: any) => q.name === "r27_critical"));
-    for (const index of [16, 18, 19]) assert.ok(!body.questions.some((q: any) => q.name === `r${index}_critical`));
-    for (const index of [17, 20, 25]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
+    for (const index of [16, 18, 19, 29, 30]) assert.ok(!body.questions.some((q: any) => q.name === `r${index}_critical`));
+    for (const index of [17, 20, 25, 31]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
     const parsed = readOpenaiTrace({ answers: [
       { name: "r3_role", type: "choice", choice: "business_read", confidence: 0.9 },
       { name: "r3_critical", type: "predicate", probability: false },
