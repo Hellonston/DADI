@@ -7,7 +7,7 @@ const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
-const { linkScore, selectSubmit, tokens } = require('./explore');
+const { linkScore, selectSubmit, tokens, otherSearchValue } = require('./explore');
 const { taskObjectives, relevance, runObjectives, formSignature } = require('./explore-planning');
 
 test('uses a visible calendar to navigate to the most recent past day', { timeout: 30000 }, async t => {
@@ -95,8 +95,8 @@ test('dadi map reaches both objectives, executes searches and records one shared
     const url = new URL(req.url, 'http://localhost');
     const pages = {
       '/': '<a href="/search-customers">Search customers</a> <a href="/search-customers-archive">Search customers archive</a> <a href="/stock">Stock inventory</a>',
-      '/search-customers': shared + '<form action="/customer-results"><input name="q"><button>Search customers</button></form>',
-      '/stock': shared + '<form action="/inventory-results"><input type="search" name="q"></form>',
+      '/search-customers': shared + '<form action="/customer-results"><input name="q" value="test"><button>Search customers</button></form>',
+      '/stock': shared + '<form action="/inventory-results"><input type="search" name="q" value="test"></form>',
       '/customer-results': '<p>Customer results</p>',
       '/inventory-results': '<p>Stock results</p>',
     };
@@ -137,7 +137,7 @@ test('exploration stops and records a block reached while submitting a search', 
       res.statusCode = 429;
       return res.end('Too many requests');
     }
-    res.end('<a href="/more">More pages</a><form action="/results"><input name="q"><button>Search</button></form>');
+    res.end('<a href="/more">More pages</a><form action="/results"><input name="q" value="test" list="samples"><datalist id="samples"><option value="another"></datalist><button>Search</button></form>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -195,14 +195,14 @@ test('a same-origin frame submits two paced read-only postbacks using current hi
       let body = '';
       for await (const chunk of req) body += chunk;
       bodies.push([req.url,new URLSearchParams(body),Date.now()]);
-      return res.end('<p>Results</p>');
+      return res.end('<table><tr><th>Catalog object</th></tr><tr><td>A-123</td></tr><tr><td>B-456</td></tr></table>');
     }
     if (req.url === '/frame') return res.end(`
       <form method="post" action="/frame">
         <input name="__VIEWSTATE" type="hidden" value="${++state}">
         <input name="__EVENTTARGET" type="hidden">
         <input name="__EVENTARGUMENT" type="hidden">
-        <label>Catalog object <input type="search" name="q"></label>
+        <label>Catalog object <input type="search" name="q" value="A-123"></label>
         <a href="javascript:__doPostBack('lookup','')">Search catalog</a>
         <a href="javascript:__doPostBack('save','')">Save catalog</a>
       </form>
@@ -223,12 +223,55 @@ test('a same-origin frame submits two paced read-only postbacks using current hi
     '--task=Search the catalog for an object','--max-pages=1','--max-steps=4'],
   {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
   assert.deepEqual(bodies.map(([url,body]) => [url,body.get('__EVENTTARGET'),body.get('q')]),
-    [['/frame','lookup','test'],['/frame','lookup','test two']],
+    [['/frame','lookup','A-123'],['/frame','lookup','B-456']],
     stdout + await readFile(join(dir,'actions.jsonl'),'utf8'));
   assert.notEqual(bodies[0][1].get('__VIEWSTATE'),bodies[1][1].get('__VIEWSTATE'));
   assert.ok(bodies[1][2] - bodies[0][2] >= 1000);
   const har = JSON.parse(await readFile(join(dir,'network.har'),'utf8'));
   assert.equal(har.log.entries.filter(e => e.request.method === 'POST' && e.response.status === 200).length,2);
+});
+
+test('second values prefer enabled options, typed results, datalist suggestions, then a bounded adjacent date', () => {
+  const target = button('Search');
+  const fields = [
+    {name:'scope',editable:true,type:'select-one',options:[{value:'one'},{value:'two'}],suggestions:[]},
+    {name:'catalog_id',label:'Catalog identifier',editable:true,type:'text',options:[],suggestions:['C-789']},
+    {name:'date',editable:true,type:'date',options:[],suggestions:[],min:'2024-02-28',max:'2024-02-29'},
+  ];
+  const first = {scope:'one',catalog_id:'A-123',date:'2024-02-29'};
+  const evidence = {cells:[
+    {heading:'Total',value:'Z-999'},{heading:'Catalog identifier',value:'B-too-long'},
+    {heading:'Catalog identifier',value:'B-456'},
+  ]};
+  assert.deepEqual(otherSearchValue({fields},target,first,evidence),{...first,scope:'two'});
+  assert.deepEqual(otherSearchValue({fields:fields.slice(1)},target,first,evidence),{...first,catalog_id:'B-456'});
+  assert.deepEqual(otherSearchValue({fields:fields.slice(1)},target,first),{...first,catalog_id:'C-789'});
+  assert.deepEqual(otherSearchValue({fields:fields.slice(2)},target,first),{...first,date:'2024-02-28'});
+  assert.equal(otherSearchValue({fields:[{...fields[1],suggestions:[]}]},target,first,{
+    links:[{href:'https://other.test/rates?catalog_id=B-456'},{href:'https://example.com/wrong?catalog_id=B-456'}],
+    cells:evidence.cells.slice(0,2),
+  }),undefined);
+});
+
+test('repeats one safe GET using matching query links discovered on a later page', {timeout:35000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    seen.push(req.url);
+    res.setHeader('Content-Type','text/html');
+    res.end(req.url === '/directory' ? '<a href="/results?item=12346">Nearby catalog item</a>' :
+      req.url === '/' ? '<a href="/directory">Catalog directory</a><form action="/results"><label>Catalog item <input type="search" name="item" value="12345"></label><button>Search catalog</button></form>' :
+      '<p>Catalog results</p>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-catalog-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search catalog item','--max-pages=2','--max-steps=5'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.deepEqual(seen.filter(url => !url.startsWith('/favicon.ico')),
+    ['/','/results?item=12345','/directory','/','/results?item=12346']);
 });
 
 test('a block during page load stops before submitting or visiting another page', { timeout: 30000 }, async t => {

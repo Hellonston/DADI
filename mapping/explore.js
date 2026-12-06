@@ -108,6 +108,9 @@ async function describeForms(page) {
       const lbl = e.labels?.[0];
       return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
                placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : e.getAttribute('aria-label') || '', hidden: e.type === 'hidden',
+               value: e.value, min: e.min, max: e.max,
+               options: e.tagName === 'SELECT' ? [...e.options].filter(o => o.value && !o.matches(':disabled')).map(o => ({ value:o.value, selected:o.selected })) : [],
+               suggestions: [...(e.list?.options || [])].filter(o => !o.disabled).map(o => o.value),
                editable: !e.matches(':disabled,[readonly]') && !!e.getClientRects().length };
     });
     const label = b => [b.innerText, b.value, b.getAttribute('aria-label'), b.alt, b.title, b.name].map(s => s?.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
@@ -128,22 +131,95 @@ async function describeForms(page) {
   }), {all:CONTROLS,native:SUBMIT});
 }
 
-function searchCases(form, button, links, relevant) {
-  if (!relevant) return [{}];
-  const field = form.fields.find(f => f.editable && f.name && (f.type === 'search' || SEARCH_FIELD.test(f.name)) &&
-    ['search','text'].includes(f.type));
-  if (!field) return [{}];
+const searchValue = value => typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,79}$/u.test(value);
+
+function* linkedValues(button, field, links) {
   const target = new URL(button.action);
-  const values = new Set();
   for (const {href} of links) {
     let url;
     try { url = new URL(href); } catch { continue; }
     if (url.origin !== target.origin || url.pathname !== target.pathname) continue;
-    for (const value of url.searchParams.getAll(field.name)) if (/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(value)) values.add(value);
+    const values = url.searchParams.getAll(field.name);
+    if (values.length === 1 && searchValue(values[0])) yield values[0];
   }
-  // Prefer values already exposed by the portal; do not guess opaque IDs from a numeric sample.
-  if (!values.size) return [{[field.name]: 'test'}, {[field.name]: 'test two'}];
-  return [...values].slice(0,2).map(value => ({[field.name]: value}));
+}
+
+function searchFields(form) {
+  return form.fields.filter(f => f.editable && f.name && form.fields.filter(other => other.name === f.name).length === 1 &&
+    ['select-one','date','search','text','number'].includes(f.type));
+}
+
+function initialSearch(form, button, links) {
+  return Object.fromEntries(searchFields(form).flatMap(f => {
+    const linked = linkedValues(button,f,links).next().value;
+    const value = f.type === 'select-one' ? selectValue(f.options) : f.type === 'date' ? recentDate(f) :
+      (searchValue(f.value) ? f.value : linked ?? f.suggestions.find(searchValue));
+    return value === undefined ? [] : [[f.name,value]];
+  }));
+}
+
+function adjacentDate(value, { min, max }) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+  const day = new Date(value + 'T00:00:00Z');
+  if (!Number.isFinite(+day)) return;
+  const ceiling = new Date().toISOString().slice(0,10);
+  for (const offset of [-1,1]) {
+    const other = new Date(+day + offset * 86400000).toISOString().slice(0,10);
+    if ((!min || other >= min) && (!max || other <= max) && other < ceiling) return other;
+  }
+}
+
+function otherSearchValue(form, button, first, {links = [], cells = []} = {}, {onlyLinks = false} = {}) {
+  const fields = searchFields(form).filter(f => Object.hasOwn(first,f.name));
+  const distinct = (f,value) => searchValue(value) && value !== first[f.name];
+  const find = valueFor => {
+    for (const f of fields) {
+      const other = valueFor(f);
+      if (distinct(f,other)) return {...first,[f.name]:other};
+    }
+  };
+  const shape = value => value.replace(/\d/g,'9').replace(/[A-Z]/g,'A').replace(/[a-z]/g,'a');
+  const resultValue = f => {
+    if (!['text','search','number'].includes(f.type)) return;
+    const like = value => distinct(f,value) && shape(value) === shape(first[f.name]);
+    for (const v of linkedValues(button,f,links)) if (like(v)) return v;
+    if (onlyLinks || !/^(?=.*\d)[A-Za-z\d_.-]+$/.test(first[f.name])) return;
+    const terms = tokens(f.name + ' ' + f.label).filter(word => word.length >= 3 && !SAFE_FORM.test(word));
+    return cells.find(({heading,value}) => like(value) && terms.some(word => tokens(heading).includes(word)))?.value;
+  };
+  return (!onlyLinks && find(f => f.options.find(o => distinct(f,o.value))?.value)) ||
+    find(resultValue) || (!onlyLinks && (find(f => f.suggestions.find(v => distinct(f,v))) ||
+      find(f => f.type === 'date' ? adjacentDate(first[f.name],f) : undefined))) || undefined;
+}
+
+async function resultEvidence(frame) {
+  return frame.evaluate(() => {
+    const links = [...document.querySelectorAll('a[href]')].filter(a => a.getClientRects().length)
+      .slice(0,2000).map(a => ({href:a.href}));
+    const cells = [];
+    for (const table of document.querySelectorAll('table')) {
+      const headers = [...(table.tHead?.rows[0]?.cells ?? table.rows[0]?.cells ?? [])];
+      if (!headers.length || !headers.every(cell => cell.tagName === 'TH' && cell.colSpan === 1)) continue;
+      for (const row of [...table.rows].slice(1,100)) {
+        if (row.cells.length !== headers.length || [...row.cells].some(cell => cell.colSpan !== 1)) continue;
+        for (let i = 0; i < row.cells.length; i++) {
+          const cell = row.cells[i];
+          if (cell.getClientRects().length) cells.push({heading:headers[i].innerText.trim(),value:cell.innerText.trim()});
+        }
+      }
+    }
+    return {links,cells};
+  });
+}
+
+function observedValues(response, values) {
+  if (!response.ok()) return false;
+  const request = response.request();
+  const wire = request.method() === 'GET' ? new URL(request.url()).searchParams :
+    request.headers()['content-type']?.startsWith('application/x-www-form-urlencoded') ?
+      new URLSearchParams(request.postData() ?? '') : null;
+  return wire && Object.entries(values).every(([name,value]) =>
+    wire.getAll(name).length === 1 && wire.get(name) === value);
 }
 
 async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, beforeSubmit, values) {
@@ -153,10 +229,17 @@ async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, befor
   if (!(await control.isVisible()) || await blocked()) return false;
   for (const f of form.fields) {
     if (!timeLeft() || await blocked()) return false;
-    if (f.hidden || !f.name || ['submit', 'button', 'image', 'reset', 'file', 'password'].includes(f.type)) continue;
+    if (f.hidden || !f.name || ['submit', 'button', 'image', 'reset', 'file', 'password'].includes(f.type) ||
+        (values && !Object.hasOwn(values,f.name))) continue;
     const el = loc.locator('[name="' + f.name.replace(/"/g, '\\"') + '"]').first();
     try {
-      if (f.tag === 'select') {
+      if (values) {
+        const value = values[f.name];
+        if (!f.editable || !await el.isVisible()) return false;
+        if (f.tag === 'select') await el.selectOption(value,{timeout:timeout(1500)});
+        else if (f.value !== value) await el.fill(value,{timeout:timeout(1500)});
+        if (await el.inputValue() !== value) return false;
+      } else if (f.tag === 'select') {
         const options = await el.locator('option').evaluateAll(os => os.filter(o => o.value && !o.matches(':disabled')).map(o => ({ value: o.value, selected: o.selected })));
         const value = selectValue(options);
         if (value != null && timeLeft() && !(await blocked())) await el.selectOption(value, { timeout: timeout(1500) });
@@ -170,11 +253,12 @@ async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, befor
           await el.fill(dummyValue(f), { timeout: timeout(1500) });
         } else {
           await el.fill('', { timeout: timeout(1500) });
-          if (timeLeft() && !(await blocked())) await el.pressSequentially(Object.hasOwn(values,f.name) ? values[f.name] : dummyValue(f), { delay: 70, timeout: timeout(4000) });
+          if (timeLeft() && !(await blocked())) await el.pressSequentially(dummyValue(f), { delay: 70, timeout: timeout(4000) });
         }
       }
-    } catch { /* field not interactable: skipped */ }
+    } catch { if (values) return false; }
   }
+  if (values && await loc.evaluate(f => f.matches(':invalid'))) return false;
   if (!(await pause(page, timeLeft)) || await blocked()) return false;
   const target = new URL(button.action);
   const response = page.waitForResponse(res => {
@@ -187,9 +271,10 @@ async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, befor
   beforeSubmit();
   if (button.implicit) await control.press('Enter', { timeout: timeout(3000) });
   else await control.click({ timeout: timeout(3000) });
-  if (!await response) return false;
+  const observed = await response;
+  if (!observed) return false;
   await frame.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
-  return true;
+  return observed;
 }
 
 function recentDate({ value, min, max }, now = new Date()) {
@@ -351,6 +436,7 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
   // Priority instead of plain breadth-first: pages with data or forms first, institutional pages last,
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
   const queue = [], queued = new Map(), visited = new Set(), attempted = new Set(), sections = new Map();
+  const pendingSearches = new Map();
   let order = 0, pageCount = 0, widgetSelected = false;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
   const push = (u, depth, source, link) => {
@@ -461,38 +547,57 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
       }
       candidates.sort((a, b) => Number(Boolean(b.safe)) - Number(Boolean(a.safe)) ||
         relevance(b.text, objective) - relevance(a.text, objective));
-      for (const { frame, form, sig, record, safe, button, text, loadedUrl, loadedNavigation } of candidates) {
-        if (attempted.has(sig)) continue;
-        let loaded = loadedNavigation;
-        for (const values of searchCases(form, button, links, Boolean(safe && taskOverlap(tokens(text), objective)))) {
-          if (frame.isDetached() || !sameOriginFrame(frame) || await blocked() || timeLeft() <= PAUSE_MS) break;
-          const reload = loaded !== navigations.get(frame);
-          if (!takeStep(reload ? 2 : 1)) break;
-          if (reload) {
-            if (!(await pause(page, timeLeft)) || stopReason) break;
-            intent(`view ${new URL(loadedUrl).pathname}`);
-            await frame.goto(loadedUrl, { waitUntil: 'domcontentloaded', timeout: timeout(20000) });
-            if (await blocked() || frame.url() !== loadedUrl || !sameOriginFrame(frame)) break;
-            loaded = navigations.get(frame);
-          }
-          const current = (await describeForms(frame).catch(() => []))[form.index];
-          if (!current || formSignature(current) !== sig || current.submits.join(' ') !== form.submits.join(' ')) break;
-          const selected = selectSubmit(current, startUrl, !safe && allowWrites);
-          if (JSON.stringify(selected) !== JSON.stringify(button)) break;
-          try {
-            const executed = await fillAndSubmit(page, frame, current, selected, timeLeft, blocked, () => {
-              intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
-                safe ? { effect: 'read', form_method: selected.method, form_action: selected.action } : {});
-              allowedFormAction = selected.method === 'POST' ? {url:normUrl(selected.action),frame} : null;
-            }, values);
-            if (!executed) break;
+      const submit = async ({frame, form, sig, record, safe, button, loadedUrl}, values, reload) => {
+        if (frame.isDetached() || !sameOriginFrame(frame) || await blocked() || timeLeft() <= PAUSE_MS ||
+            !takeStep(reload ? 2 : 1)) return null;
+        if (reload) {
+          if (!(await pause(page,timeLeft)) || stopReason) return null;
+          intent(`view ${new URL(loadedUrl).pathname}`);
+          await frame.goto(loadedUrl,{waitUntil:'domcontentloaded',timeout:timeout(20000)});
+          if (await blocked() || frame.url() !== loadedUrl || !sameOriginFrame(frame)) return null;
+        }
+        const current = (await describeForms(frame).catch(() => []))[form.index];
+        if (!current || formSignature(current) !== sig || current.submits.join(' ') !== form.submits.join(' ')) return null;
+        const selected = selectSubmit(current,startUrl,!safe && allowWrites);
+        if (JSON.stringify(selected) !== JSON.stringify(button)) return null;
+        try {
+          const response = await fillAndSubmit(page,frame,current,selected,timeLeft,blocked,() => {
+            intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
+              safe ? {effect:'read',form_method:selected.method,form_action:selected.action} : {});
+            allowedFormAction = selected.method === 'POST' ? {url:normUrl(selected.action),frame} : null;
+          }, values);
+          if (response) {
             attempted.add(sig);
-            Object.assign(record, { executed:true, action:selected.action, method:selected.method });
-          } finally {
-            allowedFormAction = null;
+            Object.assign(record,{executed:true,action:selected.action,method:selected.method});
           }
+          return response;
+        } finally {
+          allowedFormAction = null;
+        }
+      };
+      for (const candidate of candidates) {
+        const {frame, form, sig, safe, button, text, loadedUrl, loadedNavigation} = candidate;
+        if (attempted.has(sig)) continue;
+        const first = safe ? initialSearch(form,button,[{href:loadedUrl},...links]) : null;
+        if (safe && searchFields(form).length && !Object.keys(first).length) continue;
+        const response = await submit(candidate,first,loadedNavigation !== navigations.get(frame));
+        if (response && safe && taskOverlap(tokens(text),objective) && Object.keys(first).length &&
+            observedValues(response,first) && !await blocked() && sameOriginFrame(frame) &&
+            origin(frame.url()) === origin(loadedUrl)) {
+          const evidence = await resultEvidence(frame).catch(() => ({}));
+          const second = otherSearchValue(form,button,first,{...evidence,links:[...(evidence.links ?? []),...links]});
+          if (second) await submit(candidate,second,loadedNavigation !== navigations.get(frame));
+          else if (frame === page.mainFrame() && button.method === 'GET')
+            pendingSearches.set(sig,{candidate,first});
         }
         if (await blocked()) break;
+      }
+      for (const [sig,{candidate,first}] of pendingSearches) {
+        if (origin(page.url()) !== origin(candidate.loadedUrl) || await blocked()) continue;
+        const second = otherSearchValue(candidate.form,candidate.button,first,{links},{onlyLinks:true});
+        if (!second) continue;
+        pendingSearches.delete(sig);
+        await submit(candidate,second,true);
       }
     } catch (e) {
       say(`  error on ${url}: ${e.message.split('\n')[0]}`);
@@ -511,7 +616,7 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
   }
 }
 
-module.exports = { explore, langOf, isLanguageLink, linkScore, selectSubmit, tokens };
+module.exports = { explore, langOf, isLanguageLink, linkScore, selectSubmit, tokens, otherSearchValue };
 if (require.main === module) {
   const args = process.argv.slice(2);
   const [url,outDir] = args.filter(a => !a.startsWith('--'));
