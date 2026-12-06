@@ -24,6 +24,33 @@
   "executed": true
  },
  {
+  "page": "http://127.0.0.1:8770/cliente.php?id=1",
+  "page_title": "Cliente ACME LTDA",
+  "method": "POST",
+  "action": "http://127.0.0.1:8770/guardar_cliente.php",
+  "id": "ref: <Node>",
+  "submits": [
+   "Guardar cambios"
+  ],
+  "fields": [
+   {
+    "name": "telefono",
+    "type": "text",
+    "label": "Teléfono"
+   },
+   {
+    "name": "",
+    "type": "submit",
+    "label": ""
+   }
+  ],
+  "hidden_fields": [
+   "id",
+   "token"
+  ],
+  "executed": false
+ },
+ {
   "page": "http://127.0.0.1:8770/nuevo_pedido.php",
   "page_title": "Nuevo pedido",
   "method": "POST",
@@ -55,33 +82,6 @@
    }
   ],
   "hidden_fields": [],
-  "executed": false
- },
- {
-  "page": "http://127.0.0.1:8770/cliente.php?id=1",
-  "page_title": "Cliente ACME LTDA",
-  "method": "POST",
-  "action": "http://127.0.0.1:8770/guardar_cliente.php",
-  "id": "ref: <Node>",
-  "submits": [
-   "Guardar cambios"
-  ],
-  "fields": [
-   {
-    "name": "telefono",
-    "type": "text",
-    "label": "Teléfono"
-   },
-   {
-    "name": "",
-    "type": "submit",
-    "label": ""
-   }
-  ],
-  "hidden_fields": [
-   "id",
-   "token"
-  ],
   "executed": false
  }
 ]

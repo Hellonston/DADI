@@ -1,0 +1,177 @@
+{
+  "model": "gpt-6-luna",
+  "input": [
+    {
+      "role": "developer",
+      "content": "You are mapping a legacy web portal that has no API. Below is one HTTP request captured while a person did their job in the portal's user interface, with its response summary, the UI action that triggered it and its neighbours. Opaque tokens are trimmed. Answer about this request only."
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Person's job (task description):\n# Real job: admissions clerk at a medical center\n\n**Systems**: medical scheduling in Java JSF/PrimeFaces (everything is an AJAX POST to the same `.xhtml` with `javax.faces.ViewState`), a cashier module in classic PHP (`boleta.php?accion=...`, csrf token in a hidden input) and a REST JSON service to validate health insurance (FONASA/ISAPRE). No public API. Fictitious data; the portal UI is in Spanish.\n\n**What the person does in a workday**:\n1. Logs in.\n2. A patient arrives: searches her by RUT, opens her record and updates phone and email.\n3. Validates her health insurance (FONASA/ISAPRE).\n4. Books her an appointment: picks specialty and professional, searches available slots and books.\n5. Takes a phone call: reschedules another patient's appointment and cancels another one.\n6. Charges the copay at the cashier: issues the receipt (boleta) and prints it.\n7. Registers a new patient who had no record (validating their health insurance).\n8. Exports the day's schedule for the head of admissions.\n9. Logs out.\n\n**Business actions**:\nlog in, search patient, view patient record, update patient data, validate health insurance, search available slots, book appointment, view patient bookings, reschedule appointment, cancel appointment, issue receipt, print receipt, register new patient, export day schedule, log out\n"
+        },
+        {
+          "type": "input_json",
+          "data": {
+            "request": {
+              "method": "POST",
+              "url": "sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+              "query": {},
+              "relevant_headers": {
+                "faces-request": "partial/ajax",
+                "x-requested-with": "XMLHttpRequest",
+                "accept": "application/xml, text/xml, */*; q=0.01"
+              },
+              "body": {
+                "javax.faces.partial.ajax": "true",
+                "javax.faces.source": "frmMain:tblHoras",
+                "javax.faces.partial.execute": "frmMain:tblHoras",
+                "javax.faces.partial.render": "frmMain:pnlSeleccion",
+                "javax.faces.behavior.event": "rowSelect",
+                "javax.faces.partial.event": "rowSelect",
+                "frmMain": "frmMain",
+                "frmMain:tblHoras_instantSelection": "BLQ-99812",
+                "javax.faces.ViewState": "-8534027367177742455:8998978075785176936"
+              }
+            },
+            "response": {
+              "status": 200,
+              "summary": "{\"title\": null, \"visible_text\": \"Seleccionada 09/12 10:15\", \"hidden_inputs\": []}"
+            },
+            "triggering_ui_action": null,
+            "prev_request": "POST /agenda/agenda/reservar.xhtml",
+            "next_request": "POST /agenda/agenda/reservar.xhtml"
+          }
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "type": "choice",
+      "name": "role",
+      "instructions": "What role does this HTTP request play in the person's job?",
+      "choices": [
+        {
+          "value": "business_write",
+          "description": "Changes business data: creates, modifies, deletes, submits, attaches, approves or voids something."
+        },
+        {
+          "value": "business_read",
+          "description": "Fetches business data the person needs: search, list, detail, download, report."
+        },
+        {
+          "value": "auth",
+          "description": "Log in or log out, tokens, session refresh."
+        },
+        {
+          "value": "form_page",
+          "description": "Loads a screen or form whose content (tokens, hidden fields, ids) is needed by the next step."
+        },
+        {
+          "value": "ui_support",
+          "description": "Interface helper: dependent dropdowns, UI autocomplete, menus, opening modals, translations, visual paging."
+        },
+        {
+          "value": "noise",
+          "description": "Telemetry, keepalive, polling, counters, assets, or nothing useful to automate."
+        }
+      ]
+    },
+    {
+      "type": "predicate",
+      "name": "critical",
+      "instructions": "Must this request be replayed (or its response used) for an agent to do the person's job over HTTP, without the user interface?"
+    },
+    {
+      "type": "choice",
+      "name": "verb",
+      "instructions": "Regardless of the HTTP method, what real operation does this request perform on the data?",
+      "choices": [
+        {
+          "value": "create",
+          "description": "Creates a new record."
+        },
+        {
+          "value": "read",
+          "description": "Only queries or downloads data."
+        },
+        {
+          "value": "update",
+          "description": "Modifies an existing record, including a status change."
+        },
+        {
+          "value": "delete",
+          "description": "Deletes or voids a record."
+        },
+        {
+          "value": "auth",
+          "description": "Session."
+        },
+        {
+          "value": "none",
+          "description": "Not a business operation."
+        }
+      ]
+    },
+    {
+      "type": "choice",
+      "name": "business_action",
+      "instructions": "Which of the person's business actions does this request belong to?",
+      "choices": [
+        {
+          "value": "log in"
+        },
+        {
+          "value": "search patient"
+        },
+        {
+          "value": "view patient record"
+        },
+        {
+          "value": "update patient data"
+        },
+        {
+          "value": "validate health insurance"
+        },
+        {
+          "value": "search available slots"
+        },
+        {
+          "value": "book appointment"
+        },
+        {
+          "value": "view patient bookings"
+        },
+        {
+          "value": "reschedule appointment"
+        },
+        {
+          "value": "cancel appointment"
+        },
+        {
+          "value": "issue receipt"
+        },
+        {
+          "value": "print receipt"
+        },
+        {
+          "value": "register new patient"
+        },
+        {
+          "value": "export day schedule"
+        },
+        {
+          "value": "log out"
+        },
+        {
+          "value": "none",
+          "description": "No business action."
+        }
+      ]
+    }
+  ],
+  "prompt_cache_key": "dadi-mapping-sistemas.centromedico-ejemplo.cl"
+}

@@ -1,7 +1,7 @@
 // DADI explorer: takes the link of a legacy site, walks it on its own and records a HAR + an action log.
 // Generic: knows nothing about the site. Safe by default: it does not submit forms that write data.
 //
-// Usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed]
+// Usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed] [--task="text"]
 // Optional login: DADI_USER and DADI_PASS as environment variables (never on the command line).
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -17,11 +17,22 @@ const maxPages = parseInt(opt('max-pages', '20'), 10);
 const loginUrl = opt('login-url', null);
 const allowWrites = args.includes('--allow-writes');
 const headless = !args.includes('--headed');
+const taskWords = new Set((opt('task', '') || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z0-9]+/).filter(w => w.length >= 4));
 if (!startUrl) { console.error('usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed]'); process.exit(1); }
 
 // Universal safety rules
 const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eliminar|borrar|anular|remove|destroy|unsubscribe|desuscrib/i;
-const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|\bq\b|keyword|palabra/i;
+const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|\bq\b|keyword|palabra|calcul|convert|simula|cotiza|quote|estimat|preview|indicador/i;
+// Liferay resource phase (p_p_lifecycle=2) only serves data by spec
+const READ_ONLY_ACTION = /[?&]p_p_lifecycle=2(&|$)/;
+// Language switches: the same site again in another language
+const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang|[?&](languageId|lang|language|locale|lng|hl|culture|idioma)=/i;
+const LANG_NAME = /^(english|espa[ñn]ol|spanish|portugu[eê]s|fran[cç]ais|deutsch|italiano|en|es|pt|fr|de|it|eng|esp)$/i;
+const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
+// Where the data and the forms usually are, versus institutional pages (any site, Spanish or English)
+const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
+const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|mp4|mp3|jpg|jpeg|png|gif)(\?|$)/i;
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -115,12 +126,48 @@ async function login(page) {
   log({ kind: 'start', t: Date.now(), page: startUrl });
 
   await login(page);
-  const queue = [startUrl], visited = new Set(), formsDone = new Set();
-  if (page.url() !== 'about:blank') queue.unshift(page.url());
+  // Priority instead of plain breadth-first: pages with data or forms first, institutional pages last,
+  // words of the person's task (--task) count, and no section is explored too deeply before the others.
+  const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
+  const queue = [], queued = new Set(), visited = new Set(), formsDone = new Set(), sections = new Map();
+  let order = 0;
+  const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
+  const score = (u, text, richPage) => {
+    const hay = (decodeURIComponent(new URL(u).pathname + ' ' + new URL(u).search) + ' ' + text).toLowerCase();
+    const plain = hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    let sc = 0;
+    if (DATA_HINT.test(hay)) sc += 3;
+    if (INSTITUTIONAL.test(hay)) sc -= 2;
+    if (new URL(u).search) sc += 1;
+    sc += Math.min(6, 2 * [...taskWords].filter(w => plain.includes(w)).length);
+    if (richPage) sc += 1;
+    return sc;
+  };
+  const push = (u, text = '', richPage = false) => {
+    if (!u || queued.has(u) || visited.has(u)) return;
+    queued.add(u);
+    queue.push({ url: u, sc: score(u, text, richPage), i: order++ });
+  };
+  const pop = () => {
+    let best = -1, bestSc = -Infinity;
+    queue.forEach((q, k) => {
+      const sc = q.sc - Math.max(0, (sections.get(section(q.url)) || 0) - 1);   // spread across sections
+      if (sc > bestSc || (sc === bestSc && q.i < queue[best].i)) { best = k; bestSc = sc; }
+    });
+    return queue.splice(best, 1)[0].url;
+  };
+  const isLanguageLink = (n, text, hreflang) => {
+    if (hreflang || LANG_SWITCH.test(n) || LANG_NAME.test((text || '').trim())) return true;
+    const seg = new URL(n).pathname.split('/')[1] || '';
+    return LANG_SEG.test(seg) && seg.toLowerCase() !== startLang.toLowerCase();
+  };
+  if (page.url() !== 'about:blank') push(normUrl(page.url()), '', true);
+  push(normUrl(startUrl), '', true);
   while (queue.length && visited.size < maxPages) {
-    const url = normUrl(queue.shift());
+    const url = normUrl(pop());
     if (!url || visited.has(url) || DANGEROUS.test(url) || FILE_EXT.test(url) || !sameSite(url, startUrl)) continue;
     visited.add(url);
+    sections.set(section(url), (sections.get(section(url)) || 0) + 1);
     const u0 = new URL(url);
     const qk = [...u0.searchParams.keys()];
     intent(`view ${u0.pathname}${qk.length ? '?' + qk.map(k => k + '={…}').join('&') : ''}`);
@@ -130,19 +177,24 @@ async function login(page) {
       const title = (await page.title()).trim() || new URL(url).pathname;
       console.log(`[${visited.size}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
 
-      const links = await page.$$eval('a[href]', as => as.map(a => ({ href: a.href, text: (a.innerText || a.title || '').trim().slice(0, 60) })));
+      const forms = await describeForms(page);
+      const editable = f => f.fields.filter(x => x.name && !x.hidden && !['submit', 'button', 'image', 'reset'].includes(x.type));
+      const rich = forms.some(f => editable(f).length) || (await page.$$eval('table', ts => ts.filter(t => t.rows.length > 2).length)) > 0;
+      const links = await page.$$eval('a[href]', as => as.map(a => ({ href: a.href, text: (a.innerText || a.title || '').trim().slice(0, 60),
+                                                                     hreflang: a.getAttribute('hreflang') || '' })));
       for (const l of links) {
         const n = normUrl(l.href);
-        if (n && !visited.has(n) && sameSite(n, startUrl) && !DANGEROUS.test(n + ' ' + l.text) && !FILE_EXT.test(n) && /^https?:/.test(n)) queue.push(n);
+        if (n && /^https?:/.test(n) && !visited.has(n) && sameSite(n, startUrl) && !DANGEROUS.test(n + ' ' + l.text) && !FILE_EXT.test(n)
+            && !isLanguageLink(n, l.text, l.hreflang)) push(n, l.text, rich);
       }
 
-      const forms = await describeForms(page);
       for (const form of forms) {
         const sig = `${form.method} ${form.action.split('?')[0]} ${form.fields.map(f => f.name).sort().join(',')}`;
-        if (formsDone.has(sig) || form.hasPassword) continue;
+        // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
+        if (formsDone.has(sig) || form.hasPassword || !editable(form).length) continue;
         formsDone.add(sig);
         const text = `${form.id} ${form.action} ${form.submits.join(' ')} ${form.fields.map(f => f.name + ' ' + f.label + ' ' + f.placeholder).join(' ')}`;
-        const safe = form.method === 'GET' || SAFE_FORM.test(text);
+        const safe = form.method === 'GET' || SAFE_FORM.test(text) || READ_ONLY_ACTION.test(form.action);
         const risky = DANGEROUS.test(text);
         const record = { page: url, page_title: title, method: form.method, action: form.action, id: form.id,
                          submits: form.submits, fields: form.fields.filter(f => !f.hidden).map(f => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),

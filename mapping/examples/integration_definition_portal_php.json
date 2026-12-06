@@ -26,14 +26,14 @@
     "label": "User and password for 127.0.0.1:8770 (format user:password)",
     "guideUrl": "https://127.0.0.1:8770",
     "permissions": [
-      "read: 127_0_0_1_8770__read_buscar",
-      "read: 127_0_0_1_8770__read_saldo",
-      "write: 127_0_0_1_8770__write_guardar_pedido",
-      "write: 127_0_0_1_8770__write_guardar_cliente"
+      "read: act_46",
+      "read: act_47",
+      "write: act_48",
+      "write: act_49"
     ]
   },
   "probe": {
-    "operation": "127_0_0_1_8770__read_buscar",
+    "operation": "act_46",
     "input": {},
     "cost": "Free: logs in to the portal and runs one read-only query"
   },
@@ -44,13 +44,13 @@
     "guardar_cambios.write"
   ],
   "operations": {
-    "127_0_0_1_8770__read_buscar": {
+    "act_46": {
       "args": [
         "run",
         "--site",
         "127-0-0-1-8770",
         "--op",
-        "127_0_0_1_8770__read_buscar"
+        "act_46"
       ],
       "stdin": "json",
       "effect": "read",
@@ -70,13 +70,13 @@
         "additionalProperties": true
       }
     },
-    "127_0_0_1_8770__read_saldo": {
+    "act_47": {
       "args": [
         "run",
         "--site",
         "127-0-0-1-8770",
         "--op",
-        "127_0_0_1_8770__read_saldo"
+        "act_47"
       ],
       "stdin": "json",
       "effect": "read",
@@ -96,13 +96,39 @@
         "additionalProperties": true
       }
     },
-    "127_0_0_1_8770__write_guardar_pedido": {
+    "act_48": {
       "args": [
         "run",
         "--site",
         "127-0-0-1-8770",
         "--op",
-        "127_0_0_1_8770__write_guardar_pedido"
+        "act_48"
+      ],
+      "stdin": "json",
+      "effect": "write",
+      "capability": "guardar_cambios.write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "telefono": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": true
+      }
+    },
+    "act_49": {
+      "args": [
+        "run",
+        "--site",
+        "127-0-0-1-8770",
+        "--op",
+        "act_49"
       ],
       "stdin": "json",
       "effect": "write",
@@ -117,32 +143,6 @@
             "type": "string"
           },
           "cantidad": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": true
-      }
-    },
-    "127_0_0_1_8770__write_guardar_cliente": {
-      "args": [
-        "run",
-        "--site",
-        "127-0-0-1-8770",
-        "--op",
-        "127_0_0_1_8770__write_guardar_cliente"
-      ],
-      "stdin": "json",
-      "effect": "write",
-      "capability": "guardar_cambios.write",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "telefono": {
             "type": "string"
           }
         },

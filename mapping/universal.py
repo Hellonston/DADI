@@ -65,6 +65,38 @@ def first_party_telemetry(method, host, path, query, status, res_text, res_json)
     return False
 
 
+# Anti-bot, WAF and CDN endpoints (Imperva/Incapsula, Cloudflare, Akamai, PerimeterX, DataDome, Distil):
+# infrastructure the browser talks to on the site's own host, never a business action.
+ANTIBOT_PATH = re.compile(
+    r"(^|/)(_Incapsula_Resource|cdn-cgi/(challenge-platform|bm|l|rum|beacon|trace)|akam/\d+|_bm/|_sec/cp_challenge|"
+    r"__imp_apg__|distil_r_\w+|_px\w*/|px/[\w-]+/(xhr|collect|init)|\.well-known/sgcaptcha)", re.I)
+WAF_COOKIE = re.compile(r"\b(incap_ses_\w+|visid_incap_\w+|nlbi_\w+|__cf_bm|cf_clearance|_abck|bm_sz|ak_bmsc|datadome|_px\w+|reese84)=", re.I)
+# Language switches: the same site again in another language, not an action.
+LANG_SWITCH = re.compile(r"(update|set|change|switch|select)[_-]?lang(uage)?\b|/i18n/setlang|/lang(uage)?/[a-z]{2}([_-][a-z]{2})?/?$", re.I)
+LANG_PARAM = re.compile(r"^(languageId|lang|language|locale|lng|hl|culture|idioma)$", re.I)
+
+
+def antibot(path):
+    return bool(ANTIBOT_PATH.search(path or ""))
+
+
+def timing_beacon(params):
+    """Real-user-monitoring beacons: many short keys whose values are all numbers (navigation timing)."""
+    if len(params) < 8:
+        return False
+    short = sum(1 for k in params if len(str(k)) <= 4)
+    numeric = sum(1 for v in params.values() if re.fullmatch(r"-?\d+(\.\d+)?", str(v if v is not None else "0").strip() or "0"))
+    return short >= 0.8 * len(params) and numeric >= 0.8 * len(params)
+
+
+def language_switch(method, path, query, status):
+    """A request that only switches the UI language (it redirects back to the same content)."""
+    if LANG_SWITCH.search(path or ""):
+        return True
+    keys = [k for k, _ in parse_qsl(query or "")]
+    return bool(keys) and status in (301, 302, 303, 307, 308) and any(LANG_PARAM.match(k) for k in keys)
+
+
 STATIC_EXT = re.compile(r"\.(js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg|m4a|wasm)$", re.I)
 STATIC_MIME = re.compile(r"^(image|font|audio|video)/|javascript|ecmascript|text/css", re.I)
 
@@ -429,19 +461,17 @@ def summarize(status, url, mime, text, headers=None, raw=b""):
     return {"status": status, "url": url, "text": t[:3000]}
 
 
-# ---------------------------------------------------------------- action_id
-# A stable, deterministic id for each mapped action, so the API catalog and the MCP catalog can be built from it.
-# Format: <site>__<verb>_<resource>, snake_case ASCII, at most 64 characters (the MCP tool-name limit).
+# ---------------------------------------------------------------- request signature
+# A deterministic key of the request that carries an action's effect: <site>__<verb>_<resource>.
+# It is NOT the actionId (registry.py gives business ids, act_N, that survive portal changes): it is what lets the
+# registry recognize the same implementation across runs, and it is handy for people reading a mapping.
 #   site     = the site's registrable name without the TLD (bcentral.cl -> bcentral, www.sii.gob.cl -> sii,
 #              intranet.transportes-ejemplo.cl -> transportes_ejemplo); IPs and localhost keep the port (127_0_0_1_8771)
 #   verb     = read | create | update | delete | auth | write  (write: a form seen but never submitted)
-#   resource = path of the step that carries the action's effect (no value segments, no extension, no api/rest/v1)
-#              + what was triggered on that URL, since several actions often share it: the button, or the
-#                __EVENTTARGET / javax.faces.source control (WebForms, JSF), or a dispatch parameter such as ?accion=emitir
-# If it does not fit in 64 characters, the leading path segments are dropped and a 4-hex hash of the full id is
-# appended, so it stays unique and deterministic.
-# It depends only on the requests, never on the action's human name or on Jev, so re-mapping the same site gives
-# the same ids. The words in <resource> come from the site's own URLs and controls (so, in the site's language).
+#   resource = path of the step that carries the effect (no value segments, no extension, no api/rest/v1)
+#              + what was triggered on that URL: the button, the __EVENTTARGET / javax.faces.source control, or a
+#                dispatch parameter such as ?accion=emitir
+# At most 64 characters: leading path segments are dropped and a 4-hex hash is appended when it does not fit.
 ID_VERBS = ("read", "create", "update", "delete", "auth", "write")
 ID_EXT = re.compile(r"\.(aspx?|ashx|asmx|axd|php\d?|jspx?|xhtml|jsf|faces|do|action|cgi|pl|cfm|html?)$", re.I)
 ID_SKIP_SEG = re.compile(r"^(api|rest|services?|v\d+(\.\d+)?)$", re.I)
@@ -477,7 +507,7 @@ def control_key(name):
     return _snake(stripped if len(stripped) >= 3 else base)
 
 
-def action_id(site, verb, path_template, fields=None, maxlen=64):
+def request_signature(site, verb, path_template, fields=None, maxlen=64):
     import hashlib
     verb = verb if verb in ID_VERBS else "read"
     segs = [ID_EXT.sub("", s) for s in (path_template or "/").split("/") if s and not s.startswith("{")]
@@ -512,11 +542,11 @@ def action_id(site, verb, path_template, fields=None, maxlen=64):
     return aid
 
 
-def form_action_id(site, form):
-    """action_id of a write form the explorer saw and did not submit (forms.json record)."""
+def form_signature(site, form, verb="write"):
+    """request_signature of a form the explorer saw and did not submit (forms.json record)."""
     button = next(({"b": {"field": x["name"], "kind": "button"}} for x in form.get("fields") or []
                    if x.get("name") and x.get("type") in ("submit", "image")), {})
-    return action_id(site, "write", urlsplit(form.get("action") or "/").path, button)
+    return request_signature(site, verb, urlsplit(form.get("action") or "/").path, button)
 
 
 def main_step(steps):
