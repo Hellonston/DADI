@@ -305,8 +305,10 @@ const words = (t: string | null | undefined) => new Set((t || "").toLowerCase().
 const titleOf = (html: string) => Array.from(decodeHTML(/<title\b[^>]*>(.*?)<\/title>/is.exec(html)?.[1] || "").trim()).slice(0, 200).join("");
 const NON_TASK = new Set("https porta pagin page para from with busca consu searc list mostr resul cargo datos using sobre duran".split(" "));
 const taskTerms = (text: string) => new Set([...words(decodeHTML(text))].map((w) => w.slice(0, 5)).filter((w) => !NON_TASK.has(w)));
+const acronyms = (text: string) => [...decodeHTML(text).matchAll(/(?<![\p{L}\p{N}_])[A-Z]{2,3}(?![\p{L}\p{N}_])/gu)]
+  .map((m) => m[0].toLowerCase());
 
-function htmlEvidence(c: Call, task: string) {
+function htmlEvidence(c: Call, task: string, actions: string[]) {
   if (c.method !== "GET" || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
   const html = c.res_text.replace(/<(script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
   const title = titleOf(c.res_text), heading = /<h1\b[^>]*>(.*?)<\/h1>/is.exec(html)?.[1] || "";
@@ -331,8 +333,13 @@ function htmlEvidence(c: Call, task: string) {
     const prose = descriptive >= 2 && (m[1].toLowerCase() === "ol" || (!has_form && (!hrefs.length || hrefs.length >= items.length)));
     return items.length >= 2 && (prose || documents.size >= 2 || [...linked.values()].some((vs) => vs.size >= 2));
   }).map((m) => m[0]);
-  const sp = urlsplit(c.url), terms = taskTerms(task);
-  const matching = (text: string) => [...taskTerms(text.replace(/<[^>]+>/g, " "))].filter((x) => terms.has(x)).sort();
+  const sp = urlsplit(c.url), subjects = actions.map(acronyms);
+  const focus = subjects.length > 0 && subjects.every((s) => s.length);
+  const terms = focus ? new Set(subjects.flat()) : taskTerms([task, ...actions].join(" "));
+  const matching = (text: string) => {
+    const plain = text.replace(/<[^>]+>/g, " ");
+    return [...new Set(focus ? acronyms(plain) : taskTerms(plain))].filter((x) => terms.has(x)).sort();
+  };
   const headings = [...html.matchAll(/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/gis)].map((m) => m[1])
     .filter((h) => decodeHTML(h.replace(/<[^>]+>/g, "")).trim().toLowerCase() !== title.toLowerCase());
   const context = [...headings, sp.path, parseQsl(sp.query).map(([k]) => k).join(" ")].join(" ");
@@ -346,7 +353,7 @@ function htmlEvidence(c: Call, task: string) {
     columns.some((x) => /^(?:date|fecha)$/.test(x)));
   const task_result = !!((structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
     (targeted && matched.length && !(has_form && !structured)) ||
-    (!task.trim() && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
+    (!task.trim() && !actions.length && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
   return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result };
 }
 
@@ -1043,7 +1050,7 @@ export async function mapCapture(o: MapOptions) {
   const templates = U.observedPathTemplates(calls.map((c) => [scope(c), c.path, titleOf(c.res_text)]));
   for (const c of calls) {
     c.path = templates.get(U.pathKey(scope(c), c.path))!;
-    c.html_evidence = htmlEvidence(c, [task, ...biz].join(" "));
+    c.html_evidence = htmlEvidence(c, task, biz);
     c.partial_interaction = partialInteraction(c);
     c.command_effect = commandEffect(c);
     c.opens_dialog = opensDialog(c);

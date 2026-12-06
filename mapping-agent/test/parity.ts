@@ -20,6 +20,7 @@ const CASES = [
   { name: "portal_php", files: [[join(REPO, "connector", "catalog", "portal_php", "network.har"), "network.har"],
     [join(REPO, "connector", "catalog", "portal_php", "forms.json"), "forms.json"]] },
   { name: "literal-pages", files: [], task: "Consult the supervised institution directory" },
+  { name: "acronym-focus", files: [], task: "Consult values without entering personal data", actions: "consult annual XY table" },
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
 ] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
@@ -63,6 +64,8 @@ function writeLiteralPages(dir: string) {
     ["/fees", page("Supervised institution directory", "<h1>Supervised institution directory</h1><table><tr><th>Fee</th><th>Amount</th></tr><tr><td>Filing</td><td>30</td></tr></table>")],
     ["/downloads", page("Site", '<h2>Institution documents</h2><ul><li><a href="/a.pdf">Notice A</a></li><li><a href="/b.pdf">Notice B</a></li></ul>')],
     ["/institutions/filter", page("Site", '<h2>Filter institutions</h2><ul><li>Choose an institution</li><li>Pick a date</li></ul><form><input name="q"></form>')],
+    ["/info", page("Site", "<h2>Personal data</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
+    ["/annual-report", page("Site", "<h2>XY</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
   ];
   const entries = paths.map(([path, text], i) => ({
     startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
@@ -107,7 +110,7 @@ for (const c of CASES) {
     const dir = join(base, impl, c.name);
     mkdirSync(dir, { recursive: true });
     for (const [src, dst] of c.files) copyFileSync(src, join(dir, dst));
-    if (c.name === "literal-pages") writeLiteralPages(dir);
+    if (c.name === "literal-pages" || c.name === "acronym-focus") writeLiteralPages(dir);
     if (c.name === "shared-label") writeSharedLabel(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
@@ -136,8 +139,16 @@ for (const c of CASES) {
         ["/fees", false, "form_page"],
         ["/downloads", true, "business_read"],
         ["/institutions/filter", false, "form_page"],
+        ["/info", false, "form_page"],
+        ["/annual-report", false, "form_page"],
       ]);
       assert.equal(a[5].reason, "static");
+    }
+    if (c.name === "acronym-focus" && f === "decisions_per_request.json") {
+      assert.deepEqual(a.slice(-2).map((r: any) => [r.path_template, r.critical]), [
+        ["/info", false],
+        ["/annual-report", true],
+      ]);
     }
     if (c.name === "shared-label" && f === "handoff.json") {
       assert.deepEqual(a.actions.map((x: any) => [x.meaning.name, x.status, x.requests.map((r: any) => r.url)]), [

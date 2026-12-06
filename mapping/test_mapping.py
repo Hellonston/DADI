@@ -36,6 +36,16 @@ class MappingTests(unittest.TestCase):
         self.assertLess(out["critical"], 0.5)
         self.assertEqual(out["field_sources"]["critical"]["reason"], "navigation_without_result")
 
+    def test_action_subject_matters_more_than_format_or_task_constraints(self):
+        call = dict(method="GET", url="https://example.com/values/summary", res_mime="text/html", status=200,
+                    resource_type="document")
+        table = "<table><tr><th>Month</th><th>Value</th></tr><tr><td>June</td><td>42</td></tr></table>"
+        task = "Read daily values in a table without entering personal data"
+        for heading, result in (("Personal data", False), ("XY 2026", True)):
+            call["res_text"] = "<h1>" + heading + "</h1>" + table
+            with self.subTest(heading=heading):
+                self.assertEqual(mapper.html_evidence(call, task, ["Consult an annual XY table"])["task_result"], result)
+
     def test_dialog_only_response_prepares_a_command(self):
         start = "<partial-response><changes>"
         end = '<update id="javax.faces.ViewState"><![CDATA[state]]></update></changes></partial-response>'
