@@ -1,0 +1,146 @@
+[
+ {
+  "index": 0,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": null,
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 3,
+  "critical": true,
+  "role": "auth",
+  "verb": "auth",
+  "business_action": null,
+  "p_critical": 0.8,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 4,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": null,
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 7,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": null,
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 10,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": null,
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 13,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": null,
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 16,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 19,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 22,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 25,
+  "critical": false,
+  "role": "form_page",
+  "verb": "read",
+  "business_action": "crear pedido",
+  "p_critical": 0.3,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 28,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 31,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 32,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 35,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 36,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ },
+ {
+  "index": 39,
+  "critical": true,
+  "role": "business_read",
+  "verb": "read",
+  "business_action": "buscar cliente",
+  "p_critical": 0.7,
+  "decided_by": "baseline"
+ }
+]

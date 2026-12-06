@@ -1,0 +1,22 @@
+// Simula lo que hacen Claude.ai / ChatGPT: descubrimiento, registro dinámico, autorización con PKCE, token y llamada MCP.
+import { createHash, randomBytes } from "node:crypto";
+const BASE = process.env.BASE || "http://localhost:8787";
+const j = (r: Response) => r.json();
+const prm = await j(await fetch(BASE + "/.well-known/oauth-protected-resource/mcp"));
+const as = await j(await fetch(BASE + "/.well-known/oauth-authorization-server"));
+console.log("resource:", prm.resource, "| authz:", as.authorization_endpoint);
+const cl = await j(await fetch(as.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"], token_endpoint_auth_method: "none" }) }));
+const verifier = randomBytes(32).toString("base64url");
+const challenge = createHash("sha256").update(verifier).digest("base64url");
+const au = new URL(as.authorization_endpoint);
+Object.entries({ response_type: "code", client_id: cl.client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback", code_challenge: challenge, code_challenge_method: "S256", state: "xyz", resource: prm.resource }).forEach(([k, v]) => au.searchParams.set(k, v));
+const page = await (await fetch(au)).text();
+const req = /name="req" value="([^"]+)"/.exec(page)![1];
+const { token } = await j(await fetch(BASE + "/api/token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "oauth@ejemplo.cl" }) }));
+const ap = await fetch(BASE + "/oauth/approve", { method: "POST", redirect: "manual", body: new URLSearchParams({ req, token }) });
+const loc = new URL(ap.headers.get("location")!);
+console.log("redirect:", loc.origin + loc.pathname, "state=", loc.searchParams.get("state"));
+const tk = await j(await fetch(as.token_endpoint, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code: loc.searchParams.get("code")!, code_verifier: verifier, client_id: cl.client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback", resource: prm.resource }) }));
+console.log("access_token ok:", tk.access_token === token);
+const r = await fetch(BASE + "/mcp", { method: "POST", headers: { authorization: "Bearer " + tk.access_token, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+console.log("tools/list:", r.status, (await r.json()).result.tools.map((t: any) => t.name).join(", "));
