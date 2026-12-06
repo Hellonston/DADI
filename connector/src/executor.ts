@@ -1,5 +1,5 @@
-// Ejecutor: repite las requests mapeadas contra el sitio legacy, con una sesión (cookies) por usuario y sitio,
-// login automático con las credenciales cifradas del usuario, y resolución de dependencias (tokens, ids, ViewState).
+// Executor: replays the mapped requests against the legacy site, with one session (cookies) per user and site,
+// automatic login with the user's encrypted credentials, and dependency resolution (tokens, ids, ViewState).
 import * as cheerio from "cheerio";
 import { getSiteCreds } from "./store.js";
 import { isSecretField, Site, Step, ToolDef } from "./catalog.js";
@@ -22,7 +22,7 @@ async function request(s: Session, site: Site, method: string, url: string, body
   let cur = url, m = method, b = body;
   for (let hop = 0; hop < 6; hop++) {
     const u = new URL(cur);
-    if (u.origin !== site.origin) throw new Error(`Bloqueado: ${u.origin} no es el sitio mapeado (${site.origin})`);
+    if (u.origin !== site.origin) throw new Error(`Blocked: ${u.origin} is not the mapped site (${site.origin})`);
     const headers: Record<string, string> = { "user-agent": "Mozilla/5.0 (DADI connector)", accept: "text/html,application/json;q=0.9,*/*;q=0.8" };
     if (s.cookies.size) headers.cookie = [...s.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     if (b) headers["content-type"] = b.type;
@@ -41,10 +41,10 @@ async function request(s: Session, site: Site, method: string, url: string, body
     try { text = new TextDecoder(cs.toLowerCase()).decode(buf); } catch { text = buf.toString("utf8"); }
     return { status: r.status, url: cur, type, text };
   }
-  throw new Error("Demasiadas redirecciones");
+  throw new Error("Too many redirects");
 }
 
-// Lo que se aprende de cada respuesta queda en el contexto de la sesión (mismos nombres que usa mapper.py).
+// What each response teaches is kept in the session context (same names mapper.py uses).
 function learn(s: Session, res: Res) {
   if (res.type.includes("json") || /^\s*[\[{]/.test(res.text)) {
     try {
@@ -53,37 +53,37 @@ function learn(s: Session, res: Res) {
         else if (o != null) s.ctx.set(p, String(o));
       };
       walk(JSON.parse(res.text), "");
-    } catch { /* no era JSON */ }
+    } catch { /* not JSON */ }
     return;
   }
   const $ = cheerio.load(res.text);
   $("input[name]").each((_, el) => { const v = $(el).attr("value"); if (v) s.ctx.set("html.input." + $(el).attr("name"), v); });
   $("a[href]").each((_, el) => {
-    try { for (const [k, v] of new URL($(el).attr("href")!, res.url).searchParams) if (!s.ctx.has("html.link." + k)) s.ctx.set("html.link." + k, v); } catch { /* href raro */ }
+    try { for (const [k, v] of new URL($(el).attr("href")!, res.url).searchParams) if (!s.ctx.has("html.link." + k)) s.ctx.set("html.link." + k, v); } catch { /* odd href */ }
   });
 }
 
 const needsLogin = (res: Res) => res.status === 401 || (/html/.test(res.type) && /<input[^>]+type=["']?password/i.test(res.text));
 
-// Resumen legible para el agente: JSON tal cual; HTML -> título, tablas, texto visible, links y formularios.
+// Agent-readable summary: JSON as is; HTML -> title, tables, visible text, links and forms.
 export function summarize(res: Res) {
   if (res.type.includes("json") || /^\s*[\[{]/.test(res.text)) {
-    try { return { status: res.status, url: res.url, json: JSON.parse(res.text) }; } catch { /* sigue */ }
+    try { return { status: res.status, url: res.url, json: JSON.parse(res.text) }; } catch { /* fall through */ }
   }
-  if (!/html|xml/.test(res.type) && !/^\s*</.test(res.text)) return { status: res.status, url: res.url, texto: res.text.slice(0, 3000) };
+  if (!/html|xml/.test(res.type) && !/^\s*</.test(res.text)) return { status: res.status, url: res.url, text: res.text.slice(0, 3000) };
   const $ = cheerio.load(res.text.replace(/<\/(td|th|div|p|li|h\d|tr|label|option|span|a)>|<br\s*\/?>/gi, (m) => m + " "));
   $("script,style,noscript").remove();
-  const tablas = $("table").slice(0, 5).map((_, t) => [
+  const tables = $("table").slice(0, 5).map((_, t) => [
     $(t).find("tr").slice(0, 60).map((_, tr) => [$(tr).find("th,td").map((_, c) => $(c).text().trim().replace(/\s+/g, " ")).get()]).get(),
   ]).get().filter((t: string[][]) => t.length);
-  const links = $("a[href]").map((_, a) => ({ texto: $(a).text().trim().replace(/\s+/g, " "), href: new URL($(a).attr("href")!, res.url).toString() })).get()
-    .filter((l) => l.texto && !/^(javascript|mailto):/.test(l.href)).slice(0, 30);
-  const formularios = $("form").map((_, f) => ({
-    accion: $(f).attr("action") || "", metodo: ($(f).attr("method") || "GET").toUpperCase(),
-    campos: $(f).find("input[name],select[name],textarea[name]").filter((_, i) => $(i).attr("type") !== "hidden").map((_, i) => $(i).attr("name")).get(),
+  const links = $("a[href]").map((_, a) => ({ text: $(a).text().trim().replace(/\s+/g, " "), href: new URL($(a).attr("href")!, res.url).toString() })).get()
+    .filter((l) => l.text && !/^(javascript|mailto):/.test(l.href)).slice(0, 30);
+  const forms = $("form").map((_, f) => ({
+    action: $(f).attr("action") || "", method: ($(f).attr("method") || "GET").toUpperCase(),
+    fields: $(f).find("input[name],select[name],textarea[name]").filter((_, i) => $(i).attr("type") !== "hidden").map((_, i) => $(i).attr("name")).get(),
   })).get();
-  const texto = $("body").text().replace(/\s+/g, " ").trim().slice(0, 2500);
-  return { status: res.status, url: res.url, titulo: $("title").text().trim(), texto, tablas, links, formularios };
+  const text = $("body").text().replace(/\s+/g, " ").trim().slice(0, 2500);
+  return { status: res.status, url: res.url, title: $("title").text().trim(), text, tables, links, forms };
 }
 
 function encode(body: Record<string, string>, ct: string | undefined) {
@@ -94,11 +94,11 @@ function encode(body: Record<string, string>, ct: string | undefined) {
 async function login(userId: string, site: Site, s: Session) {
   if (!site.login) return;
   const creds = getSiteCreds(userId, new URL(site.origin).host);
-  if (!creds) throw new Error(`El sitio ${site.origin} pide login y no hay credenciales guardadas para tu token. Guárdalas en la página de DADI (POST /api/credentials).`);
-  // abrir la página de login para tomar campos ocultos (CSRF, ViewState)
+  if (!creds) throw new Error(`${site.origin} requires login and there are no saved credentials for your token. Save them with POST /api/credentials.`);
+  // open the login page to pick up hidden fields (CSRF, ViewState)
   let page: Res | undefined;
   for (const u of [site.login.url, site.origin + "/"]) {
-    try { page = await request(s, site, "GET", u); if (page.status < 400) break; } catch { /* intenta el siguiente */ }
+    try { page = await request(s, site, "GET", u); if (page.status < 400) break; } catch { /* try the next one */ }
   }
   if (page) learn(s, page);
   const rec = (site.login.body && typeof site.login.body === "object" ? site.login.body : {}) as Record<string, unknown>;
@@ -112,7 +112,7 @@ async function login(userId: string, site: Site, s: Session) {
   if (!userSet) { const k = Object.keys(rec).find((x) => !isSecretField(x)); if (k) body[k] = creds.user; }
   const res = await request(s, site, site.login.method, site.login.url, encode(body, site.login.contentType));
   learn(s, res);
-  if (needsLogin(res)) throw new Error("El login en el sitio legacy falló: revisa las credenciales guardadas.");
+  if (needsLogin(res)) throw new Error("Login to the legacy site failed: check the saved credentials.");
   s.loggedIn = true;
 }
 
@@ -124,14 +124,14 @@ function resolveDep(s: Session, st: Step, field: string, input: Record<string, s
   return undefined;
 }
 
-async function runStep(s: Session, site: Site, st: Step, input: Record<string, string>): Promise<Res | { omitido: string }> {
+async function runStep(s: Session, site: Site, st: Step, input: Record<string, string>): Promise<Res | { skipped: string }> {
   let url = new URL(st.url);
   let path = url.pathname;
   const ids = [...path.matchAll(/\{([^}]*)\}/g)];
   for (const m of ids) {
     const name = m[1] && m[1] !== "…" ? m[1] : "id";
     const v = input[name] ?? resolveDep(s, st, "path", input);
-    if (v == null) return { omitido: `falta "${name}"` };
+    if (v == null) return { skipped: `missing "${name}"` };
     path = path.replace(m[0], encodeURIComponent(v));
   }
   url.pathname = path;
@@ -140,7 +140,7 @@ async function runStep(s: Session, site: Site, st: Step, input: Record<string, s
     const v = input[q] ?? resolveDep(s, st, "query." + q, input);
     if (v != null) { url.searchParams.set(q, v); anyQuery = true; }
   }
-  if (st.method === "GET" && !anyQuery) return { omitido: `sin parámetros (${st.query.join(", ")})` };
+  if (st.method === "GET" && !anyQuery) return { skipped: `no parameters given (${st.query.join(", ")})` };
   let body;
   if (st.method !== "GET" && st.body && typeof st.body === "object") {
     const b: Record<string, string> = {};
@@ -185,19 +185,19 @@ export async function execute(userId: string, site: Site, tool: ToolDef, args: R
       for (const p of tool.params.filter((x) => x.where === "body")) if (input[p.name] != null) body[p.name] = input[p.name];
       const res = await request(s, site, f.method.toUpperCase(), new URL(form.attr("action") || f.action, pr.url).toString(), encode(body, undefined));
       learn(s, res);
-      return { enviado: { metodo: f.method, accion: actionPath, campos: Object.keys(body) }, respuesta: summarize(res), needsLogin: needsLogin(res) } as any;
+      return { sent: { method: f.method, action: actionPath, fields: Object.keys(body) }, response: summarize(res), needsLogin: needsLogin(res) } as any;
     }, (r: any) => r.needsLogin);
   }
 
   return withLogin(userId, site, s, async () => {
-    const pasos: unknown[] = [];
+    const steps: unknown[] = [];
     let relog = false;
     for (const st of tool.steps || []) {
       const r = await runStep(s, site, st, input);
-      if ("omitido" in r) { pasos.push({ paso: `${st.method} ${new URL(st.url).pathname}`, omitido: r.omitido }); continue; }
+      if ("skipped" in r) { steps.push({ step: `${st.method} ${new URL(st.url).pathname}`, skipped: r.skipped }); continue; }
       if (needsLogin(r) && site.login) { relog = true; break; }
-      pasos.push({ paso: `${st.method} ${new URL(st.url).pathname}`, ...summarize(r) });
+      steps.push({ step: `${st.method} ${new URL(st.url).pathname}`, ...summarize(r) });
     }
-    return { pasos, relog } as any;
+    return { steps, relog } as any;
   }, (r: any) => r.relog);
 }
