@@ -244,6 +244,11 @@ export function build(mapping: any, replay: any) {
         : "the decider did not match it to any of the person's business actions (is it in --actions?)";
       gaps.unshift("business action not identified: named from the " + (namedBy === "ui" ? "UI click" : "request path") + "; " + who);
     }
+    if (act.variant_of) {
+      const main = (mapping.actions || {})[act.variant_of] || {};
+      gaps.push(`labeled with the same business action as ${main.action_id || act.variant_of} ("${act.variant_of}") but reaches routes ` +
+        "that action does not carry: kept apart so no critical route is lost; confirm whether it is its own business action or another way to do that one");
+    }
     actionsOut.push({
       action_id: aid, revision: act.revision ?? null, status: gaps.length ? "partial" : "complete", gaps,
       meaning: { name: name.replace(/^(intent|intenci[oó]n):\s*/i, ""), effect, verb: act.verb ?? null, changes_data: effect === "write",

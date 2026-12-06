@@ -20,7 +20,8 @@ const CASES = [
   { name: "portal_php", files: [[join(REPO, "connector", "catalog", "portal_php", "network.har"), "network.har"],
     [join(REPO, "connector", "catalog", "portal_php", "forms.json"), "forms.json"]] },
   { name: "literal-pages", files: [], task: "Consult the supervised institution directory" },
-] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string }[];
+  { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
+] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
 
 function diff(a: any, b: any, path = "", out: string[] = [], limit = 12): string[] {
@@ -75,21 +76,43 @@ function writeLiteralPages(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), actions.map((a) => JSON.stringify(a)).join("\n"));
 }
 
+// one business label over two routes: the less frequent route must stay in the catalog as its own (partial) action
+function writeSharedLabel(dir: string) {
+  const table = (h: string) => `<table><tr><th>${h}</th><th>Date</th></tr><tr><td>Example</td><td>2026-01-01</td></tr></table>`;
+  const page = (title: string, body: string) => `<!doctype html><title>${title}</title><main><h1>${title}</h1>${body}</main>`;
+  const paths = [
+    ["/regulations/search.php?type=law", page("Regulations", table("Regulation"))],
+    ["/records/view.php?id=7", page("Record", table("Field"))],
+    ["/regulations/search.php?type=decree", page("Regulations", table("Regulation"))],
+    ["/records/view.php?id=9", page("Record", table("Field"))],
+    ["/regulations/resolutions.php?year=2025", page("Resolutions", table("Resolution"))],
+  ];
+  const entries = paths.map(([path, text], i) => ({
+    startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), _resourceType: "document", _dadiPass: "pass1", _dadiAction: 0,
+    request: { method: "GET", url: "https://portal.example.com" + path, headers: [] },
+    response: { status: 200, headers: [], content: { mimeType: "text/html", text } },
+  }));
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), JSON.stringify({ i: 0, t: Date.UTC(2026, 0, 1), pass: "pass1", kind: "start", page: "https://portal.example.com/" }));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
   const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
-  const actions = c.taskFile ? lastLine(c.taskFile) : undefined;
+  const actions = c.taskFile ? lastLine(c.taskFile) : c.actions;
   for (const impl of ["py", "ts"]) {
     const dir = join(base, impl, c.name);
     mkdirSync(dir, { recursive: true });
     for (const [src, dst] of c.files) copyFileSync(src, join(dir, dst));
     if (c.name === "literal-pages") writeLiteralPages(dir);
+    if (c.name === "shared-label") writeSharedLabel(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
       if (c.site) args.push("--site", c.site);
       if (c.taskFile) args.push("--task-file", c.taskFile, "--actions", actions!);
       else if (task) args.push("--task", task);
+      if (!c.taskFile && actions) args.push("--actions", actions);
       const p = spawnSync("python3", args, { encoding: "utf8", env: { ...process.env, OPENAI_API_KEY: "", OPENROUTER_API_KEY: "" } });
       if (p.status !== 0) { console.log(`${c.name}: python mapper failed\n${p.stderr.slice(-800)}`); failures++; }
     } else {
@@ -109,6 +132,14 @@ for (const c of CASES) {
         ["", false, "filtered"],
       ]);
       assert.equal(a[5].reason, "static");
+    }
+    if (c.name === "shared-label" && f === "handoff.json") {
+      assert.deepEqual(a.actions.map((x: any) => [x.meaning.name, x.status, x.requests.map((r: any) => r.url)]), [
+        ["search regulations", "complete", ["https://portal.example.com/regulations/search.php"]],
+        ["search regulations (resolutions.php)", "partial", ["https://portal.example.com/regulations/resolutions.php"]],
+        ["view record", "complete", ["https://portal.example.com/records/view.php"]],
+      ]);
+      assert.match(a.actions[1].gaps[0], /same business action as act_\d+ \("search regulations"\)/);
     }
     if (f === "mapping.json") { delete a.registry; delete b.registry; }
     const ds = diff(a, b);
