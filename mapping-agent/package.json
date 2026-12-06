@@ -24,7 +24,8 @@
     "schemas": "tsx src/cli/schemas.ts",
     "handoff": "tsx src/cli/handoff.ts",
     "demo:enforcement": "tsx scripts/enforcement-demo.ts",
-    "examples:handoff": "tsx scripts/handoff-examples.ts"
+    "examples:handoff": "tsx scripts/handoff-examples.ts",
+    "test:rules": "tsx --test test/universal-rules.test.ts"
   },
   "dependencies": {
     "@mastra/core": "^1.87.0",

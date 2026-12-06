@@ -99,6 +99,16 @@ def language_switch(method, path, query, status):
 
 STATIC_EXT = re.compile(r"\.(js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg|m4a|wasm)$", re.I)
 STATIC_MIME = re.compile(r"^(image|font|audio|video)/|javascript|ecmascript|text/css", re.I)
+# A published document (a file name with a document extension, even with an id segment after it, as CMSs serve them) with no
+# query other than a cache buster: content to read, not an operation with inputs.
+STATIC_DOC = re.compile(r"\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|zip|rar|7z)(/|$)", re.I)
+CACHE_KEYS = re.compile(r"^(t|v|ver|version|_|ts|rnd|download|dl|inline)$", re.I)
+
+
+def static_document(path, query):
+    if not STATIC_DOC.search(path):
+        return False
+    return all(CACHE_KEYS.search(k) for k, _ in parse_qsl(query or "", keep_blank_values=True))
 
 # ---------------------------------------------------------------- ids in URL paths (har2sdk, MIT)
 _UUID = re.compile(r"^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$", re.I)
@@ -410,6 +420,40 @@ def html_tables(html, max_rows=50):
 
 
 MSG_HINT = re.compile(r"(msg|mensaje|message|alert|aviso|error|exito|success|info|notice|warning|lbl[A-Z]?\w*(Mensaje|Msg|Error|Resultado))", re.I)
+
+
+# A footnote or legend ("Notas: NC = no corresponde", "(1) ...", "Fuente: ...") sits in a message-like element but says nothing about the result.
+NOTE_TEXT = re.compile(r"^\s*(\*|\(\d+\)|\d+\)|notas?\b|notes?\b|fuente\b|source\b|n/?c\b)", re.I)
+
+
+def user_messages(msgs):
+    return [m for m in (msgs or []) if not NOTE_TEXT.search(m)]
+
+
+# The page an anti-bot service answers instead of the site (Incapsula, Cloudflare, Akamai, PerimeterX, DataDome)
+# (their scripts are also injected in normal pages, so only challenge-only markers count, or a tiny page that is just their script)
+ANTIBOT_PAGE = re.compile(r"Incapsula incident ID|window\._cf_chl_opt|cf-browser-verification|<title>\s*(Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*</title>|px-captcha|captcha-delivery\.com", re.I)
+
+
+def antibot_challenge(text):
+    t = text or ""
+    return bool(ANTIBOT_PAGE.search(t[:20000])) or (len(t) < 4000 and "_Incapsula_Resource" in t)
+
+
+TRIVIAL = re.compile(r"^(|0|0[.,]0+|null|none|nan|undefined|false|-|n/a)$", re.I)
+
+
+def substantive(r):
+    """Does a run's result carry something (data, a file, a page with content), not an empty body or {"data":"0"}?"""
+    if not r:
+        return False
+    if "file" in r and "json" not in r and "title" not in r:
+        return (r.get("bytes") if r.get("bytes") is not None else 1) > 0
+    if "json" in r:
+        return any(not TRIVIAL.search(str(v).strip()) for _, v in leaf_values(r["json"]))
+    if any(t for t in (r.get("tables") or [])):
+        return True
+    return len(str(r.get("text") or "").strip()) >= 20
 
 
 def html_messages(html):

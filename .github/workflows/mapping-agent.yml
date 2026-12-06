@@ -47,5 +47,7 @@ jobs:
           git diff --exit-code -- schemas examples/handoff
       - name: Ambiguity detection, held-out evaluation (rules baseline + confidently wrong stub; separate from the gate)
         run: npm run test:ambiguity
+      - name: Universal rules (TypeScript and Python answer alike)
+        run: npm run test:rules
       - name: TypeScript / Python mapper parity
         run: npm test

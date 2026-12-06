@@ -145,7 +145,7 @@ def build(mapping):
         }
         replay[opname] = {"action_id": act.get("action_id"), "revision": act.get("revision"), "action": name, "effect": effect, "verb": act["verb"], "usage_pct": act.get("usage_pct"), "inputs": inputs,
                           "steps": [{**{k: s.get(k) for k in ("har_index", "method", "path_template", "content_type", "body_kind",
-                                                              "headers", "page", "fields", "status", "response")},
+                                                              "headers", "page", "referer", "fields", "status", "response")},
                                      "url": s.get("recorded_url") or s["url"]} for s in steps]}
     # forms the explorer saw but did not submit (safe mode): write or read operations by their effect
     for f in mapping.get("unexecuted_forms") or []:

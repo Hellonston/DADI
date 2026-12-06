@@ -84,6 +84,17 @@ export function languageSwitch(method: string, path: string, query: string, stat
 
 export const STATIC_EXT = /\.(js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg|m4a|wasm)$/i;
 export const STATIC_MIME = /^(image|font|audio|video)\/|javascript|ecmascript|text\/css/i;
+// A published document (a file name with a document extension, even with an id segment after it, as CMSs serve them) with no
+// query other than a cache buster: content to read, not an operation with inputs.
+export const STATIC_DOC = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|zip|rar|7z)(\/|$)/i;
+const CACHE_KEYS = /^(t|v|ver|version|_|ts|rnd|download|dl|inline)$/i;
+export function staticDocument(path: string, query: string): boolean {
+  if (!STATIC_DOC.test(path)) return false;
+  return (query || "").split("&").filter(Boolean).every((kv) => {
+    const k = kv.split("=")[0].replace(/\+/g, " ");
+    try { return CACHE_KEYS.test(decodeURIComponent(k)); } catch { return CACHE_KEYS.test(k); }
+  });
+}
 
 // ---------------------------------------------------------------- ids in URL paths (har2sdk, MIT)
 const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
@@ -396,6 +407,26 @@ export function htmlTables(html: string, maxRows = 50): Record<string, string>[]
 }
 
 export const MSG_HINT = /(msg|mensaje|message|alert|aviso|error|exito|success|info|notice|warning|lbl[A-Z]?\w*(Mensaje|Msg|Error|Resultado))/i;
+
+// A footnote or legend ("Notas: NC = no corresponde", "(1) ...", "Fuente: ...") sits in a message-like element but says nothing about the result.
+export const NOTE_TEXT = /^\s*(\*|\(\d+\)|\d+\)|notas?\b|notes?\b|fuente\b|source\b|n\/?c\b)/i;
+export const userMessages = (msgs: string[]) => (msgs || []).filter((m) => !NOTE_TEXT.test(m));
+// The page an anti-bot service answers instead of the site (Incapsula, Cloudflare, Akamai, PerimeterX, DataDome)
+// (their scripts are also injected in normal pages, so only challenge-only markers count, or a tiny page that is just their script)
+export const ANTIBOT_PAGE = /Incapsula incident ID|window\._cf_chl_opt|cf-browser-verification|<title>\s*(Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*<\/title>|px-captcha|captcha-delivery\.com/i;
+export const antibotChallenge = (text: string) => {
+  const t = text || "";
+  return ANTIBOT_PAGE.test(t.slice(0, 20000)) || (t.length < 4000 && /_Incapsula_Resource/.test(t));
+};
+const TRIVIAL = /^(|0|0[.,]0+|null|none|nan|undefined|false|-|n\/a)$/i;
+/** Does a run's result carry something (data, a file, a page with content), not an empty body or {"data":"0"}? */
+export function substantive(r: any): boolean {
+  if (!r) return false;
+  if (r.file !== undefined && r.json === undefined && r.title === undefined) return (r.bytes ?? 1) > 0;
+  if ("json" in r) return [...leafValues(r.json)].some(([, v]) => !TRIVIAL.test(String(v).trim()));
+  if ((r.tables || []).some((t: any[]) => t.length)) return true;
+  return String(r.text || "").trim().length >= 20;
+}
 
 /** Messages to the user: elements whose id or class says message, alert or error. */
 export function htmlMessages(html: string): string[] {

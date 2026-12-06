@@ -156,7 +156,7 @@ export function universalFilter(entries: Entry[], siteHost: string): [Entry[], R
       U.timingBeacon({ ...Object.fromEntries(parseQsl(sp.query, true)), ...beaconBody(req) })) drop("telemetry");
     else if (U.antibot(sp.path)) drop("antibot");
     else if (U.languageSwitch(method, sp.path, sp.query, res.status)) drop("language_switch");
-    else if ((method === "GET" || method === "HEAD") && (U.STATIC_EXT.test(sp.path) || U.STATIC_MIME.test(mime))) drop("static");
+    else if ((method === "GET" || method === "HEAD") && (U.STATIC_EXT.test(sp.path) || U.STATIC_MIME.test(mime) || U.staticDocument(sp.path, sp.query))) drop("static");
     else if (siteHost && siteOf(sp.netloc) !== siteOf(siteHost) && siteOf(hostnameOf(sp.netloc)) !== siteOf(siteHost)) drop("third_party");
     else if (res.status === 0 || res.status === -1) drop("failed");
     else if (method === "GET" && (res.status === 204 || res.status === 304)) drop("no_content");
@@ -208,11 +208,11 @@ export function correlate(tMs: number, run: number, actions: any[], windowMs: nu
 
 export function actionLabel(a: any): string | null {
   if (!a) return null;
-  if (a.kind === "intent") return `intent: ${a.intent}`;
+  if (a.kind === "intent") return `intent: ${String(a.intent).replace(/\s+/g, " ").trim()}`;
   if (a.kind === "navigate" || a.kind === "start") return `navigation to ${urlsplit(a.page).path}`;
   const el = a.el || {};
   const txt = el.text || el.field_label || el.name || el.id || el.tag;
-  return `${a.kind} on ${pyStr(el.tag ?? null)} "${pyStr(txt ?? null)}"`;
+  return `${a.kind} on ${pyStr(el.tag ?? null)} "${typeof txt === "string" ? txt.replace(/\s+/g, " ").trim() : pyStr(txt ?? null)}"`;
 }
 
 // ---------------------------------------------------------------- dependencies (universal)
@@ -223,6 +223,8 @@ export type Call = {
   req_headers: Record<string, string>; referer: string | null; content_type: string | null; req_kind: string | null; req_body: any;
   status: number; res_headers: [string, string][]; res_hdr: Record<string, string>; res_mime: string; res_json: any;
   res_text: string; res_size: number; sends_secret: boolean; ui_action: string | null; ui_event: string | null;
+  /** "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator). */
+  ui_effect?: string | null;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
 };
@@ -279,6 +281,16 @@ export const READ_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|ca
 
 const bodyKeys = (c: Call) => (isDict(c.req_body) ? Object.keys(c.req_body) : []);
 
+/** A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that page
+ *  again with data and no message: paging, a year or a filter picked on the page, not a write. Universal. */
+export function imagePostback(c: Call): boolean {
+  const keys = bodyKeys(c);
+  if (!keys.some((k) => k.endsWith(".x") && keys.includes(k.slice(0, -2) + ".y"))) return false;
+  if (!c.referer || urlsplit(c.referer).path !== urlsplit(c.url).path) return false;
+  if (c.status !== 200 || !c.res_mime.includes("html")) return false;
+  return U.htmlTables(c.res_text).length > 0 && !U.userMessages(U.htmlMessages(c.res_text)).length;
+}
+
 /** Universal HTTP rules only. This is the baseline the deciders are compared against. */
 export function baseline(c: Call, businessActions: string[]) {
   const m = c.method, path = urlsplit(c.url).path.toLowerCase();
@@ -290,6 +302,7 @@ export function baseline(c: Call, businessActions: string[]) {
   else if (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k)))) [role, verb] = ["ui_support", "none"];
   else if (m === "POST" && (QUERY_POST.test(path) || RESOURCE_PHASE.test(urlsplit(c.url).query || "") || bodyKeys(c).some((k) => QUERY_KEY.test(k))))
     [role, verb] = ["business_read", "read"];
+  else if (m === "POST" && (c.ui_effect === "read" || imagePostback(c))) [role, verb] = ["business_read", "read"]; // filters/navigation, not writes
   else if (m === "POST") [role, verb] = ["business_write", "create"];
   else if ((c.res_json !== null && c.res_json !== undefined) || (c.res_hdr["content-disposition"] || "").includes("attachment") ||
     /pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream/.test(c.res_mime)) [role, verb] = ["business_read", "read"];
@@ -319,6 +332,7 @@ export function requestState(c: Call) {
       relevant_headers: rh, body: redact(c.req_body) },
     response: { status: c.status, summary: summarizeResponse(c) },
     triggering_ui_action: c.ui_action,
+    ...(c.ui_effect ? { explorer_verdict: "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed" } : {}),
     prev_request: c.prev, next_request: c.next,
   };
 }
@@ -388,8 +402,8 @@ export function classifyFields(c: Call, ctrls: U.Control[], sigValues: SigValues
       else if (ctrl && ctrl.type === "hidden") {
         const def = ctrl.value || "";
         if (pyStr(sv) === def || (isStr(sv) && plen(sv) > OPAQUE)) info.kind = "page_state";
-        else if (varies && !dk) info.kind = "parameter";
-        else info.kind = "constant"; // set by JS on click (e.g. the control that posted back)
+        else if (varies && !dk && !FRAMEWORK.test(k)) info.kind = "parameter";
+        else info.kind = "constant"; // set by JS on click (e.g. the control that posted back: __EVENTTARGET)
       } else if (ctrl) {
         const def = ctrl.value || "";
         const touched = pyStr(sv) !== def; // compared with the page's own value: if the person did not change it, it is not an input
@@ -425,6 +439,12 @@ export function classifyFields(c: Call, ctrls: U.Control[], sigValues: SigValues
     const info: Record<string, any> = { field: k, location: "query", sample: v, values: uniq(vals).slice(0, 5) };
     if (isTimestamp(k, v, c.t)) info.kind = "timestamp";
     else if (dk === "dependency" || dk === "session") Object.assign(info, { kind: dk, source: deps["query." + k].from_response_path });
+    else if (byName.has(k) && !["hidden", ...BUTTON_TYPES].includes(byName.get(k)!.type)) {
+      // a GET form: a control the person sees (select, text, date...) is an input even if the capture used one value
+      const ctrl = byName.get(k)!;
+      Object.assign(info, { kind: "parameter", label: ctrl.label || "", control: ctrl.type, default: ctrl.value || "" });
+      if (ctrl.type === "select") info.options = (ctrl.options || []).map((o) => ({ value: o.value, text: o.label })).slice(0, 100);
+    }
     else if (new Set(vals).size <= 1 && vals.length > 1 && !dk) info.kind = "constant";
     else {
       info.kind = "parameter";
@@ -603,7 +623,9 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
     const stepsOut: any[] = [];
     for (const i of stepsIds) {
       const c = calls[i];
-      const pj = c.method !== "GET" ? pageFor(calls, i) : null;
+      // the page that held the form; for a GET only when it carries a query (a GET form), for its controls
+      let pj = c.method !== "GET" || urlsplit(c.url).query ? pageFor(calls, i) : null;
+      if (pj !== null && c.method === "GET" && !(c.referer && urlsplit(calls[pj].url).path === urlsplit(c.referer).path)) pj = null;
       const ctrls = pj !== null ? U.parseControls(calls[pj].res_text + "\n" + U.partialFragments(calls[pj].res_text)) : [];
       const fields = classifyFields(c, ctrls, sigValues.get(sigOf(c)) || new Map(), opIds, loginIds);
       const needsPage = c.method !== "GET" && Object.values(fields).some((f: any) => f.kind === "page_state") && (pj === null || !opIds.has(pj));
@@ -778,6 +800,7 @@ export async function mapCapture(o: MapOptions) {
       res_json: rj, res_text: rtxt, res_size: rraw.length,
       sends_secret: truthy(b) ? pyDumps(b, { ensureAscii: false }).includes(U.SECRET_MARK) : false,
       ui_action: actionLabel(ev), ui_event: ev ? JSON.stringify([e._run, ev.t, ev.kind]) : null,
+      ui_effect: ev && ev.kind === "intent" && ev.effect === "read" ? "read" : null,
     });
   }
   // polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster

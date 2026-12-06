@@ -5,7 +5,7 @@
     "actionId": "act_1",
     "revision": 1,
     "previousRevision": null,
-    "contentHash": "sha256:1363a18a1ea4dd7e891f42e65b3ec35b667717b828b687dbe629612938a74f0b",
+    "contentHash": "sha256:6ada9fe61ecfab13fbd4552e35d94dccaca2c32a80669b4cc342c601bb4bb5b2",
     "createdAt": "2026-12-06T12:00:20.000Z",
     "submittedVia": "pipeline"
   },
@@ -23,20 +23,20 @@
       {
         "index": 0,
         "template": {
-          "id": "tpl_5b4c3e1788208a8f",
-          "version": "sha256:5b4c3e1788208a8f96b6d43b20bcaa38b7fba6300a72c43b43199badecbf1087"
+          "id": "tpl_dbef9b8e34b5649a",
+          "version": "sha256:dbef9b8e34b5649a96ab0aa9bf5da11491f6a939a9890c167c3c765c95bee56f"
         },
         "purpose": "fetch_data"
       }
     ],
     "variables": [
       {
-        "name": "q",
+        "name": "nombre_o_rut",
         "required": false,
         "destination": "step[0].query.q",
         "source": {
           "kind": "caller_input",
-          "input": "q"
+          "input": "nombre_o_rut"
         }
       }
     ]
@@ -55,7 +55,7 @@
     "observable": "only the page title/status; no table, JSON or file was found in the recorded response",
     "targetRecord": {
       "type": "record",
-      "keyInput": "q"
+      "keyInput": "nombre_o_rut"
     },
     "lookAlikes": [],
     "afterLostResponse": {

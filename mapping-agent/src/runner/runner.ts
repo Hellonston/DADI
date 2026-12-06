@@ -190,6 +190,11 @@ export class Runner {
           String(U.summarize(res.status, res.url, res.mime, res.text).title || "").slice(0, 200));
       }
       if (U.isLoginPage(res.text) && this.replay.login) throw new Failure("The session does not stick after logging in again.");
+      const where = `Step ${i + 1} (${st.method} ${urlsplit(st.url).path})`;
+      // an anti-bot page or an empty body where the recording had content: plain HTTP is not enough, the browser takes over
+      if (U.antibotChallenge(res.text)) throw new Failure(`${where} answered an anti-bot challenge page`);
+      if (res.status < 300 && !res.text.trim() && (st.response?.bytes ?? 0) > 0)
+        throw new Failure(`${where} answered an empty body (the recording had ${st.response.bytes} bytes)`);
       results.push(res);
     }
     if (!results.length) return { status: 200, url: this.s.origin, mime: "", text: "", headers: [], raw: Buffer.alloc(0) };
@@ -303,6 +308,8 @@ export function browserPlan(replay: any, op: any, given: Record<string, any>, us
   };
   op.steps.forEach((st: any, i: number) => {
     if (st.page) plan.steps.push({ open: subUrl(st.page) });
+    // the first step posts a form: open the page that had it (never fill fields on about:blank)
+    else if (i === 0 && st.method !== "GET") plan.steps.push({ open: subUrl(st.referer || replay.origin) });
     if (st.method === "GET") {
       plan.steps.push({ open: subUrl(st.url) });
       return;
@@ -334,7 +341,7 @@ export function browserPlan(replay: any, op: any, given: Record<string, any>, us
 // ---------------------------------------------------------------- commands
 export function outputOf(res: Res, opname: string, via: string, trace: any[], t0: number, op: any) {
   const summ = U.summarize(res.status, res.url, res.mime, res.text, res.headers, res.raw);
-  const errors: string[] = (summ.messages || []).filter((m: string) =>
+  const errors: string[] = U.userMessages(summ.messages || []).filter((m: string) =>
     /error|inv[aá]lid|debe |must |obligatori|required|incorrect|no corresponde|seleccione|select a|requerido|no existe|not found|does not exist/i.test(m));
   // in the fallback browser, a field or button that is not on the page means the operation did not happen
   for (const t of trace) if (t && typeof t === "object" && t.error) errors.push(`${t.step}: ${t.error}`);
@@ -452,8 +459,10 @@ export async function verify(site: string, o: { replay?: string; ops?: string; a
         const same = (last.title && r.title && titleShape(last.title, vals) === titleShape(r.title, vals)) ||
           (last.mime && String(r.mime || "").split(";")[0] === String(last.mime).split(";")[0]) || "json" in r ||
           !(op.steps || []).length; // the session probe: logging in (or reaching the site) is the evidence
-        const ok = out.ok && (r.status || 200) < 400 && !!same;
-        results[k] = { status: ok ? "verified" : "failed", via: out.via, ms: out.ms, input: inp,
+        // the result must carry something: an empty body or {"data":"0"} is not evidence that the operation works
+        const real = !(op.steps || []).length || U.substantive(r);
+        const ok = out.ok && (r.status || 200) < 400 && !!same && real;
+        results[k] = { status: ok ? "verified" : "failed", via: out.via, ms: out.ms, input: inp, ...(out.ok && same && !real ? { reason: "empty or trivial result" } : {}),
           evidence: r.title || r.file || ("json" in r ? JSON.stringify(r.json).slice(0, 80) : "") ||
             ((op.steps || []).length ? "" : replay.login ? "logged in" : "site reachable") };
       } else {
@@ -461,7 +470,7 @@ export async function verify(site: string, o: { replay?: string; ops?: string; a
         const newLines = after.split(/[\[\]{},]/).filter((ln) => ln.trim() && !before.includes(ln));
         const vals = Object.values(inp).map((v) => String(v)).filter((v) => v.length >= 3);
         const hit = vals.filter((v) => newLines.some((n) => norm(n).includes(norm(v))));
-        const msg = r.messages || [];
+        const msg = U.userMessages(r.messages || []);
         const ok = out.ok && (hit.length > 0 || msg.length > 0);
         results[k] = { status: ok ? "verified" : out.ok ? "ran_without_evidence" : "failed", via: out.via, ms: out.ms, input: inp,
           evidence: (hit.length ? `${JSON.stringify(hit.slice(0, 2))} appear in ${snapOps.join(", ")}` : "") + (msg.length ? `; message: ${msg[0]}` : ""),

@@ -108,7 +108,7 @@ export function build(mapping: any): [any, any] {
       usage_pct: act.usage_pct ?? null, inputs,
       steps: steps.map((s: any) => {
         const o: any = {};
-        for (const k of ["har_index", "method", "path_template", "content_type", "body_kind", "headers", "page", "fields", "status", "response"]) o[k] = s[k] ?? null;
+        for (const k of ["har_index", "method", "path_template", "content_type", "body_kind", "headers", "page", "referer", "fields", "status", "response"]) o[k] = s[k] ?? null;
         o.url = s.recorded_url || s.url;
         return o;
       }) };

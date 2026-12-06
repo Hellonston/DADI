@@ -141,7 +141,7 @@ def universal_filter(entries, site_host):
             dropped["antibot"] += 1
         elif U.language_switch(method, sp.path, sp.query, res.get("status")):
             dropped["language_switch"] += 1
-        elif method in ("GET", "HEAD") and (U.STATIC_EXT.search(sp.path) or U.STATIC_MIME.search(mime)):
+        elif method in ("GET", "HEAD") and (U.STATIC_EXT.search(sp.path) or U.STATIC_MIME.search(mime) or U.static_document(sp.path, sp.query)):
             dropped["static"] += 1
         elif site_host and site_of(sp.netloc) != site_of(site_host) and site_of(sp.hostname) != site_of(site_host):
             dropped["third_party"] += 1
@@ -228,11 +228,13 @@ def action_label(a):
     if not a:
         return None
     if a["kind"] == "intent":
-        return f"intent: {a['intent']}"
+        return "intent: " + re.sub(r"\s+", " ", str(a["intent"])).strip()
     if a["kind"] in ("navigate", "start"):
         return f"navigation to {urlsplit(a['page']).path}"
     el = a.get("el", {})
     txt = el.get("text") or el.get("field_label") or el.get("name") or el.get("id") or el.get("tag")
+    if isinstance(txt, str):
+        txt = re.sub(r"\s+", " ", txt).strip()
     return f"{a['kind']} on {el.get('tag')} \"{txt}\""
 
 
@@ -297,6 +299,19 @@ def body_keys(c):
     return list(c["req_body"].keys()) if isinstance(c["req_body"], dict) else []
 
 
+def image_postback(c):
+    """A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that
+    page again with data and no message: paging, a year or a filter picked on the page, not a write. Universal."""
+    keys = body_keys(c)
+    if not any(k.endswith(".x") and k[:-2] + ".y" in keys for k in keys):
+        return False
+    if not c["referer"] or urlsplit(c["referer"]).path != urlsplit(c["url"]).path:
+        return False
+    if c["status"] != 200 or "html" not in c["res_mime"]:
+        return False
+    return len(U.html_tables(c["res_text"])) > 0 and not U.user_messages(U.html_messages(c["res_text"]))
+
+
 def baseline(c, business_actions):
     """Universal HTTP rules only. This is the baseline the deciders are compared against."""
     m, path = c["method"], urlsplit(c["url"]).path.lower()
@@ -313,6 +328,8 @@ def baseline(c, business_actions):
     elif m == "POST" and (QUERY_POST.search(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
                           or any(QUERY_KEY.search(k) for k in body_keys(c))):
         role, verb = "business_read", "read"   # a POST that only queries: search, filter, calculate, resource phase
+    elif m == "POST" and (c.get("ui_effect") == "read" or image_postback(c)):
+        role, verb = "business_read", "read"   # filters/navigation, not writes
     elif m == "POST":
         role, verb = "business_write", "create"
     elif c["res_json"] is not None or "attachment" in c["res_hdr"].get("content-disposition", "") or \
@@ -344,6 +361,8 @@ def request_state(c):
                     "body": redact(c["req_body"])},
         "response": {"status": c["status"], "summary": summarize_response(c)},
         "triggering_ui_action": c["ui_action"],
+        **({"explorer_verdict": "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed"}
+           if c.get("ui_effect") else {}),
         "prev_request": c["prev"], "next_request": c["next"],
     }
 
@@ -424,10 +443,10 @@ def classify_fields(c, ctrls, sig_values, op_call_ids, login_ids):
                 default = ctrl.get("value") or ""
                 if str(sv) == default or (isinstance(sv, str) and len(sv) > OPAQUE):
                     info["kind"] = "page_state"
-                elif varies and not dk:
+                elif varies and not dk and not FRAMEWORK.search(k):
                     info["kind"] = "parameter"
                 else:
-                    info["kind"] = "constant"   # set by JS on click (e.g. the control that posted back)
+                    info["kind"] = "constant"   # set by JS on click (e.g. the control that posted back: __EVENTTARGET)
             elif ctrl is not None:
                 default = ctrl.get("value") or ""
                 touched = str(sv) != default   # compared with the page's own value: if the person did not change it, it is not an input
@@ -467,6 +486,12 @@ def classify_fields(c, ctrls, sig_values, op_call_ids, login_ids):
             info["kind"] = "timestamp"
         elif dk in ("dependency", "session"):
             info.update({"kind": dk, "source": deps["query." + k]["from_response_path"]})
+        elif k in by_name and by_name[k]["type"] not in ("hidden",) + tuple(BUTTON_TYPES):
+            # a GET form: a control the person sees (select, text, date...) is an input even if the capture used one value
+            ctrl = by_name[k]
+            info.update({"kind": "parameter", "label": ctrl.get("label") or "", "control": ctrl["type"], "default": ctrl.get("value") or ""})
+            if ctrl["type"] == "select":
+                info["options"] = [{"value": o["value"], "text": o["label"]} for o in ctrl.get("options", [])][:100]
         elif len(set(vals)) <= 1 and len(vals) > 1 and not dk:
             info["kind"] = "constant"
         else:
@@ -563,6 +588,8 @@ def main():
             "res_json": rj, "res_text": rtxt, "res_size": len(rraw),
             "sends_secret": U.SECRET_MARK in json.dumps(b, ensure_ascii=False) if b else False,
             "ui_action": action_label(ev), "ui_event": [e["_run"], ev["t"], ev["kind"]] if ev else None,
+            # "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator)
+            "ui_effect": "read" if ev and ev["kind"] == "intent" and ev.get("effect") == "read" else None,
         })
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
@@ -820,7 +847,10 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
         steps_out = []
         for i in steps_ids:
             c = calls[i]
-            pj = page_for(calls, i) if c["method"] != "GET" else None
+            # the page that held the form; for a GET only when it carries a query (a GET form), for its controls
+            pj = page_for(calls, i) if c["method"] != "GET" or urlsplit(c["url"]).query else None
+            if pj is not None and c["method"] == "GET" and not (c["referer"] and urlsplit(calls[pj]["url"]).path == urlsplit(c["referer"]).path):
+                pj = None
             ctrls = U.parse_controls(calls[pj]["res_text"] + "\n" + U.partial_fragments(calls[pj]["res_text"])) if pj is not None else []
             fields_ = classify_fields(c, ctrls, sig_values[sig(c)], op_ids, login_ids)
             needs_page = c["method"] != "GET" and any(f["kind"] == "page_state" for f in fields_.values()) and \

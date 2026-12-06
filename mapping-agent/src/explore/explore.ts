@@ -35,7 +35,8 @@ const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
 // Where the data and the forms usually are, versus institutional pages (any site, Spanish or English)
 const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
 const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
-const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|mp4|mp3|jpg|jpeg|png|gif)(\?|$)/i;
+// a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
+const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
 
 function sameSite(u: string, base: string) {
   try {
@@ -62,10 +63,10 @@ async function describeForms(page: Page) {
     const fields = [...f.querySelectorAll("input,select,textarea")].map((e: any) => {
       const lbl = e.id && (globalThis as any).document.querySelector(`label[for="${e.id}"]`);
       return { tag: e.tagName.toLowerCase(), type: (e.type || "").toLowerCase(), name: e.name || "", id: e.id || "",
-        placeholder: e.placeholder || "", label: lbl ? lbl.innerText.trim() : "", hidden: e.type === "hidden" };
+        placeholder: e.placeholder || "", label: lbl ? lbl.innerText.replace(/\s+/g, " ").trim() : "", hidden: e.type === "hidden" };
     });
     const submits = [...f.querySelectorAll("button,input[type=submit],input[type=image]")]
-      .map((b: any) => (b.innerText || b.value || b.name || "").trim()).filter(Boolean);
+      .map((b: any) => (b.innerText || b.value || b.name || "").replace(/\s+/g, " ").trim()).filter(Boolean);
     return { index: i, method: (f.getAttribute("method") || "GET").toUpperCase(), action: f.action || (globalThis as any).location.href,
       id: f.id || f.getAttribute("name") || "", fields, submits, hasPassword: fields.some((x: any) => x.type === "password") };
   }));
@@ -105,7 +106,7 @@ export async function explore(o: ExploreOptions): Promise<ExploreResult> {
   const actionsFile = join(outDir, "actions.jsonl");
   writeFileSync(actionsFile, "");
   const log = (a: unknown) => appendFileSync(actionsFile, JSON.stringify(a) + "\n");
-  const intent = (text: string) => log({ kind: "intent", t: Date.now(), intent: text });
+  const intent = (text: string, extra: Record<string, unknown> = {}) => log({ kind: "intent", t: Date.now(), intent: String(text).replace(/\s+/g, " ").trim(), ...extra });
   const formsSeen: FormRecord[] = [];
 
   const login = async (page: Page) => {
@@ -216,7 +217,8 @@ export async function explore(o: ExploreOptions): Promise<ExploreResult> {
             submits: form.submits, fields: form.fields.filter((f: any) => !f.hidden).map((f: any) => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),
             hidden_fields: form.fields.filter((f: any) => f.hidden).map((f: any) => f.name), executed: false };
           if ((safe && !risky) || (o.allowWrites && !risky)) {
-            intent(`form "${form.submits[0] || form.id || "unnamed"}" ${form.method} ${new URL(form.action).pathname}`);
+            // effect "read": submitted because it looks read-only (search, filter, calculator), not because writes are allowed
+            intent(`form "${form.submits[0] || form.id || "unnamed"}" ${form.method} ${new URL(form.action).pathname}`, safe && !risky ? { effect: "read" } : {});
             await fillAndSubmit(page, form);
             record.executed = true;
             if (page.url() !== url) {
