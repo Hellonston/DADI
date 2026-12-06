@@ -36,7 +36,7 @@ Claude.ai y ChatGPT no dejan poner un header fijo en sus conectores, por eso el 
 - **Login**: si el mapping tiene un paso `auth`, el conector inicia sesión solo con las credenciales del usuario para ese sitio, guardadas cifradas (AES-256-GCM). Si la sesión se cae, vuelve a entrar y reintenta.
 - **Respuesta**: JSON tal cual; HTML resumido a título, tablas, texto visible, links y formularios, para que el agente lo entienda.
 - **Anotaciones MCP**: `readOnlyHint` en lecturas y `destructiveHint` en updates/deletes, para que Claude y ChatGPT pidan confirmación antes de escribir.
-- `dadi_catalogo`: lista portales, acciones, % de uso y si faltan credenciales.
+- `dadi_catalog`: lista portales, acciones, % de uso y si faltan credenciales.
 
 ## Seguridad
 
@@ -46,7 +46,7 @@ Claude.ai y ChatGPT no dejan poner un header fijo en sus conectores, por eso el 
 
 ## API de la página
 
-- `POST /api/token {email}` → `{token, mcp_url, mcp_url_con_token}`
+- `POST /api/token {email}` → `{token, mcp_url, mcp_url_with_token}`
 - `POST /api/credentials {site, user, pass}` con `Authorization: Bearer dadi_...` → guarda las credenciales del portal (cifradas)
 - `GET /api/info` → URL del conector y lista de tools
 - `GET /api/me`, `GET /health`
