@@ -22,8 +22,8 @@ Options: `--decider auto|openai|jev|rules` (default `auto`: OpenAI if `OPENAI_AP
 
 What `explore.js` does (generic, it knows nothing about the site):
 - With `DADI_USER`/`DADI_PASS`, it finds the form with a password field and logs in.
-- It walks the site's links with a priority queue, up to `--max-pages`: pages with forms, tables or data words, and pages that match the `--task` words, go first; institutional pages (about us, news, careers, legal) go last. It never opens logout, delete, remove or void links, language switches (`update_language`, `?languageId=`, `/en/` links), and never downloads files.
-- On each page it lists the forms. Forms with nothing to type or pick (no visible fields, `action="#"`) are not actions and are skipped. It submits with test data only the safe ones (GET, search, query, calculate, convert). The ones that write stay in `forms.json` as detected actions, not submitted.
+- It walks the site's links in one tab, up to `--max-pages`, prioritizing contextual links that match the task and are close to the entry page over institutional or global navigation. It skips destructive links, language switches and downloads; it stops on a site HTTP 403/429 or a CAPTCHA.
+- In default mode, it submits a form only if there is one unambiguous, visible search or filter control whose effective method and destination are allowed. GET alone does not make a form safe. Forms that need personal data, have ambiguous submit controls or write data stay unsubmitted. Use `--allow-writes` only on test sites.
 - It records `network.har` and `actions.jsonl` (which page or form it was exploring at each moment) and hands them to `mapper.py`.
 
 Results in `runs/<site>_<time>/`:
