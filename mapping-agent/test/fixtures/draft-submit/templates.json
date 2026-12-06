@@ -1,0 +1,10 @@
+{
+  "_note": "Cleaned request templates of the draft-submit fixture portal. {{name}} = a binding variable. The enforcement demo swaps submit's action for save.",
+  "open_form": { "method": "GET", "path": "/forms/edit?recordId={{recordId}}", "headers": { "x-tenant": "{{tenant}}" }, "bodyKind": "none", "body": {} },
+  "submit": { "method": "POST", "path": "/forms/edit", "headers": { "x-tenant": "{{tenant}}" }, "bodyKind": "form",
+    "body": { "recordId": "{{recordId}}", "csrf": "{{csrf}}", "notes": "", "action": "submit" } },
+  "save_draft": { "method": "POST", "path": "/forms/edit", "headers": { "x-tenant": "{{tenant}}" }, "bodyKind": "form",
+    "body": { "recordId": "{{recordId}}", "csrf": "{{csrf}}", "notes": "", "action": "save" } },
+  "request_close": { "method": "POST", "path": "/forms/edit", "headers": { "x-tenant": "{{tenant}}" }, "bodyKind": "form",
+    "body": { "recordId": "{{recordId}}", "csrf": "{{csrf}}", "notes": "", "action": "request_close" } }
+}

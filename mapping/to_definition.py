@@ -2,7 +2,7 @@
 """mapping.json (mapper.py output) -> the team's integration definition v2 (docs/03-integration-definition.md)
 + replay.json (what dadi-run executes).
 
-Each critical business action becomes an `operation`. `effect` comes from the verb Jev decided
+Each critical business action becomes an `operation`. `effect` comes from the verb the decider (OpenAI or Jev) decided
 (create/update/delete -> write; read -> read). The login is not an operation: the runner does it with the credential.
 
 inputSchema: only the fields the person typed (kind "parameter" in the mapper), named after their visible label.
@@ -87,7 +87,7 @@ def build(mapping):
         if not steps or all(s["role"] in ("noise", "ui_support") for s in steps):
             continue
         effect = "write" if act["verb"] in WRITE_VERBS or any(s["verb"] in WRITE_VERBS for s in steps) else "read"
-        opname = act.get("action_id") or slug(name)   # the operation id IS the action_id (older mapping.json: the name)
+        opname = act.get("action_id") or slug(name)   # the operation id IS the action_id (act_N; older mapping.json: the name)
         while opname in ops:
             opname += "_2"
         # 1) group parameter fields: the same field in several steps, or two fields that carry the same value in
@@ -143,14 +143,15 @@ def build(mapping):
             "inputSchema": schema,
             "outputSchema": {"type": "object", "properties": {}, "additionalProperties": True},
         }
-        replay[opname] = {"action_id": opname, "action": name, "effect": effect, "verb": act["verb"], "usage_pct": act.get("usage_pct"), "inputs": inputs,
+        replay[opname] = {"action_id": act.get("action_id"), "revision": act.get("revision"), "action": name, "effect": effect, "verb": act["verb"], "usage_pct": act.get("usage_pct"), "inputs": inputs,
                           "steps": [{**{k: s.get(k) for k in ("har_index", "method", "path_template", "content_type", "body_kind",
-                                                              "headers", "page", "fields", "status", "response")},
+                                                              "headers", "page", "referer", "fields", "status", "response")},
                                      "url": s.get("recorded_url") or s["url"]} for s in steps]}
-    # write forms the explorer saw but did not submit (safe mode): they are write operations too
+    # forms the explorer saw but did not submit (safe mode): write or read operations by their effect
     for f in mapping.get("unexecuted_forms") or []:
         label = (f.get("submits") or [f.get("id") or "submit"])[0]
-        opname = f.get("action_id") or U.form_action_id(site, f)
+        opname = f.get("action_id") or f.get("signature") or U.form_signature(site, f, f.get("effect") or "write")
+        effect = f.get("effect") or "write"
         if opname in ops:
             continue
         props, inputs = {}, {}
@@ -161,24 +162,26 @@ def build(mapping):
                     p += "_2"
                 props[p] = {"type": "string"}
                 inputs[p] = {"field": fld["name"], "location": "form", "label": fld.get("label") or "", "targets": [], "sample": None}
-        cap = re.sub(r"[^a-z0-9_.]", "_", f"{slug(label, 40)}.write")
+        cap = re.sub(r"[^a-z0-9_.]", "_", f"{slug(label, 40)}.{effect}")
         caps.append(cap)
-        ops[opname] = {"args": ["run", "--site", sid, "--op", opname], "stdin": "json", "effect": "write", "capability": cap,
+        ops[opname] = {"args": ["run", "--site", sid, "--op", opname], "stdin": "json", "effect": effect, "capability": cap,
                        "inputSchema": {"type": "object", "properties": props, "additionalProperties": False},
                        "outputSchema": {"type": "object", "properties": {}, "additionalProperties": True}}
-        replay[opname] = {"action_id": opname, "action": f"{label} ({f.get('page_title')})", "effect": "write", "verb": "write", "unverified": True,
+        replay[opname] = {"action_id": f.get("action_id"), "revision": f.get("revision"), "action": f"{label} ({f.get('page_title')})",
+                          "effect": effect, "verb": "write" if effect == "write" else "read", "unverified": True,
                           "form": {"page": f["page"], "method": f["method"], "action": f["action"], "button": label},
                           "inputs": inputs, "steps": []}
     if not ops:
         raise SystemExit("The mapping has no business actions to turn into operations.")
-    reads = [k for k, v in ops.items() if v["effect"] == "read" and not v["inputSchema"].get("required")]
+    reads = [k for k, v in ops.items() if v["effect"] == "read" and not v["inputSchema"].get("required")
+             and not replay[k].get("unverified")]   # a form never submitted is not a safe probe
     if not reads:  # the probe must be a read with no required inputs: a minimal one that only checks the session
-        probe_id = f"{U.site_key(site)}__read_session"
+        probe_id = "probe_session"   # not a business action: no action_id
         ops[probe_id] = {"args": ["run", "--site", sid, "--op", probe_id], "stdin": "json", "effect": "read",
                                    "capability": "session.read",
                                    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
                                    "outputSchema": {"type": "object", "properties": {}, "additionalProperties": True}}
-        replay[probe_id] = {"action_id": probe_id, "action": "check session", "effect": "read", "verb": "read", "inputs": {}, "steps": []}
+        replay[probe_id] = {"action_id": None, "action": "check session", "effect": "read", "verb": "read", "inputs": {}, "steps": []}
         caps.append("session.read")
         reads = [probe_id]
     def downloads(k):   # the probe should not download files

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+runs/
+sites/
+.sessions/
+.mastra/
+.env
+*.log
+store/

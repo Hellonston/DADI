@@ -1,0 +1,28 @@
+{
+  "schema": "dadi.ask-mapping-reply/1",
+  "gapId": "builder-gap-18",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "sourceRevision": 1,
+  "disposition": "mapping_confirmed",
+  "gapStatus": "open",
+  "mappingConfirmed": {
+    "evidence": [
+      {
+        "id": "ev_d251a6e45a0ec91a",
+        "version": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+      }
+    ],
+    "facts": [
+      {
+        "kind": "receipt",
+        "recordId": "A",
+        "receiptType": "submission",
+        "stage": "completed"
+      }
+    ],
+    "reproduce": "Reset draft-submit@8f9d0669bab0 to seed \"default\", log in as clerk (clerk, tenant t1), run the 2 step(s) of revision 1 with input {\"recordId\":\"A\"}, then read back tenant t1: expect a new submission receipt (completed) for A."
+  },
+  "resolved": null,
+  "unresolved": null
+}

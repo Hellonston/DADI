@@ -1,0 +1,36 @@
+{
+  "schema": "dadi.evidence/1",
+  "portalRef": "draft-submit-portal",
+  "tenant": "t1",
+  "kind": "fixture_provenance",
+  "description": "a clerk submits record A",
+  "provenance": "test/fixtures/draft-submit/README.md (fixture spec, maintained independently of any mapping)",
+  "capturedAt": "2026-12-06T00:00:00Z",
+  "facts": [
+    {
+      "kind": "response_status",
+      "value": 200
+    },
+    {
+      "kind": "response_echo",
+      "recordId": "A"
+    },
+    {
+      "kind": "receipt",
+      "recordId": "A",
+      "receiptType": "submission",
+      "stage": "completed"
+    },
+    {
+      "kind": "record_state",
+      "recordId": "A",
+      "field": "status",
+      "value": "submitted"
+    },
+    {
+      "kind": "record_unchanged",
+      "recordId": "B"
+    }
+  ],
+  "redacted": true
+}

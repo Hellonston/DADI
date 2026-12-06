@@ -1,0 +1,34 @@
+== 1. Swap: the Submit template now sends action=save (Save Draft) ==
+[swapped] "submit form" act_1 r1: step 1 posts action=save
+  verification ver_<id>: decision contradicted -> assessment contradicted
+  PASS HTTP 200
+  PASS the response names A
+  FAIL a new submission receipt (completed) for A
+       expected {"recordId":"A","receiptType":"submission","stage":"completed"}
+       observed {"newReceiptsForTarget":[],"newReceiptsForOtherRecordsOfThisTenant":[]}
+  FAIL A.status = "submitted" on readback
+       expected "submitted"
+       observed "draft"
+  PASS B unchanged on readback
+  contrast "save draft": passes the same check = false
+[swapped] npm run test:handoff -> 6 pass, 7 fail (exit 1)
+  ✖ 1. correct binding: Submit creates a receipt for A, B stays unchanged, the mapping qualifies as complete
+  ✖ 5. unsupported evidence: a nonexistent reference is rejected; 'the form opened' is no proof of submission
+  ✖ 6. wrong target or authority: a receipt for B does not prove A; another tenant's A neither satisfies nor leaks
+  ✖ 8. answerable case: a complete, independently supported handoff proceeds without a mapping question
+  ✖ 9. clarification lifecycle: assertion keeps the gap open, evidence makes a new revision, duplicates are idempotent
+  ✖ 11. freshness and bypass: old records do not cover new content or fixtures; no entry point can set complete
+  ✖ 12. contract: complete, partial, contradicted handoffs and an ask/reply exchange match the versioned schemas
+
+== 2. Restore: templates.json is back (sha256 matches the original: true) ==
+[restored] "submit form" act_1 r1: step 1 posts action=submit
+  verification ver_<id>: decision complete -> assessment complete
+  PASS HTTP 200
+  PASS the response names A
+  PASS a new submission receipt (completed) for A
+  PASS A.status = "submitted" on readback
+  PASS B unchanged on readback
+  contrast "save draft": passes the same check = false
+[restored] npm run test:handoff -> 13 pass, 0 fail (exit 0)
+
+== Result: swap caught = true; restored suite green = true ==

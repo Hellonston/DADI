@@ -1,0 +1,11 @@
+{
+  "status": "accepted",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "revision": 2,
+  "created": true,
+  "notes": [
+    "caller_assessment_ignored: only the completion gate sets the assessment",
+    "model_confidence_ignored: confidence never marks a revision complete"
+  ]
+}

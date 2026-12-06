@@ -1,0 +1,50 @@
+{
+  "id": "ver_c02e9c3c1cf64f7c",
+  "schema": "dadi.verification-record/1",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "revision": 1,
+  "boundTo": {
+    "contentHash": "sha256:15dcb1b9fb459e4a5412f0a88ac1fbe2f63e9ee54eb173bfe1b2ef6945c6769d",
+    "evidenceVersions": {
+      "ev_d251a6e45a0ec91a": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+    },
+    "templateVersions": {
+      "tpl_9faedbdd9849e9d3": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e",
+      "tpl_c0ea996274d98310": "sha256:c0ea996274d98310cef24db2b86361159b8781397e79bc7fa6aea9d982166a0c",
+      "tpl_170826ec679b96b6": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+    },
+    "acceptanceCaseVersion": "sha256:979f51709af6f9e79247f997efdbf74d8de2e04bae6af6864e6a8656d2052f45",
+    "fixture": {
+      "id": "draft-submit",
+      "version": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace"
+    },
+    "checkVersion": "dadi-acceptance-check/1.1.0"
+  },
+  "environment": {
+    "id": "draft-submit-local",
+    "fixtureVersion": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace",
+    "authorizedForWrites": true
+  },
+  "startedAt": "2026-12-06T12:00:08.000Z",
+  "status": "verification_incomplete",
+  "decision": null,
+  "reasons": [
+    {
+      "code": "verification_incomplete",
+      "detail": "timeout: POST /forms/edit timed out after 3000 ms"
+    }
+  ],
+  "candidate": {
+    "executed": false,
+    "observations": []
+  },
+  "contrast": [],
+  "gaps": [],
+  "routedTo": "test-owner",
+  "infraFault": {
+    "kind": "timeout",
+    "detail": "POST /forms/edit timed out after 3000 ms"
+  },
+  "finishedAt": "2026-12-06T12:00:09.000Z"
+}

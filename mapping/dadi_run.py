@@ -26,6 +26,7 @@ from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit, parse_qsl, qu
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import universal as U  # noqa: E402
+import envfile  # noqa: E402
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 DADI-run/1"
 TIMEOUT = float(os.environ.get("DADI_HTTP_TIMEOUT", "30"))
@@ -344,6 +345,13 @@ class Runner:
                             f"{(U.summarize(res['status'], res['url'], res['mime'], res['text']).get('title') or '')[:200]}")
             if U.is_login_page(res["text"]) and self.replay.get("login"):
                 raise Failure("The session does not stick after logging in again.")
+            where = f"Step {i + 1} ({st['method']} {urlsplit(st['url']).path})"
+            # an anti-bot page or an empty body where the recording had content: plain HTTP is not enough, the browser takes over
+            if U.antibot_challenge(res["text"]):
+                raise Failure(f"{where} answered an anti-bot challenge page")
+            recorded = (st.get("response") or {}).get("bytes") or 0
+            if res["status"] < 300 and not res["text"].strip() and recorded > 0:
+                raise Failure(f"{where} answered an empty body (the recording had {recorded} bytes)")
             results.append(res)
         if not results:
             return {"status": 200, "url": self.s.origin, "mime": "", "text": "", "headers": [], "raw": b""}
@@ -448,6 +456,8 @@ def browser_plan(replay, op, given, user, pwd):
     for i, st in enumerate(op["steps"]):
         if st.get("page"):
             plan["steps"].append({"open": sub_url(st["page"])})
+        elif i == 0 and st["method"] != "GET":   # the first step posts a form: open the page that had it (never fill fields on about:blank)
+            plan["steps"].append({"open": sub_url(st.get("referer") or replay.get("origin"))})
         if st["method"] == "GET":
             plan["steps"].append({"open": sub_url(st["url"])})
             continue
@@ -503,23 +513,24 @@ def run_browser(replay, op, given, user, pwd):
 
 # ---------------------------------------------------------------- commands
 def resolve_op(replay, opname):
-    """--op takes the action_id; for people, also the action's name ("void guide") or the id without the site."""
+    """--op takes the action_id (act_N); for people, also the action's name ("void guide")."""
     ops = replay["operations"]
     if opname in ops:
         return opname
     norm = U._snake(opname)
     for k, o in ops.items():
-        if k.split("__", 1)[-1] == norm or U._snake(o.get("action") or "") == norm:
+        if o.get("action_id") == opname or k.split("__", 1)[-1] == norm or U._snake(o.get("action") or "") == norm \
+                or U._snake(re.sub(r"^(intent|intenci[oó]n):\s*", "", o.get("action") or "", flags=re.I)) == norm:
             return k
     raise Failure(f"Operation {opname} does not exist. Available: {', '.join(ops)}")
 
 
 def output_of(res, opname, via, trace, t0, op):
     summ = U.summarize(res["status"], res["url"], res["mime"], res["text"], res["headers"], res.get("raw", b""))
-    errors = [m for m in summ.get("messages", []) if re.search(r"error|inv[aá]lid|debe |must |obligatori|required|incorrect|no corresponde|seleccione|select a|requerido|no existe|not found|does not exist", m, re.I)]
+    errors = [m for m in U.user_messages(summ.get("messages", [])) if re.search(r"error|inv[aá]lid|debe |must |obligatori|required|incorrect|no corresponde|seleccione|select a|requerido|no existe|not found|does not exist", m, re.I)]
     # in the fallback browser, a field or button that is not on the page means the operation did not happen
     errors += [f"{t.get('step')}: {t['error']}" for t in trace if isinstance(t, dict) and t.get("error")]
-    return {"ok": not errors, "action_id": opname, "action": op.get("action"), "via": via,
+    return {"ok": not errors, "action_id": op.get("action_id") or opname, "revision": op.get("revision"), "action": op.get("action"), "via": via,
             **({"errors": errors} if errors else {}), "result": summ, "steps": trace, "ms": int(1000 * (time.time() - t0))}
 
 
@@ -570,7 +581,8 @@ def cmd_list(a):
                 if os.path.exists(p) and (not a.site or a.site == s):
                     found[s] = json.load(open(p, encoding="utf-8"))
     out = {s: {"origin": r.get("origin"), "credential": r.get("credentialEnv"),
-               "operations": {k: {"name": o.get("action"), "effect": o.get("effect"), "inputs": list(o["inputs"]),
+               "operations": {k: {"name": o.get("action"), "revision": o.get("revision"), "effect": o.get("effect"),
+                                  "inputs": list(o["inputs"]),
                                   "usage_pct": o.get("usage_pct")}
                                for k, o in r["operations"].items()}} for s, r in found.items()}
     print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -583,9 +595,9 @@ def cmd_install(a):
     dest = os.path.join(os.environ.get("DADI_SITES") or os.path.join(HERE, "sites"), replay["id"])
     os.makedirs(dest, exist_ok=True)
     shutil.copy(rp, os.path.join(dest, "replay.json"))
-    idp = os.path.join(a.run_dir, "integration_definition.json")
-    if os.path.exists(idp):
-        shutil.copy(idp, os.path.join(dest, "integration_definition.json"))
+    for extra in ("integration_definition.json", "handoff.json"):
+        if os.path.exists(os.path.join(a.run_dir, extra)):
+            shutil.copy(os.path.join(a.run_dir, extra), os.path.join(dest, extra))
     print(json.dumps({"installed": replay["id"], "at": dest, "credential": replay.get("credentialEnv"),
                       "operations": list(replay["operations"])}, ensure_ascii=False))
     return 0
@@ -607,6 +619,14 @@ def sample_input(op):
 def text_of(out):
     r = out.get("result") or {}
     return json.dumps({k: r.get(k) for k in ("json", "tables", "text", "messages", "file")}, ensure_ascii=False)
+
+
+def title_shape(title, values):
+    """A page title with the operation's input values taken out: "Order 10467" and "Order 10459" are the same page."""
+    t = norm(title)
+    for v in sorted({norm(x) for x in values if len(norm(x)) >= 3}, key=len, reverse=True):
+        t = t.replace(v, "{}")
+    return t
 
 
 def cmd_verify(a):
@@ -647,18 +667,32 @@ def cmd_verify(a):
             out = run_op(replay, k, inp, user, pwd, state_dir(sdir), force_browser=a.browser)
             r = out["result"]
             last = (op.get("steps") or [{}])[-1].get("response") or {}
+            # the session probe has no steps and no form: logging in (or reaching the site) is its evidence. A form the explorer
+            # never submitted has no steps either, but it has no recorded result to compare with: it is never "verified".
+            probe = not op.get("steps") and not op.get("form")
             if op.get("effect") == "read":
-                same = (last.get("title") and r.get("title") and norm(last["title"]) == norm(r["title"])) or \
-                       (last.get("mime") and (r.get("mime") or "").split(";")[0] == last["mime"].split(";")[0]) or "json" in r
-                ok = out["ok"] and (r.get("status") or 200) < 400 and bool(same)
-                results[k] = {"status": "verified" if ok else "failed", "via": out["via"], "ms": out["ms"], "input": inp,
-                              "evidence": (r.get("title") or r.get("file") or (str(r.get("json"))[:80] if "json" in r else ""))}
+                vals = [str(v) for v in inp.values()] + [str(x) for i in op["inputs"].values()
+                                                         for x in (i.get("values") or []) + [i.get("sample")] if x not in (None, "")]
+                same = (last.get("title") and r.get("title") and title_shape(last["title"], vals) == title_shape(r["title"], vals)) or \
+                       (last.get("mime") and (r.get("mime") or "").split(";")[0] == last["mime"].split(";")[0]) or "json" in r or \
+                       probe
+                # the result must carry something: an empty body or {"data":"0"} is not evidence that the operation works
+                real = probe or U.substantive(r)
+                ran = out["ok"] and (r.get("status") or 200) < 400 and real
+                unrecorded = not op.get("steps") and bool(op.get("form"))
+                ok = ran and bool(same) and not unrecorded
+                results[k] = {"status": "verified" if ok else ("ran_without_evidence" if ran and unrecorded else "failed"),
+                              "via": out["via"], "ms": out["ms"], "input": inp,
+                              **({"reason": "empty or trivial result"} if out["ok"] and same and not real else
+                                 {"reason": "form never submitted while mapping: no recorded result to compare with"} if ran and unrecorded else {}),
+                              "evidence": (r.get("title") or r.get("file") or (str(r.get("json"))[:80] if "json" in r else "") or
+                                           (("logged in" if replay.get("login") else "site reachable") if probe else ""))}
             else:
                 after = snapshot()
                 new_lines = [ln for ln in re.split(r"[\[\]{},]", after) if ln.strip() and ln not in before]
                 vals = [str(v) for v in inp.values() if len(str(v)) >= 3]
                 hit = [v for v in vals if any(norm(v) in norm(n) for n in new_lines)]
-                msg = r.get("messages") or []
+                msg = U.user_messages(r.get("messages") or [])
                 ok = out["ok"] and (bool(hit) or bool(msg))
                 results[k] = {"status": "verified" if ok else ("ran_without_evidence" if out["ok"] else "failed"),
                               "via": out["via"], "ms": out["ms"], "input": inp,
@@ -686,6 +720,7 @@ def main(argv=None):
     v.add_argument("--allow-writes", action="store_true"); v.add_argument("--browser", action="store_true")
     ins = sp.add_parser("install"); ins.add_argument("run_dir")
     a = ap.parse_args(argv)
+    envfile.load()   # DADI_<SITE>_SECRET can live in mapping/.env
     try:
         return {"run": cmd_run, "list": cmd_list, "verify": cmd_verify, "install": cmd_install}[a.cmd](a)
     except Failure as ex:

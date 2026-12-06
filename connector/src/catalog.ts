@@ -14,13 +14,14 @@ export type Step = {
 export type Form = {
   page: string; page_title?: string; method: string; action: string; submits: string[];
   fields: { name: string; type: string; label?: string }[]; hidden_fields: string[];
-  action_id?: string;
+  action_id?: string; revision?: number; effect?: "read" | "write";
 };
 export type Param = { name: string; where: "path" | "query" | "body" | "page"; description: string; required: boolean; example?: unknown };
 export type ToolDef = {
   name: string; title: string; description: string; site: string; origin: string;
   effect: "read" | "write"; verb: string; usoPct?: number;
-  actionId?: string; // stable id from the Mapping (<site>__<verb>_<resource>), shared with the API/MCP catalogs
+  actionId?: string; // stable business action id from the Mapping (act_N), shared with the API/MCP catalogs
+  revision?: number; // goes up when the mapping of that action changes
   params: Param[];
   kind: "action" | "form";
   steps?: Step[]; form?: Form;
@@ -105,10 +106,10 @@ export function loadCatalog(dir: string): Site[] {
       const stepsTxt = biz.map((s) => `${s.method} ${new URL(s.url).pathname}`).join(" → ");
       const title = name.replace(/^(intent|intención):\s*/, "");
       tools.push({
-        name: slug(name), title, site: m.site, origin, effect, verb, usoPct: usage, actionId: a.action_id,
+        name: slug(name), title, site: m.site, origin, effect, verb, usoPct: usage, actionId: a.action_id, revision: a.revision ?? undefined,
         kind: "action", steps: biz, params: [...params.values()],
         description: `${title} on ${m.site} (action mapped from the legacy portal; verb ${verb}; usage ${usage ?? "?"}%` +
-          `${a.action_id ? `; action_id ${a.action_id}` : ""}). ` +
+          `${a.action_id ? `; action_id ${a.action_id}${a.revision ? ` r${a.revision}` : ""}` : ""}). ` +
           `HTTP steps: ${stepsTxt}. A GET step with parameters only runs if you pass one of its parameters. ` +
           `Returns the useful content of each response (JSON, tables, text and links).`,
       });
@@ -125,11 +126,16 @@ export function loadCatalog(dir: string): Site[] {
         if (!params.some((p) => p.name === k))
           params.push({ name: k, where: "page", required: false, description: `"${k}" of the form page (${new URL(f.page).pathname}), e.g. the id of the record to edit` });
       }
-      const verb = /elimin|borrar|anular|delete|remove/i.test(label) ? "delete" : /guardar|editar|actualizar|modificar|save|edit|update/i.test(label) && new URL(f.page).search ? "update" : "create";
+      // the button's own words win: a form labeled delete/void/update is never published as read-only
+      const labelVerb = /elimin|borrar|anular|delete|remove|cancel|void|rechaz|reject/i.test(label) ? "delete"
+        : /guardar|editar|actualizar|modificar|save|edit|update/i.test(label) && new URL(f.page).search ? "update" : null;
+      const isRead = f.effect === "read" && !labelVerb;
       tools.push({
-        name: slug(label), title: label, site: m.site, origin, effect: "write", verb, kind: "form", form: f, params, actionId: f.action_id,
-        description: `${label}: write form found on "${f.page_title || f.page}" of ${m.site}. ` +
-          `Opens the form page, takes its hidden fields (tokens, ViewState) and sends ${f.method} ${new URL(f.action).pathname}. It WRITES to the real system.`,
+        name: slug(label), title: label, site: m.site, origin, effect: isRead ? "read" : "write",
+        verb: isRead ? "read" : labelVerb || "create", kind: "form", form: f, params, actionId: f.action_id, revision: f.revision,
+        description: `${label}: ${isRead ? "query" : "write"} form found on "${f.page_title || f.page}" of ${m.site}. ` +
+          `Opens the form page, takes its hidden fields (tokens, ViewState) and sends ${f.method} ${new URL(f.action).pathname}.` +
+          (isRead ? " It only reads." : " It WRITES to the real system."),
       });
     }
     if (!tools.length) continue;
