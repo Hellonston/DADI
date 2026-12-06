@@ -102,6 +102,15 @@ choices use deterministic names; the review records why, per field.
 node build-handoff.mjs <run-dir> - serve <supplemental-har|-> --verify-public <action-id> <https-origin>
 ```
 
+Add `--probe-public` when an exact observed GET was captured with cookies or
+other browser context. This option uses the original archive to select and
+validate the two URLs before sending any requests. The verifier sends at most
+one paced, cookieless GET to each exact URL, follows no redirects, and stops
+on HTTP 401/403/429 or a challenge. Successful probes must match the archived
+table schema and rows; their receipts are pinned to the snapshot and reused
+in the loopback HTTP/MCP checks without another request to the portal. Ordinary
+reviews and verification without this option retain the original capture gate.
+
 Missing, conflicting or mismatched archive results hold the revision. The
 local receipt ties the request mapping to each successful public response's
 URL, status, request time, safe response headers, decoded-body byte hash and

@@ -1,13 +1,13 @@
 import { buildCatalogRevisions } from './catalog-build.mjs';
 import { documentDigest } from '../verification/evidence.mjs';
 import { projectHtmlTable } from './html-table.mjs';
-import { capturedPublicBody, publicGetUrl } from './public-http.mjs';
+import { capturedPublicBody, capturedReadBodies, publicGetUrl } from './public-http.mjs';
 
 const part = value => value.replace(/~/g,'~0').replace(/\//g,'~1');
 const primitive = value => ['string','number','boolean'].includes(typeof value);
 const unbound = target => 'Which supported extraction or runtime context supplies ' + target + '?';
 
-function recipe(action, replay, projection, handoff, captures) {
+function recipe(action, replay, projection, handoff, captures, probeArchive) {
   const fail = question => ({question});
   if (action.status !== 'complete' || !action.outcome_evidence?.response?.ref)
     return fail(action.gaps?.[0] || 'Which executed request establishes the result of this action?');
@@ -19,8 +19,10 @@ function recipe(action, replay, projection, handoff, captures) {
   const publicFormat = /^text\/html(?:\s*;|$)/i.test(mime) ? 'html' :
     /^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(mime) ? 'json' : null;
   const queried = Boolean(action.requests?.[0]?.query?.length);
+  const publicBody = url => capturedPublicBody(captures,url,publicFormat) ??
+    (publicFormat === 'html' && probeArchive ? capturedReadBodies(probeArchive,url,publicFormat).next().value : null) ?? null;
   const observedQuery = queried && publicFormat && op.steps?.some(step =>
-    step.har_index === action.requests[0].har_index && capturedPublicBody(captures,step.url,publicFormat) !== null);
+    step.har_index === action.requests[0].har_index && publicBody(step.url) !== null);
   const publicRead = !handoff.connection?.login && !handoff.connection?.credential && action.meaning.effect === 'read' &&
     action.requests?.length === 1 && action.requests[0].method === 'GET' && (!queried || observedQuery) &&
     (publicFormat === 'html' || (publicFormat === 'json' && (captures?.length || handoff.connection?.cookies?.length)));
@@ -125,7 +127,7 @@ function recipe(action, replay, projection, handoff, captures) {
           if (publicGetUrl(step,url.origin,sample).href !== captured.href)
             return fail('Which supported wire recipe preserves the captured URL?');
           const other = values.find(value => safe(value) && value !== sample &&
-            capturedPublicBody(captures,publicGetUrl(step,url.origin,value).href,publicFormat) !== null);
+            publicBody(publicGetUrl(step,url.origin,value).href) !== null);
           if (other === undefined) return fail('Which second captured public GET query value succeeds without session state?');
           step.queryInput = {input:queryInput,observed:[sample,other]};
         }
@@ -136,7 +138,7 @@ function recipe(action, replay, projection, handoff, captures) {
           let target;
           try { target = publicGetUrl(step,url.origin,value); }
           catch { return fail('Which captured path stays within the approved origin?'); }
-          const body = capturedPublicBody(captures,target.href,publicFormat);
+          const body = publicBody(target.href);
           if (typeof body !== 'string') return fail('Which captured public GETs establish success without cookies or session headers?');
           try {
             if (publicFormat === 'html') table = projectHtmlTable(body,{task,columns:table?.columns});
@@ -172,8 +174,8 @@ function recipe(action, replay, projection, handoff, captures) {
   return {request:{version:1,...(publicRead ? {session:'public_get'} : {}),input,output,steps},publicProofs};
 }
 
-export function handoffPacket(handoff, replay, action, projection, captures) {
-  const {publicProofs,...result} = recipe(action,replay,projection,handoff,captures);
+export function handoffPacket(handoff, replay, action, projection, captures, {probeArchive} = {}) {
+  const {publicProofs,...result} = recipe(action,replay,projection,handoff,captures,probeArchive);
   return {portalRef:handoff.site,actionId:action.action_id,revision:action.revision,
     intent:action.meaning.name,effect:action.meaning.effect,
     requestRef:'replay.json#/operations/' + part(action.action_id),

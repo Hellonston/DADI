@@ -7,11 +7,11 @@ import { createVerifiedCatalog } from './src/catalog/catalog.mjs';
 import { verifyPublicTable } from './src/verification/public-table-evidence.mjs';
 
 const [dir, ownerFile, mode, supplementalCapture, ...args] = process.argv.slice(2);
-const usage = 'Usage: node build-handoff.mjs <run-dir> [owners-module|-] [serve|review] [supplemental-har|-] [--verify-public <action-id> <https-origin> [--name-decider auto|openai|rules] [--task-file path] [--reuse-receipt path]]';
+const usage = 'Usage: node build-handoff.mjs <run-dir> [owners-module|-] [serve|review] [supplemental-har|-] [--verify-public <action-id> <https-origin> [--probe-public] [--name-decider auto|openai|rules] [--task-file path] [--reuse-receipt path]]';
 if (!dir || (args.length && (args[0] !== '--verify-public' || args.length < 3 || ownerFile !== '-'))) throw Error(usage);
 const [,actionId,origin,...namingArgs] = args;
 const {values:options,positionals:names} = parseArgs({args:namingArgs,allowPositionals:true,options:{
-  'name-decider':{type:'string',default:'auto'},'task-file':{type:'string'},'reuse-receipt':{type:'string'}
+  'name-decider':{type:'string',default:'auto'},'task-file':{type:'string'},'reuse-receipt':{type:'string'},'probe-public':{type:'boolean'}
 }});
 if (![0,2].includes(names.length) || !['auto','openai','rules'].includes(options['name-decider'])) throw Error(usage);
 const [name,inputName] = names;
@@ -29,7 +29,7 @@ if (actionId && !selected) throw Error('The selected public action is not in thi
 const results = await buildHandoff({...handoff,actions:handoff.actions.filter(action => action !== selected)},replay,{...owners,captureEntries});
 if (selected) {
   const {result,receipt} = await verifyPublicTable({handoff,replay,action:selected,archive:archive?.log?.entries,
-    captureEntries,origin,name,inputName,task,nameMode:options['name-decider'],previousReceipt});
+    captureEntries,origin,name,inputName,task,nameMode:options['name-decider'],previousReceipt,probePublic:options['probe-public']});
   if (receipt) {
     const filename = 'public-read-' + result.evidence?.mappingDigest + '.json';
     if (result.decision === 'verified') {

@@ -15,14 +15,17 @@ const tableFixture = ({columns,rows}) => '<table><thead><tr>' + columns.map(x =>
   '</tr></thead><tbody>' + rows.map(row => '<tr>' + columns.map(x => '<td>' + escapeHtml(row[x]) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
 
 export async function verifyPublicTable({handoff,replay,action,archive,captureEntries,origin,name,inputName,
-  nameMode = 'auto', task = '', previousReceipt}) {
+  nameMode = 'auto', task = '', previousReceipt, probePublic = false}) {
   const key = {portalRef:handoff.site,actionId:action.action_id,revision:action.revision};
-  const failed = question => ({result:{key,decision:'insufficient_evidence',question}});
+  const probes = [];
+  const probeReport = () => probes.length ? {probes} : {};
+  const failed = question => ({result:{key,decision:'insufficient_evidence',question,...probeReport()}});
   let base;
   try { base = new URL(origin); } catch { return failed('Which operator-approved origin supplies the public GETs?'); }
   if (base.origin !== handoff.origin || base.protocol !== 'https:' || base.href !== base.origin + '/')
     return failed('Which operator-approved HTTPS origin matches the handoff?');
-  const packet = handoffPacket(handoff,replay,action,null,captureEntries);
+  if (action.meaning.changes_data === true) return failed('Which mapped action is a read without data changes?');
+  const packet = handoffPacket(handoff,replay,action,null,captureEntries,{probeArchive:probePublic ? archive : undefined});
   if (packet.question) return failed(packet.question);
   const step = packet.request.steps[0], binding = step?.pathInput ?? step?.queryInput;
   if (packet.effect !== 'read' || packet.request.session !== 'public_get' || !step.htmlTable ||
@@ -34,7 +37,10 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
   const archived = [];
   for (const value of binding.observed) {
     const url = publicGetUrl(step,base,value);
-    if (url.origin !== base.origin) return failed('Which captured path stays within the approved origin?');
+    if (url.origin !== base.origin || url.username || url.password || url.hash)
+      return failed('Which captured path stays within the approved origin without credentials or fragments?');
+    if (archived.some(item => item.url.href === url.href))
+      return failed('Which two distinct observed URLs define the requests?');
     let expected, headings = [];
     for (const body of capturedReadBodies(archive,url.href,'html')) {
       let table;
@@ -53,6 +59,7 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
 
   const baseline = archived.map(({value,url,expected}) => ({input:value,url:url.href,projection:expected}));
   const live = [];
+  let mismatch;
   if (previousReceipt) {
     const s = previousReceipt.snapshot, receipts = previousReceipt.live;
     const pinned = evidenceSnapshot({...packet,evidence:{...packet.evidence,live:documentDigest(receipts ?? null),archive:documentDigest(baseline),
@@ -69,17 +76,36 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
     live.push(...receipts.map(item => ({...item,html:tableFixture(item.projection)})));
   } else for (const {value,url,expected} of archived) {
     let response, projected;
+    const record = outcome => {
+      if (probePublic) probes.push({url:url.href,outcome,...(response && {status:response.status,startedAt:response.startedAt})});
+    };
     try {
       response = await readPublic(url,'html');
-      projected = projectHtmlTable(response.text,step.htmlTable);
     } catch (error) {
+      record('request_failed');
       return failed('Live public GET could not be verified: ' + error.message);
     }
-    if (!isDeepStrictEqual(projected,expected))
-      return failed('Which archived reference agrees with the live projected rows?');
+    try { projected = projectHtmlTable(response.text,step.htmlTable); }
+    catch (error) {
+      record('schema_mismatch');
+      const question = 'Live public GET could not be verified: ' + error.message;
+      if (!probePublic) return failed(question);
+      mismatch ??= question;
+      continue;
+    }
+    if (!isDeepStrictEqual(projected,expected)) {
+      record('content_mismatch');
+      const question = 'Which archived reference agrees with the live projected rows?';
+      if (!probePublic) return failed(question);
+      mismatch ??= question;
+      continue;
+    }
+    record('matched_archive');
     live.push({input:value,url:url.href,method:'GET',status:response.status,startedAt:response.startedAt,
-      headers:response.headers,sha256:response.sha256,projection:projected,html:response.text});
+      headers:response.headers,sha256:response.sha256,projection:projected,html:response.text,
+      ...(probePublic ? {probe:true} : {})});
   }
+  if (mismatch) return failed(mismatch);
   let naming;
   if (name === undefined && inputName === undefined) {
     const labels = Object.values(action.fields ?? {}).flatMap(group => Array.isArray(group) ? group.map(field => field?.label) : []);
@@ -130,5 +156,6 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
       return listen(app);
     }})
   });
-  return {result:{...result,key,...(naming ? {naming} : {})},receipt:{snapshot,live:receipts,archive:baseline,...(names ? {naming:names} : {})}};
+  return {result:{...result,key,...probeReport(),...(naming ? {naming} : {})},
+    receipt:{snapshot,live:receipts,archive:baseline,...(names ? {naming:names} : {})}};
 }
