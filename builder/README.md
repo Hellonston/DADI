@@ -24,17 +24,27 @@ flowchart LR
 
 ```js
 import { buildCatalogRevisions } from './src/build/catalog-build.mjs';
-import { createCompiledCatalog } from './src/catalog/catalog.mjs';
+import { createVerifiedCatalog } from './src/catalog/catalog.mjs';
 import { liveDesigner } from './src/build/agent.mjs';
 
 const decisions = await buildCatalogRevisions(keys, {
   loadMapping, sourceSnapshot, reviewEvidence, loadReference, designer: liveDesigner()
 }, {concurrency: 4});
-const entries = decisions.flatMap(result => result.entry ? [result.entry] : []);
-const server = await createCompiledCatalog(portalOrigin, entries, {context});
+const server = await createVerifiedCatalog(portalOrigin, decisions, {context});
 ```
 
 One batch builds one portal. Each exact key has `portalRef`, `actionId` and `revision`. Mapping supplies the intent, request reference, source evidence and request recipe. The custodian retains `evidenceSnapshot(packet)` at ingestion and returns it by key. `reviewEvidence(packet)` checks cited facts against the independent registry. The model sees the cleaned packet and proposes the public name and description or a clarification. The compiler owns execution. Reference cases stay outside the model context.
+
+### Building from a DADI handoff
+
+`mapping/dadi map` automatically reviews the saved handoff and replay. To review again with evidence, use `node build-handoff.mjs <run-dir> <owners-module.mjs> [serve]` from `builder/`, or pass `--build-owners <owners-module.mjs> [--serve-catalog]` to the mapper. The local, trusted ES module exports:
+
+- `loadProjection(key)`: reviewed, top-level terminal JSON response fields and their primitive types (e.g. `{status:'string'}`).
+- `sourceSnapshot(key)`: the independently retained `evidenceSnapshot(handoffPacket(handoff, replay, action, projection))` computed at trusted source ingestion. The adapter exports `handoffPacket` from `src/build/handoff-build.mjs`.
+- `reviewEvidence(packet)` and `loadReference(key)`: independent review and expected results plus effect/readback, exercised on fresh loopback sandboxes. The capture is not an independent reference.
+- `designer(packet)`: a reviewed descriptor or a clarification request.
+
+The adapter compiles same-origin GET/POST recipes with primitive JSON result fields. Unsupported session, extraction or result-selection requirements produce questions rather than substituting captured values. The report `builder-review.json` is review output, not an executable catalog; `serve` registers only entries accepted in the current build on both HTTP and MCP.
 
 A version 1 request declares the public fields and their wire bindings. For example, a lookup preserving a string identifier can use this recipe.
 

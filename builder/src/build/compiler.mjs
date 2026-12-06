@@ -11,6 +11,7 @@ const sourceSchema = z.union([
   z.strictObject({ input: fieldName }),
   z.strictObject({ context: fieldName }),
   z.strictObject({ literal: primitiveValue }),
+  z.strictObject({ runtime: z.enum(['epoch_ms', 'epoch_seconds']) }),
   z.strictObject({ previous: z.tuple([fieldName, fieldName]) })
 ]);
 const stepSchema = z.strictObject({
@@ -59,6 +60,8 @@ function validateSource(source, input, availableSteps, label, recordContext, exp
     recordContext(source.context, expectedType);
   } else if ('literal' in source) {
     sourceType = typeof source.literal;
+  } else if ('runtime' in source) {
+    sourceType = 'number';
   } else {
     const [stepId, outputField] = source.previous;
     const outputs = availableSteps.get(stepId);
@@ -155,10 +158,11 @@ function prepareContext(contextTypes, context) {
   return values;
 }
 
-function resolveSource(source, input, context, steps) {
+function resolveSource(source, input, context, steps, now) {
   if ('input' in source) return input[source.input];
   if ('context' in source) return context[source.context];
   if ('literal' in source) return source.literal;
+  if ('runtime' in source) return source.runtime === 'epoch_ms' ? now : Math.floor(now / 1000);
   const [stepId, field] = source.previous;
   const step = steps.get(stepId);
   if (!step || !Object.hasOwn(step, field)) throw new Error('compiled reference is unavailable for ' + stepId + '.' + field);
@@ -197,19 +201,20 @@ export function compileOperation(candidate) {
     const origin = validateOrigin(options?.origin);
     const context = prepareContext(contextTypes, options?.context);
     const completed = new Map();
+    const now = Date.now();
     let wrote = false;
 
     for (const step of contract.steps) {
       const url = new URL(step.path, origin);
       if (url.origin !== origin) throw new Error('step ' + step.id + ' path attempts to change origin');
       for (const [wireField, source] of Object.entries(step.query ?? {})) {
-        const value = resolveSource(source, input, context, completed);
+        const value = resolveSource(source, input, context, completed, now);
         url.searchParams.append(wireField, String(value));
       }
       const init = { method: step.method, redirect: 'error', signal:AbortSignal.timeout(5000), headers: { accept: 'application/json' } };
       if (step.body !== undefined) {
         const body = Object.fromEntries(Object.entries(step.body).map(([field, source]) =>
-          [field, resolveSource(source, input, context, completed)]));
+          [field, resolveSource(source, input, context, completed, now)]));
         const json = step.encoding === 'json';
         init.body = json ? JSON.stringify(body) : new URLSearchParams(body);
         init.headers['content-type'] = json ? 'application/json' : 'application/x-www-form-urlencoded';
@@ -232,7 +237,7 @@ export function compileOperation(candidate) {
 
     const output = {};
     for (const [field, definition] of Object.entries(contract.output))
-      output[field] = resolveSource(definition.from, input, context, completed);
+      output[field] = resolveSource(definition.from, input, context, completed, now);
     return outputSchema.parse(output);
   }
 
