@@ -138,7 +138,7 @@ class ScoreTests(unittest.TestCase):
                 {"id": "direct", "verb": "read", "request_ids": [ids[3]]},
             ],
         }
-        mapping = {"actions": {"query": {"steps": [
+        mapping = {"actions": {"query": {"verb": "read", "steps": [
             {"har_index": 0, "response": {"location": "index.php?date=1&edition=42"}},
             {"har_index": 3},
         ]}}}
@@ -149,6 +149,9 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(score_capture(entries, gold, decisions)["discovery"], {
             "expected": 3, "discovered": 1, "discovery_recall": 1 / 3, "missed_actions": ["redirected", "direct"],
         })
+        mapping["actions"]["query"]["verb"] = "create"
+        self.assertEqual(score_capture(entries, gold, decisions, mapping)["discovery"]["missed_actions"],
+                         ["redirected", "wrong-query", "direct"])
 
     def test_legacy_expected_actions_are_grouped_by_action_name(self):
         entries = [entry(f"https://example.test/{i}") for i in range(3)]

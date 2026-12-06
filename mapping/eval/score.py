@@ -133,17 +133,18 @@ def expected_actions(gold):
 
 
 def catalog_evidence(entries, mapping):
-    """Collect catalog request and redirect matches, workflow references, and step paths."""
+    """Collect request and redirect matches by catalog action verb, workflow references, and step paths."""
     indices, destinations, preserved, paths = set(), set(), set(), set()
     login = (mapping.get("login") or {}).get("har_index")
     if login is not None:
         preserved.add(login)
     for action in (mapping.get("actions") or {}).values():
+        verb = action.get("verb")
         for step in action.get("steps") or []:
             index = step.get("har_index")
             recorded = entries[index]["request"]["url"] if type(index) is int and 0 <= index < len(entries) else ""
             if recorded:
-                indices.add(index)
+                indices.add((index, verb))
             source = step.get("recorded_url") or recorded or step.get("url") or step.get("path_template") or ""
             if source:
                 paths.add(urlsplit(source).path or "/")
@@ -152,7 +153,7 @@ def catalog_evidence(entries, mapping):
             location = (step.get("response") or {}).get("location")
             if location:
                 preserved.add(index)
-                destinations.add(urldefrag(urljoin(source, location)).url)
+                destinations.add((urldefrag(urljoin(source, location)).url, verb))
     return indices, destinations, preserved, paths
 
 
@@ -212,17 +213,20 @@ def score_capture(har_entries, gold, decisions, mapping=None):
     workflow_fp = [row["request"] for row in fp if row["request"] in workflow]
     negative_fp = [row["request"] for row in fp if row["request"] in negatives]
     preserved_count = leaked = None
-    discovered_ids = {ids[i] for i in business_indices}
+    expected = expected_actions(gold)
+    missed = []
     if mapping is not None:
         indices, destinations, preserved, paths = catalog_evidence(har_entries, mapping)
         preserved_count = sum(key in workflow and i in preserved for i, key in enumerate(ids))
         leaked = sum((urlsplit(form["action"]).path or "/") in paths for form in forms)
-        discovered_ids = {
-            key for i, key in enumerate(ids)
-            if i in indices or urldefrag(har_entries[i]["request"]["url"]).url in destinations
-        }
-    expected = expected_actions(gold)
-    missed = [action["id"] for action in expected if discovered_ids.isdisjoint(action["request_ids"])]
+        for action in expected:
+            verb = action["verb"]
+            if not any((i, verb) in indices or (urldefrag(entry["request"]["url"]).url, verb) in destinations
+                       for i, entry in enumerate(har_entries) if ids[i] in action["request_ids"]):
+                missed.append(action["id"])
+    else:
+        discovered_ids = {ids[i] for i in business_indices}
+        missed = [action["id"] for action in expected if discovered_ids.isdisjoint(action["request_ids"])]
     return {
         "portal": gold.get("portal") or gold.get("site") or (
             urlsplit(har_entries[0]["request"]["url"]).hostname if har_entries else None
