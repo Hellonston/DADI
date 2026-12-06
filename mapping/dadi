@@ -2,7 +2,7 @@
 # DADI: from the link of a legacy site to its map of business actions.
 #   ./dadi map <url> [--task "text" | --task-file file] [--actions "a,b,c"]
 #                    [--decider auto|openai|jev|rules] [--registry file]
-#                    [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed] [--out=dir]
+#                    [--max-pages=20] [--max-steps=N] [--max-seconds=N] [--login-url=URL] [--allow-writes] [--headed] [--out=dir]
 # Keys and login go in mapping/.env (see .env.example) or the shell: OPENAI_API_KEY, OPENROUTER_API_KEY, DADI_USER, DADI_PASS
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --task|--tarea) MAPPER+=(--task "$2"); EXPLORE+=("--task=$2"); shift 2;;   # --tarea/--tarea-file/--acciones: old Spanish aliases
     --task-file|--tarea-file) MAPPER+=(--task-file "$2"); EXPLORE+=("--task=$(cat "$2")"); shift 2;;
-    --actions|--acciones) MAPPER+=(--actions "$2"); shift 2;;
+    --actions|--acciones) MAPPER+=(--actions "$2"); EXPLORE+=("--actions=$2"); shift 2;;
     --decider) MAPPER+=(--decider "$2"); shift 2;;
     --decider=*) MAPPER+=(--decider "${1#--decider=}"); shift;;
     --no-decision-cache) MAPPER+=("$1"); shift;;
