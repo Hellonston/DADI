@@ -21,12 +21,21 @@ async function observe(origin, path) {
   return response.json();
 }
 
-function variesIndependently(cases, fields, field, observations) {
+function variesIndependently(cases, fields, field, observations, requiredValue) {
   return cases.some((left, index) => cases.slice(index + 1).some(right =>
     observations.every(values => values.includes(left.args[field]) && values.includes(right.args[field])) &&
+    (requiredValue === undefined || [left.args[field],right.args[field]].includes(requiredValue)) &&
     !isDeepStrictEqual(left.args[field], right.args[field]) &&
     fields.every(other => other === field || isDeepStrictEqual(left.args[other], right.args[other])) &&
     !isDeepStrictEqual(left.expected, right.expected)));
+}
+
+function resultMatches(request, value, {type,from}) {
+  if (type !== 'table_rows') return typeof value === type;
+  const columns = request.steps.find(step => step.id === from.previous?.[0])?.htmlTable?.columns;
+  return Boolean(columns && Array.isArray(value) && value.length && value.every(row =>
+    row && typeof row === 'object' && !Array.isArray(row) && Object.keys(row).length === columns.length &&
+    columns.every(column => Object.hasOwn(row,column) && typeof row[column] === 'string')));
 }
 
 export function referenceGap(reference, request, mappedEffect) {
@@ -56,13 +65,17 @@ export function referenceGap(reference, request, mappedEffect) {
       fields.some(field => !Object.hasOwn(args, field) || typeof args[field] !== request.input[field]) ||
       !expected || typeof expected !== 'object' || Array.isArray(expected) ||
       Object.keys(expected).length !== outputs.length ||
-      outputs.some(([field, {type}]) => !Object.hasOwn(expected, field) || typeof expected[field] !== type)))
+      outputs.some(([field, definition]) => !Object.hasOwn(expected, field) || !resultMatches(request,expected[field],definition))))
       return 'Which two-input references use the same declared input and result schemas?';
     const unverified = fields.filter(field => {
-      const paths = request.steps.filter(step => step.pathInput?.input === field).map(step => step.pathInput.observed);
-      const bound = paths.length || request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
+      const observed = request.steps.map(step => step.pathInput ?? step.queryInput)
+        .filter(binding => binding?.input === field).map(binding => binding.observed);
+      const bound = observed.length || request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
         .some(source => source.input === field));
-      return !bound || !variesIndependently(cases, fields, field, paths);
+      const published = request.session === 'public_get' ? observed.flat() : [];
+      return !bound || (published.length
+        ? !published.every(value => variesIndependently(cases, fields, field, observed, value))
+        : !variesIndependently(cases, fields, field, observed));
     });
     if (unverified.length)
       return 'Which independent read cases vary each unverified input and change the result: ' + unverified.join(', ') + '?';

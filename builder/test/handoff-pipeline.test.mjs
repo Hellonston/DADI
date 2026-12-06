@@ -21,7 +21,7 @@ const read = async (dir, file) => JSON.parse(await readFile(join(dir,file),'utf8
 function portal() {
   const app = express();
   app.get('/', (_req,res) => res.send(`<!doctype html><title>Directory</title>
-    <form action="/search"><label for="q">Search</label><input id="q" name="q">
+    <form action="/search"><label for="q">Search</label><input id="q" name="q" value="test">
     <input name="_" value="1760000000000" type="hidden"><button>Search</button></form>
     <form method="post" action="/subscribe"><input name="address"><button>Subscribe</button></form>
     <a href="/listing?region=central">Listing</a>`));

@@ -4,6 +4,7 @@
 //   npx tsx --test test/universal-rules.test.ts
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ROOT } from "../src/core/envfile.js";
@@ -76,7 +77,7 @@ print(json.dumps({"docs": [U.static_document(p, q) for p, q, _ in d["docs"]], "r
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { baseline, formEffect } from "../src/core/mapper.js";
-import { safeForm } from "../src/explore/explore.js";
+import { explore, safeForm } from "../src/explore/explore.js";
 import { runOperation } from "../src/mastra/tools.js";
 
 const FORMS: [any, "read" | "write"][] = [
@@ -101,6 +102,20 @@ test("safe mode submits only POST forms that say they search or calculate, never
   for (const [f, want] of FORMS) assert.equal(safeForm(f), want === "read", f.submits[0]);
   assert.equal(safeForm({ id: "", action: "https://x.cl/cotizacion/guardar", method: "POST", submits: ["Guardar"], fields: [{ name: "q" }] }), false);
   assert.equal(safeForm({ id: "", action: "https://x.cl/s", method: "POST", submits: ["Ir"], fields: [{ name: "q" }] }), true, "a search box");
+});
+
+test("the TypeScript explorer delegates crawl rules and budgets to the shell explorer engine", async t => {
+  const shared = createRequire(import.meta.url)("../../mapping/explore.js");
+  const options = { url:"https://example.com", outDir:"capture", maxPages:1, maxSteps:4, maxSeconds:25,
+    task:"Search records by name", actions:"Search records", headed:true };
+  const result = { outDir:options.outDir, pages:1, visited:[options.url], forms:1, unsubmitted:0, loggedIn:false, scrubbed:0 };
+  const delegate = t.mock.method(shared,"explore",(actual, engine) => {
+    assert.deepEqual(actual,options);
+    assert.equal(typeof engine.chromium.launch,"function");
+    return Promise.resolve(result);
+  });
+  assert.equal(await explore(options),result);
+  assert.equal(delegate.mock.callCount(),1);
 });
 test("a POST whose path says it saves is not a query even if the path names a quote or a search", () => {
   const call = (url: string) => ({ method: "POST", url, polling: false, sends_secret: false, req_body: { x: "1" }, res_json: null, res_hdr: {}, res_mime: "text/html",

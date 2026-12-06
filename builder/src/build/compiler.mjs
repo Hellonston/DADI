@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { projectHtmlTable } from './html-table.mjs';
+import { publicGetUrl, readPublic } from './public-http.mjs';
 
 const blockedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 const fieldName = z.string().min(1).refine(
@@ -6,6 +8,7 @@ const fieldName = z.string().min(1).refine(
   'field names must be printable data keys'
 );
 const primitiveType = z.enum(['string', 'number', 'boolean']);
+const resultType = z.union([primitiveType,z.literal('table_rows')]);
 const primitiveValue = z.union([z.string(), z.number(), z.boolean()]);
 const routeValue = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/);
 const routeSlot = '{route_value}';
@@ -21,15 +24,18 @@ const stepSchema = z.strictObject({
   method: z.enum(['GET', 'POST']),
   path: fieldName,
   pathInput: z.strictObject({input:fieldName, observed:z.array(routeValue).min(2)}).optional(),
+  queryInput: z.strictObject({input:fieldName, observed:z.array(z.string().min(1).max(160)).length(2)}).optional(),
   query: z.record(fieldName, sourceSchema).optional(),
   encoding: z.enum(['form','json']).optional(),
   body: z.record(fieldName, sourceSchema).optional(),
-  outputs: z.record(fieldName, primitiveType)
+  outputs: z.record(fieldName, resultType),
+  htmlTable: z.strictObject({columns:z.array(fieldName).min(2),task:z.string()}).optional()
 });
 const contractSchema = z.strictObject({
   version: z.literal(1),
+  session: z.literal('public_get').optional(),
   input: z.record(fieldName, primitiveType),
-  output: z.record(fieldName, z.strictObject({ type: primitiveType, from: sourceSchema })),
+  output: z.record(fieldName, z.strictObject({ type: resultType, from: sourceSchema })),
   steps: z.array(stepSchema).min(1)
 });
 
@@ -90,7 +96,23 @@ function validateContract(contract) {
   };
   const input = contract.input;
   const steps = new Map();
+  if (contract.session === 'public_get' && (
+      contract.steps.length !== 1 || contract.steps[0].method !== 'GET'))
+    throw new TypeError('Public HTTP requires a standalone GET');
   for (const step of contract.steps) {
+    if (step.queryInput || (contract.session === 'public_get' && Object.keys(step.query ?? {}).length)) {
+      const binding = step.queryInput;
+      const sources = Object.values(step.query ?? {});
+      if (contract.session !== 'public_get' || !binding || step.pathInput ||
+          !Object.hasOwn(input,binding.input) || input[binding.input] !== 'string' || Object.keys(input).length !== 1 ||
+          binding.observed[0] === binding.observed[1] ||
+          sources.filter(source => source.input === binding.input).length !== 1 ||
+          sources.some(source => source.input !== binding.input && typeof source.literal !== 'string'))
+        throw new TypeError('Invalid observed public GET query input');
+    }
+    if (step.htmlTable ? (contract.session !== 'public_get' || step.outputs.rows !== 'table_rows' ||
+        Object.keys(step.outputs).length !== 1 || new Set(step.htmlTable.columns).size !== step.htmlTable.columns.length)
+      : Object.values(step.outputs).includes('table_rows')) throw new TypeError('Invalid HTML table schema');
     if (steps.has(step.id)) throw new TypeError('duplicate step id ' + step.id);
     if (step.pathInput) {
       if (step.method !== 'GET' || step.path.split(routeSlot).length !== 2 ||
@@ -112,6 +134,7 @@ function validateContract(contract) {
   }
   for (const [field, output] of Object.entries(contract.output))
     validateSource(output.from, input, steps, 'output field ' + field, recordContext, output.type);
+  if (contract.session === 'public_get' && contextTypes.size) throw new TypeError('Public HTTP cannot use trusted context');
   return contextTypes;
 }
 
@@ -201,8 +224,14 @@ export function compileOperation(candidate) {
   const contract = parseContract(candidate);
   const contextTypes = validateContract(contract);
   const inputShape = Object.fromEntries(Object.entries(contract.input).map(([field, type]) => [field, schemaFor(type)]));
-  for (const step of contract.steps) if (step.pathInput) inputShape[step.pathInput.input] = routeValue;
-  const outputShape = Object.fromEntries(Object.entries(contract.output).map(([field, output]) => [field, schemaFor(output.type)]));
+  for (const step of contract.steps) {
+    const binding = step.pathInput ?? step.queryInput;
+    if (binding) inputShape[binding.input] = contract.session === 'public_get' ? z.enum(binding.observed) : routeValue;
+  }
+  const outputShape = Object.fromEntries(Object.entries(contract.output).map(([field, output]) => [field,
+    output.type === 'table_rows' ? z.array(z.strictObject(Object.fromEntries(
+      contract.steps.find(step => step.id === output.from.previous?.[0]).htmlTable.columns.map(name => [name,z.string()])
+    ))).min(1) : schemaFor(output.type)]));
   const inputSchema = z.strictObject(inputShape);
   const outputSchema = z.strictObject(outputShape);
 
@@ -215,6 +244,14 @@ export function compileOperation(candidate) {
     let wrote = false;
 
     for (const step of contract.steps) {
+      if (contract.session === 'public_get') {
+        const binding = step.pathInput ?? step.queryInput;
+        const url = publicGetUrl(step,origin,binding && input[binding.input]);
+        const {text} = await readPublic(url,step.htmlTable ? 'html' : 'json');
+        completed.set(step.id,step.htmlTable ? {rows:projectHtmlTable(text,step.htmlTable).rows} :
+          await responseProjection({json:() => JSON.parse(text)},step));
+        continue;
+      }
       const path = step.pathInput ? step.path.replace(routeSlot, input[step.pathInput.input]) : step.path;
       const url = new URL(path, origin);
       if (url.origin !== origin) throw new Error('step ' + step.id + ' path attempts to change origin');
