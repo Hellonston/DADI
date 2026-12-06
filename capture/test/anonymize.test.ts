@@ -301,3 +301,94 @@ test('review: every word of a redact.txt term is hidden, stopwords and CamelCase
   for (const o of ['Santiago', 'SANTIAGO', 'Mercado', 'DiCaprio', 'Leonardo', 'Fuente']) assert.ok(!out.includes(o), `${o} survived: ${out}`);
   assert.ok(out.includes('casa de piedra'), 'particles are not hidden on their own');
 });
+
+// ---- second review round ----
+const html = (i: number, url: string, text: string) => entry(i, 'GET', url, {}, undefined, 200, {}, { mimeType: 'text/html', text });
+const jsonRes = (i: number, url: string, v: unknown, raw?: string) => entry(i, 'GET', url, {}, undefined, 200, {}, { mimeType: 'application/json', text: raw ?? JSON.stringify(v) });
+
+test('review 2: 4-digit amounts in amount fields and dot-decimal amounts are replaced everywhere they show', () => {
+  const har = one([
+    entry(0, 'POST', 'https://x.example.cl/boleta', {}, { mimeType: 'application/x-www-form-urlencoded', text: 'montoBruto=5000&glosa=clases' }, 200, {},
+      { mimeType: 'application/json', text: '{"montoBruto":5000,"montoLiquido":150000.5,"total":"150.000,50"}' }),
+    html(1, 'https://x.example.cl/vista', '<p>Bruto 5000</p><p>Liquido 150000.5</p><p>Total 150.000,50</p><p>Año 2026</p>'),
+  ]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  const all = JSON.stringify(r.har);
+  for (const o of ['5000', '150000.5', '150.000,50', '150000']) assert.ok(!all.includes(o), `${o} survived`);
+  assert.ok(all.includes('Año 2026'), 'a year is not an amount');
+  const body = JSON.parse(r.har.log.entries[0].response.content.text!);
+  assert.equal(typeof body.montoBruto, 'number'); assert.equal(String(body.montoBruto).length, 4);
+  assert.match(String(body.montoLiquido), /^\d{6}\.5$/);
+  assert.equal(r.report.leakCheck.passed, true);
+});
+
+test('review 2: a surname from a person field stays hidden even when the site uses the same word', () => {
+  const har = one([
+    jsonRes(0, 'https://x.example.cl/api/campos/lista', { campos: [1, 2] }),
+    jsonRes(1, 'https://x.example.cl/api/me', { usuario: { nombres: 'Daniela', apellidos: 'Campos Rojas' } }),
+    html(2, 'https://x.example.cl/home', '<h2>Bienvenida Daniela Campos Rojas</h2>'),
+  ]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  const [e0, e1, e2] = r.har.log.entries;
+  assert.equal(e0.request.url, 'https://x.example.cl/api/campos/lista', 'URLs keep the site word');
+  assert.ok(!/Campos|Daniela|Rojas/.test(e1.response.content.text! + e2.response.content.text!), e1.response.content.text! + e2.response.content.text!);
+  assert.equal(r.report.leakCheck.passed, true);
+});
+
+test('review 2: an out-of-range numeric entity does not break the anonymization', () => {
+  const har = one([html(0, 'https://x.example.cl/p', '<p>&#x110000; &#99999999; Bienvenido Pedro Pascal</p>')]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  assert.ok(!/Pedro|Pascal/.test(r.har.log.entries[0].response.content.text!));
+});
+
+test('review 2: one secret value gets one placeholder wherever it travels (cookie, header, query, body)', () => {
+  const tok = 'Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0Lm';
+  const har = one([
+    entry(0, 'GET', `https://x.example.cl/a?token=${tok}`, { cookie: `sess=${tok}` }, undefined, 200, {}, { mimeType: 'application/json', text: JSON.stringify({ auth: tok }) }),
+    entry(1, 'POST', 'https://x.example.cl/b', { authorization: `Bearer ${tok}` }, { mimeType: 'application/x-www-form-urlencoded', text: `csrf=${tok}` }, 200, {}, { mimeType: 'text/html', text: '<p>ok</p>' }),
+  ]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  const all = JSON.stringify(r.har);
+  assert.ok(!all.includes(tok));
+  const ph = new Set(all.match(/DADI[A-Z]+\d+/g));
+  assert.equal(ph.size, 1, [...ph].join(', '));
+});
+
+test('review 2: big integer ids in JSON keep every digit when another value of the body changes', () => {
+  const raw = '{"idLicitacion":12345678901234567890,"codigo":9007199254740993,"monto":1.50,"rut":"12.345.678-5","n":1e21}';
+  const har = one([jsonRes(0, 'https://x.example.cl/api/ficha', null, raw)]);
+  const out = anonymize({ har, actions: [], snapshots: [] }).har.log.entries[0].response.content.text!;
+  assert.ok(out.includes('"idLicitacion":12345678901234567890'), out);
+  assert.ok(out.includes('"codigo":9007199254740993'), out);
+  assert.ok(out.includes('"n":1e21'), out);
+  assert.ok(!out.includes('12.345.678-5'), out);
+});
+
+test('review 2: a RUT sent without its check digit next to a dv field is read as the whole body', () => {
+  const body = '15000007', dv = rutDv(body);
+  const har = one([
+    entry(0, 'POST', 'https://x.example.cl/consulta', {}, { mimeType: 'application/x-www-form-urlencoded', text: `rut=${body}&dv=${dv}` }, 200, {},
+      { mimeType: 'application/json', text: JSON.stringify({ rut: Number(body), dv }) }),
+    html(1, 'https://x.example.cl/r', `<p>RUT ${body.slice(0, 2)}.${body.slice(2, 5)}.${body.slice(5)}-${dv}</p>`),
+  ]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  const e = r.har.log.entries[0];
+  const p = new URLSearchParams(e.request.postData!.text);
+  assert.notEqual(p.get('rut'), body);
+  assert.equal(p.get('rut')!.length, 8, 'body stays 8 digits');
+  assert.equal(p.get('dv'), rutDv(p.get('rut')!), 'dv follows the fake body');
+  const j = JSON.parse(e.response.content.text!);
+  assert.equal(String(j.rut), p.get('rut')); assert.equal(j.dv, p.get('dv'));
+  assert.ok(!JSON.stringify(r.har).includes('15.000.007'));
+  assert.equal(r.report.leakCheck.passed, true);
+});
+
+test('review 2: one item the anonymizer cannot handle costs that item, not the session', () => {
+  const bad = entry(1, 'GET', 'https://x.example.cl/b', {}, undefined, 200, {}, { mimeType: 'text/html', text: '<p>x</p>' }) as any;
+  bad.request.headers = null;   // malformed: throws inside the anonymizer
+  const har = one([html(0, 'https://x.example.cl/a', '<p>Bienvenido Pedro Pascal</p>'), bad, html(2, 'https://x.example.cl/c', '<p>ok</p>')]);
+  const r = anonymize({ har, actions: [], snapshots: [] });
+  assert.deepEqual(r.har.log.entries.map(e => e.request.url), ['https://x.example.cl/a', 'https://x.example.cl/c']);
+  assert.ok(!r.har.log.entries[0].response.content.text!.includes('Pedro'));
+  assert.ok(r.report.droppedBodies.some(d => d.entry === 1 && /anonymizer error/.test(d.reason)));
+});

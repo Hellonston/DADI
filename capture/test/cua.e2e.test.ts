@@ -43,6 +43,10 @@ test('cua driver: anonymized AX views, typing and clicks through the driver, gua
   assert.ok(!view.includes('Barra de direcciones'), 'browser UI left out');
   ({ r } = await send({ op: 'fill', ref: ref(view, 'TextField password'), value: 'x' }));
   assert.match(String(r.error), /password fields are for the person only/);
+  ({ r } = await send({ op: 'select', ref: ref(view, 'TextField password'), value: 'x' }));
+  assert.match(String(r.error), /password fields are for the person only/, 'select cannot write a password either');
+  ({ r } = await send({ op: 'click' }));
+  assert.match(String(r.error), /give "ref" or a non-empty "text"/);
   // The person logs in (simulated, as the person would type).
   await h.page.fill('#rut', RUT); await h.page.fill('input[name=clave]', SECRET_PASS);
   await Promise.all([h.page.waitForURL(/\/home/), h.page.click('button')]);
@@ -70,6 +74,10 @@ test('cua driver: anonymized AX views, typing and clicks through the driver, gua
   const emit = ref(view, 'Button "Emitir" FINAL\\?');
   ({ r } = await send({ op: 'click', ref: emit }));
   assert.equal(r.blocked, true, 'final button refused without force');
+  ({ r } = await send({ op: 'fill', ref: ref(view, 'TextField "Descripción"'), value: 'Asesoría\n' }));
+  assert.match(String(r.error), /line break/, 'a newline would be typed as Return');
+  ({ r } = await send({ op: 'click', text: 'Emit' }));
+  assert.equal(r.blocked, true, 'text search reaches the same guard');
   ({ r, view } = await send({ op: 'click', ref: ref(view, 'Button "Vista previa"') }));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.match(view, /Heading "Vista previa"/);

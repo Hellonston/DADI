@@ -12,7 +12,7 @@ const NAMED_REV = new Map(Object.entries(NAMED).filter(([, v]) => /[^\x00-\x7f]/
 export function htmlDecode(s: string): string {
   if (!s.includes('&')) return s;
   return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z]+);/g, (m, e: string) => {
-    if (e[0] === '#') { const c = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(c) ? String.fromCodePoint(c) : m; }
+    if (e[0] === '#') { const c = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(c) && c >= 0 && c <= 0x10FFFF ? String.fromCodePoint(c) : m; }
     return NAMED[e] ?? NAMED[e.toLowerCase()] ?? m;
   });
 }

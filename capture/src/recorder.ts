@@ -40,7 +40,7 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
   // Our own Ctrl+C handler finishes the capture; Playwright's would exit(130) before the anonymized copy is written.
   const browser: Browser = await chromium.launch({ headless: !!opts.headless, channel: opts.channel, args: opts.args, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
   const browserVersion = browser.version();
-  const context = await browser.newContext({ viewport: opts.headless ? { width: 1366, height: 900 } : null, acceptDownloads: true });
+  const context = await browser.newContext({ viewport: opts.headless ? { width: 1366, height: 900 } : null, acceptDownloads: false });   // downloads are logged by name only: a receipt PDF never touches the disk
   const entries: HarEntry[] = [], actions: UiAction[] = [], snapshots: RawSnapshot[] = [];
   const pages: HarPage[] = []; const pageIds = new WeakMap<Page, string>();
   const started = new WeakMap<Request, { at: Date; pass: string; action: number }>();
@@ -86,7 +86,8 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
       if (buf) {
         content.size = buf.length;
         if (TEXT_MIME.test(ct) && buf.length <= MAX_TEXT_BODY) content = { ...content, mimeType: ct, text: decodeBody(buf, ct) };
-        else content = { ...content, mimeType: ct, text: buf.toString('base64'), encoding: 'base64' };
+        // Binary bodies (PDFs, images, fonts, files) are never written out: keep their size only, not the bytes.
+        else content = { ...content, mimeType: ct, comment: 'binary body not kept' };
       }
     }
     const post = req.postDataBuffer();
@@ -127,26 +128,24 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
     clearTimeout(m.get(group));
     m.set(group, setTimeout(() => { busy = busy.then(() => snap(page, trigger)).catch(() => {}); track(busy); }, delay));
   };
-  const frameData = async (f: Frame): Promise<{ texts: RawSnapshot['texts']; inputs: RawSnapshot['inputs']; dpr: number } | null> =>
-    f.evaluate(`(${COLLECT_SCRIPT})()`).then(x => x as { texts: RawSnapshot['texts']; inputs: RawSnapshot['inputs']; dpr: number }).catch(() => null);
+  // Boxes are collected right before AND right after the screenshot and merged, so text that moved or a field filled in
+  // between is still covered; if the page scrolled meanwhile the shot is retaken once, then dropped.
   const snap = async (page: Page, trigger: string) => {
     if (page.isClosed()) return;
-    const main = await frameData(page.mainFrame()); if (!main) return;
-    const s: RawSnapshot = { i: snapshots.length, pass, trigger, url: page.url(), title: await page.title().catch(() => ''), t: Date.now(),
-      dpr: main.dpr, texts: main.texts, inputs: main.inputs, opaque: [] };
-    for (const f of page.frames()) {
-      if (f === page.mainFrame()) continue;
-      const box = await f.frameElement().then(el => el.boundingBox()).catch(() => null);
-      if (!box || box.width < 2 || box.height < 2) continue;
-      const d = await frameData(f);
-      const off = (r: Rect): Rect => ({ x: r.x + box.x, y: r.y + box.y, w: r.w, h: r.h });
-      if (!d) { s.opaque.push({ x: box.x, y: box.y, w: box.width, h: box.height }); continue; }
-      s.texts.push(...d.texts.map(t => ({ t: t.t, r: t.r.map(off) })));
-      s.inputs.push(...d.inputs.map(i => ({ ...i, r: off(i.r) })));
+    const title = await page.title().catch(() => '');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = await collectBoxes(page); if (!before) return;
+      const png = await page.screenshot({ style: HIDE_TOOLBAR_CSS, timeout: 8000 }).catch(() => undefined);
+      const after = await collectBoxes(page); if (!after) return;
+      const moved = before.scroll !== after.scroll;
+      if (moved && attempt === 0) continue;
+      const s: RawSnapshot = { i: snapshots.length, pass, trigger, url: page.url(), title, t: Date.now(), dpr: after.dpr,
+        texts: [...before.texts, ...after.texts], inputs: [...before.inputs, ...after.inputs], opaque: [...before.opaque, ...after.opaque],
+        png: moved ? undefined : png };
+      s.html = await page.content().catch(() => undefined);
+      if (s.png || s.html) snapshots.push(s);
+      return;
     }
-    s.png = await page.screenshot({ style: HIDE_TOOLBAR_CSS, timeout: 8000 }).catch(() => undefined);
-    s.html = await page.content().catch(() => undefined);
-    if (s.png || s.html) snapshots.push(s);
   };
 
   // ---------------- pages ----------------
@@ -203,4 +202,26 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
       } catch { return null; }
     },
   };
+}
+
+// Text and input boxes of a page and all its frames (offset into page coordinates); a frame that cannot be read is opaque.
+export async function collectBoxes(page: Page): Promise<{ texts: RawSnapshot['texts']; inputs: RawSnapshot['inputs']; opaque: Rect[]; dpr: number; scroll: string } | null> {
+  type D = { texts: RawSnapshot['texts']; inputs: RawSnapshot['inputs']; dpr: number; scroll?: string };
+  const frameData = (f: Frame): Promise<D | null> =>
+    f.evaluate(`(() => { const d = (${COLLECT_SCRIPT})(); d.scroll = scrollX + ',' + scrollY; return d; })()`).then(x => x as D).catch(() => null);
+  if (page.isClosed()) return null;
+  const main = await frameData(page.mainFrame()); if (!main) return null;
+  const out = { texts: [...main.texts], inputs: [...main.inputs], opaque: [] as Rect[], dpr: main.dpr, scroll: main.scroll || '' };
+  for (const f of page.frames()) {
+    if (f === page.mainFrame()) continue;
+    const box = await f.frameElement().then(el => el.boundingBox()).catch(() => null);
+    if (!box || box.width < 2 || box.height < 2) continue;
+    const d = await frameData(f);
+    const off = (r: Rect): Rect => ({ x: r.x + box.x, y: r.y + box.y, w: r.w, h: r.h });
+    if (!d) { out.opaque.push({ x: box.x, y: box.y, w: box.width, h: box.height }); continue; }
+    out.texts.push(...d.texts.map(t => ({ t: t.t, r: t.r.map(off) })));
+    out.inputs.push(...d.inputs.map(i => ({ ...i, r: off(i.r) })));
+    out.scroll += `|${d.scroll || ''}`;
+  }
+  return out;
 }

@@ -80,8 +80,10 @@ export function rutDv(body: string): string {
 // 12.345.678-5, 12345678-5, 1.234.567-K. The check digit must be valid, which drops most false positives.
 export const RUT_RE = /(?:(?<![\p{L}\p{N}.,])|(?<=\\u[0-9a-fA-F]{4})|(?<=\\[nrtbf]))(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})[-‐‑](\d|[kK])(?![\p{L}\p{N}])/gu;
 
-export function parseRut(v: string): { body: string; dv: string } | null {
+// preferBody: a check-digit field travels next to this value (rut=15000007&dv=6), so digits without a dash are the body.
+export function parseRut(v: string, preferBody = false): { body: string; dv: string } | null {
   const s = v.trim().replace(/\s/g, '');
+  if (preferBody && /^(\d{1,2}\.?\d{3}\.?\d{3})$/.test(s)) { const body = s.replace(/\./g, '').replace(/^0+/, ''); if (body.length >= 7) return { body, dv: rutDv(body) }; }
   let m = /^(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})[-‐‑]?([\dkK])$/.exec(s);
   if (m) {
     const body = m[1].replace(/\./g, '').replace(/^0+/, '');
@@ -119,7 +121,7 @@ export const looksOpaque = (v: string): boolean => v.length >= 8 && OPAQUE_CHARS
 export const looksVeryOpaque = (v: string): boolean => v.length >= 32 && OPAQUE_CHARS.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && entropy(v) >= 3.8;
 
 export const digitsOf = (v: string): string => v.replace(/\D/g, '');
-export const isAmountValue = (v: string): boolean => /^\$?\s?-?[\d.,\s]+$/.test(v.trim()) && digitsOf(v.split(',')[0]).length >= 4;
+export const isAmountValue = (v: string): boolean => /^\$?\s?-?[\d.,\s]+$/.test(v.trim()) && digitsOf((/^\$?\s?-?\d+\.\d{1,2}$/.test(v.trim()) ? v.split('.')[0] : v.split(',')[0])).length >= 4;
 
 // Words never treated as a name token, even when a name field holds them.
 export const STOPWORDS = new Set(('de del la las los el y e o u da do dos das van von der den di du le san santa sta sr sra srta don dona doña ' +
@@ -145,6 +147,15 @@ export function namesInText(plain: string): { name: string; after: string }[] {
 // "BuscarLicitacion", "userName", "SpA": identifiers glue words with an inner capital; people's names do not
 // (except Mc/Mac/O'/D' prefixes). Route names, controller names and field names must never become Name<n>.
 export const isIdentifierLike = (t: string): boolean => /\p{Ll}\p{Lu}/u.test(t) && !/^(?:Mc|Mac|O['’]|D['’])\p{Lu}\p{Ll}+$/u.test(t);
+
+// Account fields (usuario, username, alias, nick, login, displayName) hold handles or site modes ("Consulta") as often as
+// people: their words yield to the site's vocabulary. Person fields (nombre, apellidos, razón social) always hold people.
+export function isAccountKey(rawKey: string): boolean {
+  const last = rawKey.split(/[.\[\]]/).filter(Boolean).pop() || rawKey;
+  const n = normKey(last), w = keyWords(last);
+  return has(w, /^(usuario|usuaria|user|username|login|alias|nick|nickname|preferredusername|displayname|cuenta|account)$/)
+    || /usuario|username|nickname|displayname|preferredusername|login/.test(n);
+}
 
 export function nameTokens(v: string): string[] {
   return v.split(/[^\p{L}'’-]+/u)

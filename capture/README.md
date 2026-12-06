@@ -64,7 +64,14 @@ While recording, an agent (or a script) can drive the browser through files in `
 - write `cmd.json`: `{"id": 1, "op": "view"}`, then `click {ref|text}`, `fill {ref, value}`, `select {ref, value}`, `check {ref}`, `press {key}`, `goto {url}`, `back`, `scroll {dy}`, `tab {index}`, `pass {kind: next|error}`, `mark`, `wait {ms}`, `finish`; add `"shot": true` for a screenshot;
 - read `result.json` (same `id`), `view.txt` (anonymized outline: numbered elements like `[0.12] input:text label="RUT receptor" value="11.111.111-1"`, plus the page text) and `view.png` (screenshot with sensitive boxes blacked out).
 
-It never fills a password field, and it refuses to click anything that looks final (emitir, firmar, enviar, pagar, confirmar...) unless the command carries `"force": true`, which the agent sends only after the person says yes. `--no-control` turns it off.
+It never fills a password field, and it refuses anything that could commit something for the person unless the command carries `"force": true`, which the agent sends only after the person says yes. `--no-control` turns it off. The guard (`src/guard.ts`) uses universal rules only:
+
+- It judges the control that gets pressed (the button around a matched `<span>`, the link around an `<img alt>`), by its text, value, aria-label, title and alt.
+- Commitment verbs in any form a button uses (emitir/emita, enviar/envía, anular, eliminar, generar, grabar, guardar, registrar, finalizar, firmar, pagar, aceptar/acepto, confirmar, submit, delete, pay...), not nouns or participles ("Consultar boletas emitidas" passes).
+- Action URLs (`?accion=anular`, `/boleta/EmitirBoleta.aspx`) on links, form actions and `goto`.
+- A "Sí", "OK", "Aceptar" or "Continuar" in a modal that talks about a final action, and any such confirmation in the two minutes after a blocked attempt.
+- Every form submit is blocked by default unless it is a search, filter, preview, next/back, close or download; Enter in a field and Space on a button are judged the same way, and so are checkboxes.
+- Downloads are logged by file name only; the file itself is never saved.
 
 ### Cua Driver as the hands (`--driver cua`)
 
@@ -73,7 +80,7 @@ With `--driver cua`, the same commands go through [Cua Driver](https://github.co
 - `view` reads the window's accessibility tree and writes it anonymized: `[104] TextField "¿Qué desea buscar?" = "computadores"`, `[33] Button "Iniciar Sesión"`, `[56] CheckBox "Publicado" checked`. Browser UI (address bar, tabs, menus) is left out unless the command carries `"chrome": true`; `"query": "buscar|monto"` narrows a large tree.
 - Refs are element numbers of the last read. Read again after the page changes.
 - `fill` types with `type_text`, `select` uses `set_value`, `click`/`check` press the element, `press {key}` sends a key. `goto`, `back`, `tab`, `wait`, `pass`, `mark` and `finish` work as with Playwright.
-- Same guards: password fields (secure text fields) are refused, and final-looking buttons are blocked without `"force": true`.
+- Same guards: password fields (secure text fields) are refused for `fill` and `select`, values with a line break are refused (they would be typed as Return), refs and text searches only reach elements of the last view, and the final-action rules above apply to the pressed element (every web button counts as a submit).
 - Needs `cua-driver` on the PATH (or `DADI_CUA_BIN` / `--cua-bin`) with Accessibility and Screen Recording granted. dadi starts the Cua daemon if it is not running and stops it at the end. It does not change your Claude Code settings.
 
 ## Options

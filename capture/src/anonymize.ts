@@ -5,7 +5,7 @@
 //   Then a leak check scans the output for any original; an entry that still leaks loses its bodies (or is dropped).
 import type { Har, HarEntry, HarCookie, NameValue, UiAction, RawSnapshot, Rect } from './har.ts';
 import { type Category, type KeyClass, SECRET, classifyKey, parseRut, rutDv, JWT_RE, EMAIL_RE, looksOpaque, looksVeryOpaque,
-  isAmountValue, namesInText, digitsOf } from './rules.ts';
+  isAmountValue, namesInText, digitsOf, isAccountKey } from './rules.ts';
 import { Registry, type Kind } from './registry.ts';
 import { formDecode, htmlDecode, htmlEncodeAttr, pctDecode } from './textcodec.ts';
 
@@ -40,6 +40,14 @@ export function classifyValue(cls: KeyClass | null, value: string): ValueCat | n
     default: return looksVeryOpaque(s) ? 'TOKEN' : null;
   }
 }
+
+// A JSON number whose source text would not survive JSON.parse + stringify (9007199254740993, 1.50).
+class RawNum { src: string; constructor(src: string) { this.src = src; } }
+const isScalar = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number' || v instanceof RawNum;
+const str = (v: unknown): string => v instanceof RawNum ? v.src : String(v);
+// A replaced number stays a number in the same notation.
+const asNumber = (orig: unknown, nv: string): unknown =>
+  (typeof orig === 'number' || orig instanceof RawNum) && /^-?\d+(\.\d+)?$/.test(nv) ? (Number.isSafeInteger(Number(nv)) && String(Number(nv)) === nv ? Number(nv) : new RawNum(nv)) : nv;
 
 interface Attrs { [k: string]: string }
 function parseAttrs(tag: string): Attrs {
@@ -94,6 +102,7 @@ export class Anonymizer {
   // Fields the page itself marks type=password (any name: TextBox2, pw, ctl00$Main$txt2): their values are passwords
   // wherever they travel (form posts, JSON, multipart), even if the name says nothing.
   private pwKeys = new Set<string>();
+  private preferBody = false;             // a dv field sits next to the RUT being read: digits without a dash are the body
   private ck(k: string, path?: string[], siblings?: string[], inList?: boolean): KeyClass | null {
     return k && this.pwKeys.has(k) ? 'PASSWORD' : classifyKey(k, path, siblings, inList);
   }
@@ -118,18 +127,19 @@ export class Anonymizer {
       const src = `${field ? `field \`${field.slice(0, 60).replace(/`/g, '')}\`` : 'field'} in ${loc.replace(/^entry /, '')}`;
       if (SECRET.has(cat)) { this.reg.secret(cat, value, src); this.text(value, 'text', loc); return value; }
       switch (cat) {
-        case 'RUT': { const r = parseRut(value); if (r) this.reg.rut(r.body, src); break; }
+        case 'RUT': { const r = parseRut(value, this.preferBody); if (r) this.reg.rut(r.body, src); break; }
         case 'EMAIL': this.reg.email(value.replace(/%40/i, '@'), src); break;
         case 'PHONE': this.reg.phone(value, src); break;
         case 'AMOUNT': this.reg.amount(value, src); break;
-        case 'NAME': this.reg.name(value, src); break;
+        case 'NAME': this.reg.name(value, src, false, !!field && !isAccountKey(field)); break;
         case 'ADDRESS': this.reg.address(value, src); break;
         case 'TYPED': this.reg.typed(value, src); break;
       }
       return value;
     }
     if (SECRET.has(cat)) return this.reg.placeholderFor(cat, value, loc);
-    if (cat === 'RUT') { const r = parseRut(value); if (r) return this.reg.rutValue(r.body, value, loc); }
+    if (cat === 'RUT') { const r = parseRut(value, this.preferBody); if (r) return this.reg.rutValue(r.body, value, loc); }
+    if (cat === 'AMOUNT') return this.reg.amountValue(value, loc);
     return this.reg.sweep(value, 'text', loc);
   }
 
@@ -178,7 +188,12 @@ export class Anonymizer {
       if (this.mode === 'collect') this.vocab(k);
       return { p, kraw, vraw, k, v, cat: classifyValue(this.ck(k), v) };
     });
-    const bodies = parts.filter(x => x.cat === 'RUT').map(x => parseRut(x.v!)!.body);
+    const hasDv = parts.some(x => x.cat === 'RUT_DV');
+    const bodies = parts.filter(x => x.cat === 'RUT').map(x => parseRut(x.v!, hasDv)!.body);
+    const prev = this.preferBody; this.preferBody = hasDv;
+    try { return this.paramsOut(parts, bodies, loc, sep); } finally { this.preferBody = prev; }
+  }
+  private paramsOut(parts: { p: string; kraw?: string; vraw?: string; k?: string; v?: string; cat?: ValueCat | null }[], bodies: string[], loc: string, sep: string): string {
     return parts.map(x => {
       if (!x.cat || x.k === undefined) return x.p;
       const nv = x.cat === 'RUT_DV' ? this.dv(x.v!, bodies, loc) : this.val(x.cat, x.v!, loc, x.k);
@@ -255,42 +270,53 @@ export class Anonymizer {
 
   json(text: string, loc: string, root: string[] = []): string {
     let obj: unknown;
-    try { obj = JSON.parse(text); } catch { return this.text(text, 'text', loc); }
+    // Numbers keep their exact source text (ids above 2^53, 1.50): re-serializing must not change what is not data.
+    try { obj = JSON.parse(text, ((_k: string, v: unknown, ctx?: { source?: string }) => typeof v === 'number' && ctx?.source !== undefined && String(v) !== ctx.source ? new RawNum(ctx.source) : v) as (k: string, v: unknown) => unknown); }
+    catch { return this.text(text, 'text', loc); }
     let changed = false;
     const walk = (node: unknown, path: string[], inList = false): unknown => {
       if (Array.isArray(node)) return node.map(x => walk(x, path, true));
-      if (!node || typeof node !== 'object') return node;
+      if (!node || typeof node !== 'object' || node instanceof RawNum) return node;
       const o = node as Record<string, unknown>, out: Record<string, unknown> = {};
       const cats = new Map<string, ValueCat | null>();
       const keys = Object.keys(o);
       if (this.mode === 'collect') for (const k of keys) this.vocab(k);
-      for (const [k, v] of Object.entries(o)) if (typeof v === 'string' || typeof v === 'number') cats.set(k, classifyValue(this.ck(k, path, keys, inList), String(v)));
-      const bodies = [...cats.entries()].filter(([, c]) => c === 'RUT').map(([k]) => parseRut(String(o[k]))!.body);
+      for (const [k, v] of Object.entries(o)) if (isScalar(v)) cats.set(k, classifyValue(this.ck(k, path, keys, inList), str(v)));
+      const hasDv = [...cats.values()].includes('RUT_DV');
+      const bodies = [...cats.entries()].filter(([, c]) => c === 'RUT').map(([k]) => parseRut(str(o[k]), hasDv)!.body);
+      const prev = this.preferBody; this.preferBody = hasDv;
+      try {
       for (const [k, v] of Object.entries(o)) {
-        if (Array.isArray(v) && v.some(x => typeof x === 'string' || typeof x === 'number')) {
+        if (Array.isArray(v) && v.some(isScalar)) {
           // ["Daniel"] under "nombres": each item is classified by its parent key.
           out[k] = v.map(x => {
-            if (typeof x !== 'string' && typeof x !== 'number') return walk(x, [...path, k]);
-            const c = classifyValue(this.ck(k, path, keys, inList), String(x));
+            if (!isScalar(x)) return walk(x, [...path, k]);
+            const c = classifyValue(this.ck(k, path, keys, inList), str(x));
             if (!c || c === 'RUT_DV') return x;
-            const nx = this.val(c, String(x), loc + ' json', [...path, k].join('.'));
-            if (nx !== String(x)) changed = true;
-            return typeof x === 'number' && /^-?\d+(\.\d+)?$/.test(nx) ? Number(nx) : nx;
+            const nx = this.val(c, str(x), loc + ' json', [...path, k].join('.'));
+            if (nx !== str(x)) changed = true; else return x;
+            return asNumber(x, nx);
           });
           continue;
         }
-        if (v && typeof v === 'object') { out[k] = walk(v, [...path, k]); continue; }
+        if (v && typeof v === 'object' && !(v instanceof RawNum)) { out[k] = walk(v, [...path, k]); continue; }
         const cat = cats.get(k);
         if (!cat) { out[k] = v; continue; }
-        const sv = String(v);
+        const sv = str(v);
         const nv = cat === 'RUT_DV' ? this.dv(sv, bodies, loc + ' json') : this.val(cat, sv, loc + ' json', [...path, k].join('.'));
-        if (nv !== sv) { changed = true; out[k] = typeof v === 'number' && /^-?\d+(\.\d+)?$/.test(nv) ? Number(nv) : nv; }
+        if (nv !== sv) { changed = true; out[k] = asNumber(v, nv); }
         else out[k] = v;
       }
+      } finally { this.preferBody = prev; }
       return out;
     };
     const res = walk(obj, root);
-    const outText = changed && this.mode === 'rewrite' ? JSON.stringify(res, null, /\n\s/.test(text) ? 2 : undefined) : text;
+    let outText = text;
+    if (changed && this.mode === 'rewrite') {
+      const raws: string[] = [];
+      outText = JSON.stringify(res, (_k, v) => v instanceof RawNum ? `\u0000RAW${raws.push(v.src) - 1}\u0000` : v, /\n\s/.test(text) ? 2 : undefined)
+        .replace(/"\\u0000RAW(\d+)\\u0000"/g, (_m, i: string) => raws[Number(i)]);
+    }
     return this.text(outText, 'text', loc);
   }
 
@@ -496,41 +522,57 @@ export class Anonymizer {
     this.mode = 'collect';
     this.prescan(input);
     for (const t of input.terms || []) this.term(t);
-    har.log.entries.forEach((e, i) => this.entry(e, i));
-    for (const p of har.log.pages || []) this.text(p.title, 'text', 'page title');
-    actions.forEach(a => this.action(a));
-    snapshots.forEach(s => this.snapshot(s));
+    // One item the anonymizer cannot handle costs that item, never the session: it is left out (and said so in the report).
+    const failed = new Set<number>(), failedActions = new Set<number>(), failedSnaps = new Set<number>();
+    const guard = (set: Set<number>, i: number, f: () => void) => { if (set.has(i)) return; try { f(); } catch { set.add(i); } };
+    har.log.entries.forEach((e, i) => guard(failed, i, () => this.entry(e, i)));
+    for (const p of har.log.pages || []) try { this.text(p.title, 'text', 'page title'); } catch { /* title left blank below */ }
+    actions.forEach((a, i) => guard(failedActions, i, () => this.action(a)));
+    snapshots.forEach((s, i) => guard(failedSnaps, i, () => this.snapshot(s)));
     this.reg.freeze();
     // Pass 2: rewrite.
     this.mode = 'rewrite';
-    let entries = har.log.entries.map((e, i) => this.entry(e, i));
-    const pages = (har.log.pages || []).map(p => ({ id: p.id, startedDateTime: p.startedDateTime, title: this.text(p.title || '', 'text', 'page title'), pageTimings: p.pageTimings || {} }));
-    let outActions = actions.map(a => this.action(a));
-    let outSnaps = snapshots.map(s => this.snapshot(s));
+    let entries = har.log.entries.map((e, i) => {
+      if (!failed.has(i)) try { return this.entry(e, i); } catch { failed.add(i); }
+      this.dropped.push({ entry: i, url: '(dropped)', reason: 'anonymizer error on this request' });
+      return null;
+    }).filter((e): e is HarEntry => e !== null);
+    const pages = (har.log.pages || []).map(p => {
+      let title = ''; try { title = this.text(p.title || '', 'text', 'page title'); } catch { /* blank */ }
+      return { id: p.id, startedDateTime: p.startedDateTime, title, pageTimings: p.pageTimings || {} };
+    });
+    let outActions = actions.map((a, i) => {
+      if (!failedActions.has(i)) try { return this.action(a); } catch { /* reduced below */ }
+      return { kind: a.kind, t: a.t, pass: a.pass, i: a.i } as UiAction;
+    });
+    let outSnaps = snapshots.map((s, i) => {
+      if (!failedSnaps.has(i)) try { return this.snapshot(s); } catch { /* reduced below */ }
+      return { ...s, html: undefined, png: undefined, url: '(redacted)', title: '(redacted)', texts: [], inputs: [] } as unknown as ReturnType<typeof this.snapshot>;
+    });
     const task = input.task !== undefined ? this.text(input.task, 'text', 'task') : undefined;
 
     // Leak check: nothing original may survive. Quarantine whatever does.
     const findings: LeakFinding[] = [];
     entries = entries.map((e, i) => {
-      let cats = this.reg.leaks(entryText(e));
+      let cats = entryLeaks(this.reg, e);
       if (!cats.length) return e;
       const stripped: HarEntry = { ...e,
         request: { ...e.request, postData: e.request.postData ? { mimeType: e.request.postData.mimeType, text: '', comment: 'dropped: residual sensitive data' } : undefined },
         response: { ...e.response, content: { size: e.response.content.size, mimeType: e.response.content.mimeType, comment: 'dropped: residual sensitive data' } } };
-      const after = this.reg.leaks(entryText(stripped));
+      const after = entryLeaks(this.reg, stripped);
       findings.push({ where: `entry ${i}`, categories: cats, action: after.length ? 'entry dropped' : 'bodies dropped' });
       this.dropped.push({ entry: i, url: after.length ? '(dropped)' : e.request.url, reason: 'leak check: residual sensitive data' });
       cats = after;
       return cats.length ? null : stripped;
     }).filter((e): e is HarEntry => e !== null);
     outActions = outActions.map((a, i) => {
-      const cats = this.reg.leaks(JSON.stringify([a.page, a.el, a.value, a.intent, a.message, a.filename]));
+      const cats = [...new Set([...this.reg.leaks(a.page || '', 'url'), ...this.reg.leaks(JSON.stringify([a.el, a.value, a.intent, a.message, a.filename]))])];
       if (!cats.length) return a;
       findings.push({ where: `action ${i}`, categories: cats, action: 'action reduced to kind and time' });
       return { kind: a.kind, t: a.t, pass: a.pass, i: a.i };
     });
     outSnaps = outSnaps.map(s => {
-      const cats = this.reg.leaks(`${s.html || ''}\n${s.url}\n${s.title}`);
+      const cats = [...new Set([...this.reg.leaks(s.url, 'url'), ...this.reg.leaks(`${s.html || ''}\n${s.title}`)])];
       if (!cats.length) return s;
       findings.push({ where: `snapshot ${s.i}`, categories: cats, action: 'html dropped, url and title blanked' });
       return { ...s, html: undefined, url: '(redacted)', title: '(redacted)' };
@@ -580,10 +622,14 @@ export class Anonymizer {
 }
 
 // Only the fields the anonymizer rewrites (timings and dates are not data and must not trip the leak check).
-function entryText(e: HarEntry): string {
+// URLs are checked as URLs: a person's word that is also a route segment of the site stays there.
+function entryLeaks(reg: Registry, e: HarEntry): Category[] {
   const r = e.request, s = e.response;
-  return [r.url, ...r.headers.map(h => h.value), r.postData?.text ?? '', ...(r.postData?.params || []).map(p => `${p.name}=${p.value ?? ''} ${p.fileName ?? ''}`),
-    ...s.headers.map(h => h.value), s.content.text ?? '', s.redirectURL ?? '', s.statusText ?? '', s._failureText ?? ''].join('\n');
+  const isUrl = (h: NameValue) => URL_HEADERS.has(h.name.toLowerCase());
+  const urls = [r.url, ...r.headers.filter(isUrl).map(h => h.value), ...s.headers.filter(isUrl).map(h => h.value), s.redirectURL ?? ''].join('\n');
+  const text = [...r.headers.filter(h => !isUrl(h)).map(h => h.value), r.postData?.text ?? '', ...(r.postData?.params || []).map(p => `${p.name}=${p.value ?? ''} ${p.fileName ?? ''}`),
+    ...s.headers.filter(h => !isUrl(h)).map(h => h.value), s.content.text ?? '', s.statusText ?? '', s._failureText ?? ''].join('\n');
+  return [...new Set([...reg.leaks(urls, 'url'), ...reg.leaks(text)])];
 }
 
 function paramsFrom(text: string, mime: string): { name: string; value: string }[] | undefined {

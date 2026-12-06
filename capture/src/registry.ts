@@ -8,7 +8,7 @@ import {
 import { encodings, canon, escapeRe, caseLike, mapDigits } from './textcodec.ts';
 
 // `src` says where a value was learned (a field name or a detector, never the value), for the report.
-interface Entry { cat: Category; key: string; original: string; n: number; placeholder: string; fake?: string; src: string; hits: number; pinned?: boolean }
+interface Entry { cat: Category; key: string; original: string; n: number; placeholder: string; fake?: string; src: string; hits: number; pinned?: boolean; strong?: boolean; vocab?: boolean }
 type RutFmt = 'dotted-dash' | 'dash' | 'nodash' | 'body' | 'dotted-body';
 interface TextVariant { e: Entry; fmt?: RutFmt }
 
@@ -17,6 +17,14 @@ const B_BEFORE = '(?:(?<![\\p{L}\\p{N}])(?<!\\d[.,])|(?<=%[0-9A-Fa-f]{2})|(?<=\\
 const B_AFTER = '(?:(?![\\p{L}\\p{N}])(?![.,]\\d)|(?=%[0-9A-Fa-f]{2}))';
 const S_BEFORE = '(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\\\u[0-9a-fA-F]{4}))';
 const S_AFTER = '(?:(?![A-Za-z0-9])|(?=%[0-9A-Fa-f]{2}))';
+
+// The integer part of an amount: "$ 1.234.567,50" -> 1234567, "150000.5" -> 150000, "1.234" (thousands) -> 1234.
+function amountInt(v: string): string {
+  const t = v.trim().replace(/^\$\s?/, '').replace(/^-/, '');
+  if (/^\d+\.\d{1,2}$/.test(t)) return t.split('.')[0];                    // dot decimal (JSON numbers)
+  return t.split(',')[0];
+}
+const amountDigits = (v: string): string => digitsOf(amountInt(v)).replace(/^0+/, '');
 
 // Chilean national number without the 56 country code: 8 digits (older fixed lines), 9 (today) or 10 (area code + 8).
 function nationalPhone(v: string): string | null {
@@ -41,6 +49,7 @@ export class Registry {
   private secretVariants = new Map<string, Entry>();
   private longSecrets: Entry[] = [];
   private textRe: RegExp | null = null;
+  private amountDecRe: RegExp | null = null;   // known amounts followed by decimals (150000.5, 150.000,50)
   private textVariants = new Map<string, TextVariant>();
   readonly dropped: string[] = [];          // sources of name tokens dropped as site vocabulary
   readonly occurrences = new Map<Category, number>();
@@ -52,7 +61,9 @@ export class Registry {
 
   // ---------------- registration (pass 1) ----------------
   private add(cat: Category, key: string, original: string, src = 'detector'): Entry {
-    const id = `${cat}|${key}`;
+    // A secret is one value wherever it travels (JSON "token", an access_token cookie, Authorization: Bearer):
+    // one entry and one placeholder per value, whatever field it was first seen in.
+    const id = SECRET.has(cat) ? `SECRET|${key}` : `${cat}|${key}`;
     let e = this.entries.get(id);
     if (!e) {
       const n = (this.counters.get(cat) || 0) + 1; this.counters.set(cat, n);
@@ -66,7 +77,7 @@ export class Registry {
     if (this.frozen || !word || word.length < 3 || word.length > 60 || this.vocab.size > 100_000) return;
     this.vocab.add(canon(word));
   }
-  find(cat: Category, key: string): Entry | undefined { return this.entries.get(`${cat}|${key}`); }
+  find(cat: Category, key: string): Entry | undefined { return this.entries.get(SECRET.has(cat) ? `SECRET|${key}` : `${cat}|${key}`); }
 
   secret(cat: Category, value: string, src?: string): Entry { return this.add(cat, value, value, src); }
   rut(body: string, src?: string): Entry { const b = body.replace(/^0+/, ''); this.originals.rut.add(b); return this.add('RUT', b, b, src); }
@@ -77,11 +88,20 @@ export class Registry {
     this.originals.phone.add(d); return this.add('PHONE', d, d, src);
   }
   amount(v: string, src?: string): Entry | null {
-    const d = digitsOf(v.split(',')[0]).replace(/^0+/, '');
+    const d = amountDigits(v);
     if (d.length < 4) return null;
-    this.originals.amount.add(d); return this.add('AMOUNT', d, d, src);
+    this.originals.amount.add(d);
+    const e = this.add('AMOUNT', d, d, src);
+    if (src?.startsWith('field')) e.strong = true;
+    return e;
   }
-  name(v: string, src?: string, pinned = false): void {
+  // A value from a known amount field: its fake, in the same shape (works for 4-digit amounts and decimals too).
+  amountValue(v: string, loc: string): string {
+    const e = this.amount(v); if (!e) return v; if (!e.fake) this.assign(e);
+    const int = amountInt(v); if (!int) return v;
+    this.count('AMOUNT', loc, e); return v.replace(int, mapDigits(int, e.fake!));
+  }
+  name(v: string, src?: string, pinned = false, strong = false): void {
     if (pinned) {
       // The person listed it: the whole term, and every word of it but particles (de, la, del...), with no other filter.
       const whole = v.trim().replace(/\s+/g, ' ');
@@ -90,7 +110,7 @@ export class Registry {
         if (t.length >= 2 && !PARTICLES.has(deaccent(t).toLowerCase())) this.add('NAME', canon(t), t, src).pinned = true;
       return;
     }
-    for (const t of nameTokens(v)) this.add('NAME', canon(t), t, src);
+    for (const t of nameTokens(v)) { const e = this.add('NAME', canon(t), t, src); if (strong) e.strong = true; }
   }
   address(v: string, src?: string): void { const k = canon(v); if (k.length >= 5) this.add('ADDRESS', k, v.trim(), src); }
   typed(v: string, src?: string): void { const k = canon(v); if (k.length >= 3) this.add('TYPED', k, v.trim(), src); }
@@ -138,7 +158,9 @@ export class Registry {
     let n = 0;
     for (const [id, e] of [...this.entries]) {
       if (e.cat !== 'NAME') continue;
-      if (!e.pinned && this.vocab.has(e.key)) { this.entries.delete(id); this.dropped.push(e.src); continue; }
+      // Only names guessed from free text yield to site vocabulary; a value from a person field (apellidos: "Campos") stays hidden.
+      // A strong name that is also a site word stays hidden in bodies and text, but URLs keep the site word (/api/campos/lista).
+      if (!e.pinned && this.vocab.has(e.key)) { if (!e.strong) { this.entries.delete(id); this.dropped.push(e.src); continue; } e.vocab = true; }
       e.n = ++n;
     }
     this.counters.set('NAME', n);
@@ -150,6 +172,7 @@ export class Registry {
   private compile(): void {
     const secretAlts: string[] = []; this.secretVariants.clear(); this.longSecrets = [];
     const textAlts = new Set<string>(); this.textVariants.clear();
+    const amountAlts = new Set<string>();
     const addText = (raw: string, v: TextVariant, encode: boolean) => {
       const forms = encode ? encodings(raw) : [raw];
       for (const f of forms) {
@@ -178,9 +201,11 @@ export class Registry {
         }
         case 'AMOUNT': {
           const d = e.original;
-          // Bare digits only from 5 digits up: 4-digit numbers are years, timeouts and codes far more often than amounts.
-          if (d.length >= 5) addText(d, { e }, false);
-          addText(dotted(d), { e }, false); addText(dotted(d).replace(/\./g, ','), { e }, false);
+          // Bare digits only from 5 digits up (4-digit numbers are years, timeouts and codes far more often than amounts),
+          // unless the amount came from a field that says it is one (montoBruto=5000).
+          const forms = [dotted(d), dotted(d).replace(/\./g, ',')];
+          if (d.length >= 5 || e.strong) forms.push(d);
+          for (const f of forms) { addText(f, { e }, false); amountAlts.add(f); }
           break;
         }
         case 'PHONE': addText(e.original, { e }, false); addText('56' + e.original, { e }, false); break;
@@ -198,6 +223,8 @@ export class Registry {
       .map(x => { const r = escapeRe(x); return flexSpace ? r.replace(/ +/g, '(?:\\s|&nbsp;|&#160;|\\+|%20)+') : r; }).join('|');
     this.secretRe = secretAlts.length ? new RegExp(`${S_BEFORE}(?:${alt(secretAlts, false)})${S_AFTER}`, 'g') : null;
     this.textRe = textAlts.size ? new RegExp(`${B_BEFORE}(?:${alt([...textAlts], true)})${B_AFTER}`, 'giu') : null;
+    // The same amounts with a decimal part (1 or 2 digits): the integer part is replaced, the decimals stay.
+    this.amountDecRe = amountAlts.size ? new RegExp(`${B_BEFORE}(?:${alt([...amountAlts], false)})(?=[.,]\\d{1,2}(?![\\p{N}]))`, 'gu') : null;
   }
 
   // ---------------- rendering ----------------
@@ -260,7 +287,11 @@ export class Registry {
     for (const e of this.longSecrets) if (t.includes(e.original)) { t = t.split(e.original).join(e.placeholder); this.count(e.cat, loc, e); }
     if (this.textRe) t = t.replace(this.textRe, m => {
       const v = this.textVariants.get(canon(m)) ?? this.textVariants.get(canon(m, true));
-      if (!v) return m; this.count(v.e.cat, loc, v.e); return this.renderText(v, m);
+      if (!v || (kind === 'url' && v.e.vocab)) return m; this.count(v.e.cat, loc, v.e); return this.renderText(v, m);
+    });
+    if (this.amountDecRe) t = t.replace(this.amountDecRe, m => {
+      const v = this.textVariants.get(canon(m)); if (!v || v.e.cat !== 'AMOUNT') return m;
+      this.count('AMOUNT', loc, v.e); return this.renderText(v, m);
     });
     t = t.replace(JWT_RE, m => this.placeholderFor('TOKEN', m, loc));
     t = t.replace(RUT_RE, (m, body: string, dv: string) => {
@@ -317,7 +348,7 @@ export class Registry {
   sensitive(text: string): boolean {
     if (!text) return false;
     const hit = (re: RegExp | null) => { if (!re) return false; re.lastIndex = 0; const r = re.test(text); re.lastIndex = 0; return r; };
-    if (hit(this.secretRe) || hit(this.textRe)) return true;
+    if (hit(this.secretRe) || hit(this.textRe) || hit(this.amountDecRe)) return true;
     for (const e of this.longSecrets) if (text.includes(e.original)) return true;
     if (new RegExp(JWT_RE.source).test(text)) return true;
     for (const m of text.matchAll(RUT_RE)) { const b = m[1].replace(/\./g, '').replace(/^0+/, ''); if (rutDv(b) === m[2].toUpperCase() && !this.fakes.rut.has(b)) return true; }
@@ -328,7 +359,7 @@ export class Registry {
   }
 
   // Leak check: does any ORIGINAL value survive in the output? (placeholders and fakes do not count)
-  leaks(text: string): Category[] {
+  leaks(text: string, kind: Kind = 'text'): Category[] {
     const found = new Set<Category>();
     if (!text) return [];
     const scan = (re: RegExp | null, resolve: (m: string) => Category | null) => {
@@ -337,13 +368,14 @@ export class Registry {
     };
     scan(this.secretRe, m => this.secretVariants.get(m)?.cat ?? null);
     scan(this.textRe, m => {
-      const v = this.textVariants.get(canon(m)) ?? this.textVariants.get(canon(m, true)); if (!v) return null;
+      const v = this.textVariants.get(canon(m)) ?? this.textVariants.get(canon(m, true)); if (!v || (kind === 'url' && v.e.vocab)) return null;
       // A fake RUT or amount can coincide with a body/amount variant of an original only by chance: ignore fakes.
       const d = digitsOf(m);
       if (v.e.cat === 'RUT' && this.fakes.rut.has(d.length > 8 ? d.slice(0, -1) : d)) return null;
       if (v.e.cat === 'AMOUNT' && this.fakes.amount.has(d)) return null;
       return v.e.cat;
     });
+    scan(this.amountDecRe, m => { const v = this.textVariants.get(canon(m)); return v && v.e.cat === 'AMOUNT' && !this.fakes.amount.has(digitsOf(m)) ? 'AMOUNT' : null; });
     for (const e of this.longSecrets) { const mid = e.original.slice(Math.floor(e.original.length / 2), Math.floor(e.original.length / 2) + 64); if (text.includes(mid)) found.add(e.cat); }
     if (new RegExp(JWT_RE.source).test(text)) found.add('TOKEN');
     for (const m of text.matchAll(RUT_RE)) { const b = m[1].replace(/\./g, '').replace(/^0+/, ''); if (rutDv(b) === m[2].toUpperCase() && !this.fakes.rut.has(b)) found.add('RUT'); }
