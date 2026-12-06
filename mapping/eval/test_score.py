@@ -3,6 +3,7 @@ import io
 import json
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from mapping.eval import score
 from mapping.eval.score import digest, request_ids, score_capture, validate_gold
@@ -244,9 +245,9 @@ class ScoreTests(unittest.TestCase):
                     ))
 
     def test_all_nine_bundled_gold_files_validate_against_hars(self):
-        holdout = {"diario_oficial_no_edition", "sii_uf", "hard_negatives"}
+        holdout = {"pensiones_filters", "sii_uf", "hard_negatives"}
         dev = {"admissions_workday", "operator_workday", "portal_php", "cmf",
-               "pensiones_filters", "diario_oficial_with_edition"}
+               "diario_oficial_with_edition", "diario_oficial_no_edition"}
         files = list((score.HERE / "gold").glob("*.json"))
         self.assertEqual({path.stem for path in files}, dev | holdout)
         for path in files:
@@ -257,6 +258,40 @@ class ScoreTests(unittest.TestCase):
                 self.assertIn("portal", gold)
                 self.assertIn("workflow_steps", gold)
                 self.assertIn("hard_negatives", gold)
+
+    def test_bundled_splits_are_disjoint_and_duplicate_pairs_agree_across_captures(self):
+        portals = {split: set() for split in score.SPLITS}
+        hosts = {split: set() for split in score.SPLITS}
+        pairs = {split: set() for split in score.SPLITS}
+        occurrences = {}
+        for path in sorted((score.HERE / "gold").glob("*.json")):
+            gold = score.read_json(path)
+            split = gold["split"]
+            portals[split].add(gold["portal"])
+            entries = score.read_json(score.ROOT / gold["har"])["log"]["entries"]
+            for index, (row, request_id) in enumerate(zip(entries, request_ids(entries))):
+                url = row["request"]["url"]
+                hosts[split].add(urlsplit(url).hostname)
+                response = row["response"]
+                content = response["content"]
+                identity = request_id.rsplit(" #", 1)[0]
+                pair = (identity, response["status"], digest((content.get("encoding"), content.get("text"))))
+                pairs[split].add(pair)
+
+                label = ("unlabeled", None)
+                for field in ("actions", "workflow_steps", "hard_negatives", "uncertain"):
+                    if request_id in gold.get(field, {}):
+                        value = gold[field][request_id]
+                        label = (field, value.get("kind", value.get("verb")) if field != "uncertain" else None)
+                        break
+                occurrences.setdefault(pair, []).append((path.stem, index, url, label))
+
+        for name, values in (("portals", portals), ("hosts", hosts), ("pairs", pairs)):
+            with self.subTest(shared=name):
+                self.assertEqual(values["dev"] & values["holdout"], set())
+        for records in occurrences.values():
+            if len({capture for capture, _, _, _ in records}) > 1:
+                self.assertEqual(len({record[-1] for record in records}), 1, records)
 
 
 if __name__ == "__main__":

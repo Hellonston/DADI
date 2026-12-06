@@ -334,7 +334,7 @@ for (const c of CASES) {
     }
     if (c.name === "selection-trigger" && f === "decisions_per_request.json") {
       for (const rows of [a, b]) {
-        assert.deepEqual([0, 20, 40, 60].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
+        assert.deepEqual([0, 14, 28, 42].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
           [["form_page", "read", false], ["business_read", "read", true],
             ["form_page", "read", false], ["business_read", "read", true]]);
       }
@@ -342,9 +342,9 @@ for (const c of CASES) {
     if (c.name === "selection-trigger" && f === "handoff.json") {
       for (const handoff of [a, b]) {
         const requests = handoff.actions.flatMap((action: any) => action.requests).filter((r: any) => r.har_index != null);
-        assert.deepEqual(requests.filter((r: any) => [20, 60].includes(r.har_index))
+        assert.deepEqual(requests.filter((r: any) => [14, 42].includes(r.har_index))
           .map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
-          [[20, 6, "submit_control", "Buscar"], [60, 14, "submit_control", "Buscar"]]);
+          [[14, 6, "submit_control", "Buscar"], [42, 14, "submit_control", "Buscar"]]);
       }
     }
     if (c.name === "generalist-results" && f === "decisions_per_request.json") {
