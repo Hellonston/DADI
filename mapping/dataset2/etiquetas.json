@@ -1,0 +1,673 @@
+{
+ "total": 79,
+ "criticas": 22,
+ "acciones_de_negocio": [
+  "actualizar datos de paciente",
+  "agendar hora",
+  "buscar horas disponibles",
+  "buscar paciente",
+  "cancelar hora",
+  "cerrar sesión",
+  "emitir boleta",
+  "exportar agenda del día",
+  "imprimir boleta",
+  "iniciar sesión",
+  "reagendar hora",
+  "registrar paciente nuevo",
+  "validar previsión",
+  "ver ficha de paciente",
+  "ver reservas de paciente"
+ ],
+ "etiquetas": [
+  {
+   "index": 0,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/login.xhtml",
+   "critical": true,
+   "role": "form_page",
+   "business_action": "iniciar sesión",
+   "note": "Entrega ViewState / cookie de sesión"
+  },
+  {
+   "index": 1,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 2,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 3,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 4,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/components.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 5,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/fa/fontawesome-webfont.woff2.xhtml?ln=primefaces&v=4.7.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 6,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/resources/img/logo_cm.png",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 7,
+   "method": "GET",
+   "url": "https://static.hotjar.com/c/hotjar-31337.js?sv=6",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 8,
+   "method": "GET",
+   "url": "https://browser.sentry-cdn.com/7.99.0/bundle.min.js",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 9,
+   "method": "POST",
+   "url": "https://in.hotjar.com/api/v2/client/sites/31337/visit-data?sv=6",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 10,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/j_security_check",
+   "critical": true,
+   "role": "auth",
+   "business_action": "iniciar sesión"
+  },
+  {
+   "index": 11,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/inicio.xhtml",
+   "critical": false,
+   "role": "form_page",
+   "business_action": null,
+   "note": "Portada"
+  },
+  {
+   "index": 12,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 13,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 14,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 15,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/rest/menu?perfil=ADMISION",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Menú"
+  },
+  {
+   "index": 16,
+   "method": "POST",
+   "url": "https://o4504.ingest.sentry.io/api/450/envelope/?sentry_key=abc123&sentry_version=7",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 17,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/buscar.xhtml",
+   "critical": true,
+   "role": "form_page",
+   "business_action": "buscar paciente",
+   "note": "Entrega ViewState"
+  },
+  {
+   "index": 18,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 19,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 20,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 21,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/buscar.xhtml",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Autocompletar mientras escribe"
+  },
+  {
+   "index": 22,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/buscar.xhtml",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Autocompletar mientras escribe"
+  },
+  {
+   "index": 23,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/buscar.xhtml",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "buscar paciente"
+  },
+  {
+   "index": 24,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/ficha.xhtml?idPaciente=208114",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "ver ficha de paciente"
+  },
+  {
+   "index": 25,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 26,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 27,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 28,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/ficha.xhtml?idPaciente=208114",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 29,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/ficha.xhtml?idPaciente=208114",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": "actualizar datos de paciente",
+   "note": "Solo abre el diálogo"
+  },
+  {
+   "index": 30,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/ficha.xhtml?idPaciente=208114",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "actualizar datos de paciente"
+  },
+  {
+   "index": 31,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/ficha.xhtml?idPaciente=208114",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 32,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/previsional/api/v1/beneficiarios/158234417?fecha=2026-12-07",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "validar previsión"
+  },
+  {
+   "index": 33,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": true,
+   "role": "form_page",
+   "business_action": "agendar hora",
+   "note": "Entrega ViewState"
+  },
+  {
+   "index": 34,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 35,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 36,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 37,
+   "method": "POST",
+   "url": "https://in.hotjar.com/api/v2/client/sites/31337/visit-data?sv=6",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 38,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Combo dependiente"
+  },
+  {
+   "index": 39,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "buscar horas disponibles"
+  },
+  {
+   "index": 40,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Paginación de la tabla"
+  },
+  {
+   "index": 41,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": "agendar hora",
+   "note": "Selección de fila, sin guardar"
+  },
+  {
+   "index": 42,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 43,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "agendar hora"
+  },
+  {
+   "index": 44,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservar.xhtml",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 45,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "ver reservas de paciente"
+  },
+  {
+   "index": 46,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 47,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 48,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 49,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": "reagendar hora",
+   "note": "Abre diálogo"
+  },
+  {
+   "index": 50,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "reagendar hora"
+  },
+  {
+   "index": 51,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": "cancelar hora",
+   "note": "Abre confirmación"
+  },
+  {
+   "index": 52,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "cancelar hora"
+  },
+  {
+   "index": 53,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 54,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/agenda/reservas.xhtml?idPaciente=199002",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 55,
+   "method": "POST",
+   "url": "https://o4504.ingest.sentry.io/api/450/envelope/?sentry_key=abc123&sentry_version=7",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 56,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/boleta.php?accion=nueva&reserva=RSV-5531907",
+   "critical": true,
+   "role": "form_page",
+   "business_action": "emitir boleta",
+   "note": "Entrega el token csrf"
+  },
+  {
+   "index": 57,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/css/caja.css",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 58,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/js/funciones.js",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 59,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/img/timbre.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 60,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/ajax/medios_pago.php",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Llena combo"
+  },
+  {
+   "index": 61,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/boleta.php",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "emitir boleta"
+  },
+  {
+   "index": 62,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/boleta.php?accion=ver&folio=3301877&ok=1",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "emitir boleta",
+   "note": "Confirma el folio"
+  },
+  {
+   "index": 63,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/imprimir.php?folio=3301877",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "imprimir boleta"
+  },
+  {
+   "index": 64,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/caja/ajax/sesion_viva.php?t=1",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 65,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/nuevo.xhtml",
+   "critical": true,
+   "role": "form_page",
+   "business_action": "registrar paciente nuevo",
+   "note": "Entrega ViewState"
+  },
+  {
+   "index": 66,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 67,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 68,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 69,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/nuevo.xhtml",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Combo región/comuna"
+  },
+  {
+   "index": 70,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/previsional/api/v1/beneficiarios/212334558?fecha=2026-12-07",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "validar previsión"
+  },
+  {
+   "index": 71,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/nuevo.xhtml",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "registrar paciente nuevo"
+  },
+  {
+   "index": 72,
+   "method": "POST",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/pacientes/nuevo.xhtml",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 73,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/rest/reportes/agenda-dia?fecha=2026-12-07&sucursal=PROV&formato=csv",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "exportar agenda del día"
+  },
+  {
+   "index": 74,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/logout.xhtml",
+   "critical": true,
+   "role": "auth",
+   "business_action": "cerrar sesión"
+  },
+  {
+   "index": 75,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/login.xhtml?bye=1",
+   "critical": false,
+   "role": "form_page",
+   "business_action": null
+  },
+  {
+   "index": 76,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/theme.css.xhtml?ln=primefaces-saga&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 77,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/jquery/jquery.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 78,
+   "method": "GET",
+   "url": "https://sistemas.centromedico-ejemplo.cl/agenda/javax.faces.resource/core.js.xhtml?ln=primefaces&v=8.0",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  }
+ ]
+}

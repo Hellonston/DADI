@@ -1,0 +1,1087 @@
+{
+ "total": 131,
+ "criticas": 26,
+ "acciones_de_negocio": [
+  "adjuntar documento",
+  "agregar ítem a la guía",
+  "anular guía",
+  "buscar cliente por RUT",
+  "buscar guía",
+  "buscar orden de transporte",
+  "cambiar estado de guía",
+  "cerrar sesión",
+  "consultar tarifa",
+  "crear guía de despacho",
+  "editar ítem de la guía",
+  "eliminar ítem de la guía",
+  "exportar reporte de guías",
+  "imprimir guía",
+  "iniciar sesión",
+  "ver detalle de guía",
+  "ver detalle de orden de transporte"
+ ],
+ "etiquetas": [
+  {
+   "index": 0,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Login.aspx",
+   "critical": true,
+   "role": "auth",
+   "business_action": "iniciar sesión",
+   "note": "Entrega el __VIEWSTATE que necesita el POST de login"
+  },
+  {
+   "index": 1,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 2,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA000E05D0&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 3,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlEEA33D4E&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 4,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 5,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=dwY9oWetJoJoVpgL6Zq8O1EEDFCFC&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 6,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Scripts/jquery-1.7.2.min.js",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 7,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/fondo_menu.jpg",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 8,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/favicon.ico",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 9,
+   "method": "GET",
+   "url": "https://www.googletagmanager.com/gtag/js?id=G-7QX1EXAMPLE",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 10,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/Login.aspx&dt=Login",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 11,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Login.aspx",
+   "critical": true,
+   "role": "auth",
+   "business_action": "iniciar sesión"
+  },
+  {
+   "index": 12,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Inicio.aspx",
+   "critical": false,
+   "role": "navigation",
+   "business_action": null,
+   "note": "Portada después del login"
+  },
+  {
+   "index": 13,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 14,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA8A023907&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 15,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlE31F0B44&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 16,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 17,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/banner_seguridad_vial.png",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 18,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/Inicio.aspx&dt=Inicio",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 19,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Handlers/Avisos.ashx?sucursal=STGO",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Avisos internos del portal"
+  },
+  {
+   "index": 20,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Inicio.aspx",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 21,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/OT/BuscarOT.aspx",
+   "critical": true,
+   "role": "navigation",
+   "business_action": "buscar orden de transporte",
+   "note": "Formulario de búsqueda; entrega __VIEWSTATE"
+  },
+  {
+   "index": 22,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 23,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA5A9B82C5&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 24,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlB01AEDFC&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 25,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 26,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/OT/BuscarOT.aspx&dt=Buscar OT",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 27,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/OT/BuscarOT.aspx",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Postback de combo en cascada"
+  },
+  {
+   "index": 28,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/OT/BuscarOT.aspx",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "buscar orden de transporte"
+  },
+  {
+   "index": 29,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 30,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA7F3491B9&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 31,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl4E9FE834&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 32,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 33,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/OT/DetalleOT.aspx?id=118734",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "ver detalle de orden de transporte"
+  },
+  {
+   "index": 34,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 35,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA30E95EC9&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 36,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlF0248F25&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 37,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 38,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/KeepAlive.ashx?_=1796641388863",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 39,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "navigation",
+   "business_action": "crear guía de despacho",
+   "note": "Formulario; entrega __VIEWSTATE inicial"
+  },
+  {
+   "index": 40,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 41,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA05171C9E&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 42,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl8B2F9CC1&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 43,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 44,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/iconos/calendario.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 45,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Scripts/calendar_es.js",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 46,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734&dt=Nueva Guia",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 47,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Servicios/Clientes.asmx/BuscarPorRut",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "buscar cliente por RUT"
+  },
+  {
+   "index": 48,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Combo en cascada región/comuna"
+  },
+  {
+   "index": 49,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": null,
+   "note": "Combo en cascada región/comuna"
+  },
+  {
+   "index": 50,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Handlers/Tarifas.ashx?origen=13101&destino=2101&peso=3250",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "consultar tarifa",
+   "note": "Se usa para el valor de la guía"
+  },
+  {
+   "index": 51,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 52,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "agregar ítem a la guía"
+  },
+  {
+   "index": 53,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 54,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA88DCA2A9&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 55,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl60F823F6&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 56,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 57,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "agregar ítem a la guía"
+  },
+  {
+   "index": 58,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 59,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZAC3827E7F&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 60,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl45B48B27&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 61,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 62,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "agregar ítem a la guía"
+  },
+  {
+   "index": 63,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 64,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZAA5DD551E&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 65,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlF304C093&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 66,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 67,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/KeepAlive.ashx?_=1796641516795",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 68,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "ui_support",
+   "business_action": "editar ítem de la guía",
+   "note": "Pone la fila en modo edición; sin él no se puede actualizar"
+  },
+  {
+   "index": 69,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "editar ítem de la guía"
+  },
+  {
+   "index": 70,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 71,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA521F3C3D&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 72,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl5F1C693F&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 73,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 74,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "eliminar ítem de la guía"
+  },
+  {
+   "index": 75,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 76,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "adjuntar documento"
+  },
+  {
+   "index": 77,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 78,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA6A4ABEDF&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 79,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl5DDB3678&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 80,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 81,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/NuevaGuia.aspx?ot=118734",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "crear guía de despacho"
+  },
+  {
+   "index": 82,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884512&msg=creada",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "ver detalle de guía",
+   "note": "Confirma el folio creado"
+  },
+  {
+   "index": 83,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 84,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA072F0851&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 85,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlEA07292D&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 86,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 87,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/sello_emitida.png",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 88,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884512&msg=creada&dt=Detalle Guia",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 89,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Reportes/GuiaPDF.ashx?folio=884512",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "imprimir guía"
+  },
+  {
+   "index": 90,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884512&msg=creada",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "cambiar estado de guía"
+  },
+  {
+   "index": 91,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 92,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA4B810A60&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 93,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl67797C3E&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 94,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 95,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/KeepAlive.ashx?_=1796641662905",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 96,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884512&msg=creada",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 97,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/BuscarGuia.aspx",
+   "critical": true,
+   "role": "navigation",
+   "business_action": "buscar guía",
+   "note": "Entrega __VIEWSTATE"
+  },
+  {
+   "index": 98,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 99,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA9E43D170&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 100,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl9151111B&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 101,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 102,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/Guias/BuscarGuia.aspx&dt=Buscar Guia",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 103,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/BuscarGuia.aspx",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "buscar guía"
+  },
+  {
+   "index": 104,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884377",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "ver detalle de guía"
+  },
+  {
+   "index": 105,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 106,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA17ED90D2&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 107,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvlDF2861A5&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 108,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 109,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884377",
+   "critical": false,
+   "role": "ui_support",
+   "business_action": "anular guía",
+   "note": "Solo abre el modal"
+  },
+  {
+   "index": 110,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Guias/DetalleGuia.aspx?folio=884377",
+   "critical": true,
+   "role": "business_write",
+   "business_action": "anular guía"
+  },
+  {
+   "index": 111,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 112,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA3C65F292&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 113,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl8AA707B7&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 114,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 115,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/KeepAlive.ashx?_=1796641807509",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 116,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Reportes/ReporteGuias.aspx",
+   "critical": true,
+   "role": "navigation",
+   "business_action": "exportar reporte de guías",
+   "note": "Entrega __VIEWSTATE"
+  },
+  {
+   "index": 117,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 118,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZAB9C67F0A&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 119,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl861CD6B5&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 120,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 121,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Scripts/calendar_es.js",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 122,
+   "method": "POST",
+   "url": "https://region1.google-analytics.com/g/collect?v=2&tid=G-7QX1EXAMPLE&en=page_view&dl=https://intranet.transportes-ejemplo.cl/SGT/Reportes/ReporteGuias.aspx&dt=Reporte Guias",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 123,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Reportes/ReporteGuias.aspx",
+   "critical": true,
+   "role": "business_read",
+   "business_action": "exportar reporte de guías"
+  },
+  {
+   "index": 124,
+   "method": "POST",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Reportes/ReporteGuias.aspx",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 125,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Logout.aspx",
+   "critical": true,
+   "role": "auth",
+   "business_action": "cerrar sesión"
+  },
+  {
+   "index": 126,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Login.aspx?salir=1",
+   "critical": false,
+   "role": "navigation",
+   "business_action": null
+  },
+  {
+   "index": 127,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/App_Themes/Clasico/estilos.css?v=4.2",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 128,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA79E1D5FB&t=637810282300000000",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 129,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/ScriptResource.axd?d=NJmAwtEo3Ipnlaxl6CMhvl3637FCD4&t=ffffffffecf19baa",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  },
+  {
+   "index": 130,
+   "method": "GET",
+   "url": "https://intranet.transportes-ejemplo.cl/SGT/Imagenes/logo_empresa.gif",
+   "critical": false,
+   "role": "noise",
+   "business_action": null
+  }
+ ]
+}

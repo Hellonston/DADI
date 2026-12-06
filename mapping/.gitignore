@@ -1,0 +1,6 @@
+node_modules/
+runs/
+__pycache__/
+*.pyc
+sites/
+.sesiones/
