@@ -84,7 +84,11 @@ def openai_body(state, task, business_actions, roles, verbs, model, cache_key=No
     # the shared prefix (context + task) is identical for every request of a run, so it can be cached;
     # the request itself goes last, as JSON
     body = {"model": model,
-            "input": [{"role": "developer", "content": CONTEXT},
+            "input": [{"role": "developer", "content": CONTEXT +
+                       " Compare submitted values and the recorded trigger with the result excerpt and structural diff. "
+                       "A task-specific response can answer a query without any data rows; decide from its meaning in context. "
+                       "Distinguish a result of the requested interaction from data already shown on the preparation page. "
+                       "An uncertain result assessment asks you to resolve that distinction, not to assume it is a result."},
                       {"role": "user", "content": [
                           {"type": "input_text", "text": "Person's job (task description):\n" + (task or "(not given)")[:4000]},
                           {"type": "input_json", "data": state}]}],
@@ -112,6 +116,101 @@ def read_openai(resp, business_actions):
     # list price: $0.10 per 1M uncached input tokens, output not charged (cache reads are cheaper; counted as 0 here)
     out["cost"] = round(max((u.get("input_tokens") or 0) - cached, 0) * 0.10 / 1e6, 8)
     return out
+
+
+TRACE_EVIDENCE = {
+    "response": "The target response shows what the operation returns.",
+    "sequence": "Links, redirects or dependencies between requests show the target's role in the operation.",
+    "interaction": "A captured interaction or supplied input ties the target to the operation.",
+    "insufficient": "The captured evidence does not settle the decision.",
+}
+TRACE_WINDOW = 80  # at most five questions per request; the Decisions API allows 400
+
+
+def openai_trace_body(trace, targets, task, actions, roles, verbs, site=""):
+    body = body_for("openai", {"trace": trace}, task, actions, roles, verbs, site)
+    body["input"][0]["content"] += (
+        " The trace orders captured requests chronologically. Each question names exactly one trace item; "
+        "use other items only as context. Decisions feed callable MCP tools or API operations. "
+        "Distinguish the request that delivers the operation's output from incidental setup, and distinguish "
+        "caller-supplied inputs from state passed between steps. Never infer a write from HTTP method alone.")
+    questions = body["questions"]
+    body["questions"] = []
+    for index, fields in targets:
+        body["questions"].extend({**q, "name": f"r{index}_{q['name']}",
+                                   "instructions": f"For trace item {index} only: {q['instructions']}"}
+                                  for q in questions if q["name"] in fields)
+        if "role" in fields:
+            body["questions"].append({"type": "choice", "name": f"r{index}_evidence",
+                                      "instructions": f"For trace item {index} only: which observed evidence best supports your decision?",
+                                      "choices": [{"value": k, "description": v} for k, v in TRACE_EVIDENCE.items()]})
+    return body
+
+
+def read_openai_trace(response, body, actions, roles, verbs):
+    answers = response.get("answers")
+    if not isinstance(answers, list):
+        raise ValueError("Decisions API returned an invalid answers envelope")
+    grouped, by_name = {}, {}
+    for answer in answers:
+        if isinstance(answer, dict) and isinstance(answer.get("name"), str):
+            name = answer["name"]
+            by_name[name] = None if name in by_name else answer
+    for question in body["questions"]:
+        prefix, field = question["name"].split("_", 1)
+        group = grouped.setdefault(int(prefix[1:]), {})
+        answer = by_name.get(question["name"])
+        group[field] = dict(answer, name=field) if answer and answer.get("type") == question["type"] else None
+    out = {}
+    for index, group in grouped.items():
+        evidence = group.pop("evidence", None) or {}
+        parsed = validate(read_openai({"answers": [a for a in group.values() if a]}, actions), actions, roles, verbs)
+        parsed["fields"] = {k: v for k, v in parsed["fields"].items() if k in group}
+        parsed.pop("usage")
+        parsed.pop("cost")
+        if (isinstance(evidence.get("choice"), str) and evidence["choice"] in TRACE_EVIDENCE and
+                probability(evidence.get("confidence")) and evidence["confidence"] >= MIN_CHOICE_CONFIDENCE):
+            parsed["decision_evidence"] = {"kind": evidence["choice"], "confidence": evidence["confidence"]}
+        out[index] = parsed
+    if out:
+        usage = read_openai({"usage": response.get("usage")}, actions)
+        out[next(iter(out))].update(cost=usage["cost"], usage=usage["usage"])
+    return out
+
+
+def trace_cache_answers(body, parsed):
+    answers = []
+    for q in body["questions"]:
+        prefix, field = q["name"].split("_", 1)
+        out = parsed[int(prefix[1:])]
+        item = {"name": q["name"], "type": q["type"]}
+        if field == "evidence":
+            if "decision_evidence" not in out:
+                continue
+            item.update(choice=out["decision_evidence"]["kind"], confidence=out["decision_evidence"]["confidence"])
+        elif field == "critical":
+            item["probability"] = out[field]
+        else:
+            item["choice"] = out[field] if out[field] is not None else "none"
+            if "confidence" in out["fields"][field]:
+                item["confidence"] = out["fields"][field]["confidence"]
+        answers.append(item)
+    return answers
+
+
+def ask_openai_trace(body, actions, roles, verbs, cache_dir=None):
+    base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    url = os.environ.get("DADI_OPENAI_URL", f"{base}/decisions")
+    path = cache_path(cache_dir, url, "openai-trace", body) if cache_dir else None
+    cached = read_cache(path) if path else None
+    if isinstance(cached, dict) and isinstance(cached.get("answers"), list):
+        return {i: dict(answer, cache_hit=True) for i, answer in
+                read_openai_trace(cached, body, actions, roles, verbs).items()}
+    response = post(url, os.environ["OPENAI_API_KEY"], body)
+    parsed = read_openai_trace(response, body, actions, roles, verbs)
+    if path and all(all(field in result for field in result["fields"]) for result in parsed.values()):
+        write_cache(path, {"answers": trace_cache_answers(body, parsed)})
+    return parsed
 
 
 # ---------------------------------------------------------------- Jev (OpenRouter Decisions API, alpha)

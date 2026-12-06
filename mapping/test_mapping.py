@@ -8,6 +8,159 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_trace_questions_validate_by_request_and_retain_only_supported_answers(self):
+        trace = [{"index": 2}, {"index": 7}]
+        body = deciders.openai_trace_body(trace, [(2, ["role", "verb", "critical"]), (7, ["role", "critical"])],
+                                           "Inspect items", [], mapper.ROLES, mapper.VERBS)
+        self.assertEqual(body["input"][1]["content"][1]["data"], {"trace": trace})
+        self.assertEqual([q["name"] for q in body["questions"]],
+                         ["r2_role", "r2_critical", "r2_verb", "r2_evidence", "r7_role", "r7_critical", "r7_evidence"])
+        def choice(name, value, confidence=0.93):
+            return dict(name=name, type="choice", choice=value, confidence=confidence)
+
+        payload = {"answers": [
+            choice("r99_role", "business_write"), choice("r7_role", "business_write", 0.2),
+            choice("r2_role", "business_read"), choice("r2_verb", "not-a-verb"),
+            choice("r2_evidence", "sequence"), dict(name="r2_critical", type="predicate", probability=0.8),
+            dict(name="r7_critical", type="predicate", probability=0.2),
+            dict(name="r7_critical", type="predicate", probability=0.9),
+        ], "usage": {"input_tokens": 1000}}
+        out = deciders.read_openai_trace(payload, body, [], mapper.ROLES, mapper.VERBS)
+        self.assertEqual(set(out), {2, 7})
+        self.assertEqual((out[2]["role"], out[2]["critical"]), ("business_read", 0.8))
+        self.assertEqual(out[2]["decision_evidence"], {"kind": "sequence", "confidence": 0.93})
+        self.assertEqual(out[2]["fields"]["verb"]["reason"], "invalid_choice")
+        self.assertEqual(out[7]["fields"]["role"]["reason"], "low_confidence")
+        self.assertEqual(out[7]["fields"]["critical"]["reason"], "missing_or_refused")
+        self.assertNotIn("cost", out[7])
+        with self.assertRaises(ValueError):
+            deciders.read_openai_trace({}, body, [], mapper.ROLES, mapper.VERBS)
+
+    def test_trace_preserves_followed_record_reads_and_falls_back_on_batch_error(self):
+        import io
+        import json
+
+        origin = "https://example.test"
+        def call(index, path, html):
+            c = dict(idx=index, run=0, method="GET", url=origin + path, path=path.split("?")[0], status=200, referer=None,
+                     resource_type="document", res_mime="text/html", res_text=html, res_json=None, req_body=None,
+                     req_headers={}, res_hdr={}, polling=False, ui_action=None, prev=None, next=None, depends_on=[], sends_secret=False)
+            c["html_evidence"] = mapper.html_evidence(c, "")
+            return c
+
+        calls = [
+            call(2, "/catalog", '<title>Records</title><ul><li><a href="/item?id=1">First</a></li><li><a href="/item?id=2">Second</a></li></ul>'),
+            call(4, "/item?id=1", "<h2>First</h2><form><input name='note'></form>"),
+            call(7, "/item?id=2", "<h2>Second</h2><form><input name='note'></form>"),
+            call(8, "/other", "<p>A captured answer.</p><table><tr><th>Name</th><th>Date</th></tr></table>"),
+        ]
+        mapper.mark_linked_records(calls)
+        mapper.response_context(calls)
+        dump = io.StringIO()
+        with patch.object(deciders, "ask_openai_trace", side_effect=RuntimeError("offline")) as ask:
+            out, failures = mapper.trace_decisions(calls, "", [], origin, dump=dump)
+        ask.assert_called_once()
+        self.assertEqual(failures, 1)
+        doc = json.loads(dump.getvalue())
+        self.assertEqual(doc["har_indices"], [8])
+        trace = doc["body"]["input"][1]["content"][1]["data"]["trace"]
+        self.assertEqual([row["index"] for row in trace], [2, 4, 7, 8])
+        self.assertEqual(trace[0]["linked_records_followed"], 2)
+        self.assertEqual(trace[1]["record_links_from"], [2])
+        self.assertEqual(trace[3]["evidence"]["response"]["tables"], [{"columns": ["Name", "Date"], "data_rows": 0}])
+        self.assertEqual(mapper.response_evidence(dict(calls[3], res_size=0), {}, True)["tables"], [["Name", "Date"]])
+        self.assertEqual([d["role"] for d in out], ["business_read", "business_read", "business_read", "form_page"])
+        self.assertEqual(out[3]["field_sources"]["role"]["reason"], "transport_error")
+
+    def test_trace_cannot_demote_observed_results_and_rendered_commands(self):
+        origin = "https://example.test"
+
+        def call(index, **overrides):
+            return dict(dict(idx=index, run=0, method="GET", url=origin + "/records?id=2", path="/records",
+                             status=200, referer=origin + "/start", resource_type="document", res_mime="text/html",
+                             res_text="", res_json=None, req_body=None, req_headers={}, res_hdr={}, polling=False,
+                             ui_action=None, prev=None, next=None, depends_on=[], sends_secret=False, html_evidence={}),
+                        **overrides)
+
+        command = dict(method="POST", res_mime="text/xml", command_effect="update", req_body={
+            "jakarta.faces.partial.ajax": "true", "jakarta.faces.partial.render": "result",
+        }, depends_on=[{"from_call": 0, "field": "body.state", "from_response_path": "html.input.state"}])
+        partial = '<partial-response><update id="result"><![CDATA[<span>42</span>]]></update></partial-response>'
+        calls = [
+            call(0, html_evidence={"task_result": True, "has_form": True}),
+            call(1, res_text=partial, **command),
+            call(2, res_mime="application/json", res_json={"value": 42}),
+            call(3, res_mime="application/pdf"),
+            call(4, res_mime="application/json", res_json={}),
+            call(5, res_text='<partial-response><error/></partial-response>', **command),
+            call(6, res_text=partial.replace('id="result"', 'id="unrelated"'), **command),
+        ]
+        actions = ["Inspect records"]
+        asked = set()
+
+        def answer(body, actions, roles, verbs, cache_dir):
+            asked.update(q["name"] for q in body["questions"])
+            fake = {"answers": [{"name": f"r{i}_critical", "type": "predicate", "probability": 0}
+                                for i in range(len(calls))]}
+            return deciders.read_openai_trace(fake, body, actions, roles, verbs)
+
+        mapper.response_context(calls)
+        with patch.object(deciders, "ask_openai_trace", side_effect=answer):
+            decisions, failures = mapper.trace_decisions(calls, "", actions, origin)
+        self.assertEqual(failures, 0)
+        self.assertEqual([d["critical"] for d in decisions], [0.7, 0.85, 0.7, 0.7, 0, 0, 0])
+        self.assertEqual([decisions[i]["field_sources"]["critical"]["reason"] for i in range(4)],
+                         ["observed_result", "observed_command", "observed_result", "observed_result"])
+        self.assertTrue(all(f"r{i}_business_action" in asked for i in range(len(calls))))
+        self.assertEqual({q for q in asked if q.endswith("_critical")}, {"r4_critical", "r5_critical", "r6_critical"})
+
+    def test_openai_payload_contains_bounded_changed_content_and_capture_evidence(self):
+        def table(value):
+            return f"<table><tr><th>Item</th><th>Value</th></tr><tr><td>Sample</td><td>{value}</td></tr></table>"
+
+        url = "https://example.com/results"
+        common = dict(run=0, url=url, path="/results", method="GET", status=200, referer=url, req_body=None,
+                      req_headers={}, res_hdr={}, res_mime="text/html", res_json=None, sends_secret=False,
+                      ui_action=None, prev=None, next=None, depends_on=[], polling=False, html_evidence={})
+        prep = dict(common, res_text='<main><p>Shared introduction</p><input name="scope" value="all">' + table(12) + '</main>')
+        proc = dict(common, status=303, method="POST", res_hdr={"location": "/results?scope=paid"}, res_text="")
+        result = dict(common, url=url + "?scope=paid", res_text='<nav>Menu</nav><main><p>Shared introduction</p>'
+                      '<div><p>Current sample: paid &amp; cleared</p></div><input name="scope" value="paid">'
+                      '<p>private-value ' + "word " * 300 + '</p>' + table(29) + '</main>',
+                      trigger={"kind": "click", "source": "target", "action_index": 5,
+                               "control": {"tag": "a", "label": "Show paid", "selector": "not-exported"}},
+                      expected="gold-only", gold="gold-only")
+        mapper.response_context([prep, proc, result], ("private-value",))
+        state = mapper.request_state(result, "openai", "form_page")
+        evidence = state["response"]
+        self.assertEqual(evidence["result_diff"], {"rows_added": 1, "rows_removed": 1, "fields_changed": ["scope"]})
+        self.assertEqual(evidence["redirect_lineage"], [{"method": "POST", "status": 303, "direction": "from"}])
+        self.assertEqual(evidence["excerpt_basis"], "changed_blocks")
+        self.assertTrue(evidence["result_excerpt"].startswith("Current sample: paid & cleared"))
+        self.assertEqual(len(evidence["result_excerpt"]), 800)
+        self.assertEqual(state["trigger"]["control"], {"tag": "a", "label": "Show paid"})
+        self.assertEqual(state["result_assessment"], "uncertain")
+        body = deciders.body_for("openai", state, "See the sample", [], mapper.ROLES, mapper.VERBS)
+        self.assertEqual(body["input"][1]["content"][1]["data"], state)
+        for unrelated in ("Shared introduction", "Menu", "gold-only", "private-value"):
+            self.assertNotIn(unrelated, str(body))
+
+    def test_openai_can_settle_prose_but_cannot_demote_an_observed_selection_result(self):
+        call = dict(run=0, method="GET", url="https://example.com/results", path="/results", status=200, referer=None,
+                    res_mime="text/html", res_text="<main><p>Only one scope qualifies.</p></main>", res_json=None,
+                    req_body=None, req_headers={}, res_hdr={}, polling=False, ui_action=None, prev=None, next=None,
+                    depends_on=[], resource_type="document", sends_secret=False)
+        call["html_evidence"] = mapper.html_evidence(call, "Check the scope")
+        mapper.response_context([call])
+        with patch.object(deciders, "ask", return_value={"role": "business_read", "critical": 0.91, "fields": {"role": {}, "critical": {}}}):
+            self.assertEqual(mapper.decide_with("openai", call, "", [], "example.com")["role"], "business_read")
+        self.assertEqual(mapper.decide_with("rules", call, "", [], "example.com")["role"], "form_page")
+        selection = dict(call, method="POST", req_body={"scope": "paid"}, selection_query=True, html_evidence={})
+        with patch.object(deciders, "ask", return_value={"critical": 0.1, "fields": {"critical": {}}}):
+            result = mapper.decide_with("openai", selection, "", [], "example.com")
+        self.assertEqual(result["critical"], 0.7)
+        self.assertEqual(result["field_sources"]["critical"]["reason"], "selection_result")
+
     def test_evidence_names_fall_back_per_field_and_reuse_cache(self):
         evidence = {"action": "Read annual rates", "path": "/reports/rate{route_value}.html",
                     "observed": ["2025", "2026"], "used_tools": ["read_rate"]}
@@ -47,6 +200,8 @@ class MappingTests(unittest.TestCase):
             entry["request"]["url"] = "https://example.com/data"
             entry["_initiator"] = {"type": "script", "url": page}
             self.assertEqual(mapper.request_trigger(entry, None, actions, None, t, 3000)["source"], "initiator")
+        with self.subTest(source="contradictory target"):
+            self.assertIsNone(mapper.request_trigger(entry, click, [click], page, t, 3000))
         with self.subTest(source="different pass"):
             self.assertIsNone(mapper.request_trigger(dict(entry, _dadiPass="other"), submit, actions, page, t, 3000))
         with self.subTest(source="out of window"):
@@ -55,51 +210,66 @@ class MappingTests(unittest.TestCase):
             self.assertIsNone(mapper.request_trigger(dict(entry, _initiator={"type": "parser", "url": page}),
                                                      submit, actions, page, t, 3000))
 
-    def test_selection_query_requires_a_task_value_and_a_read_submitter(self):
+    def test_selection_query_uses_changed_results_and_keeps_the_default_read(self):
         form = ('<select name="year"><option value="2025">2025</option>'
                 '<option value="2026" selected>2026</option></select>')
         returned = form.replace(' selected', '').replace('value="2025"', 'value="2025" selected')
         results = '<table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>42</td></tr></table>'
         page = {"run": 0, "capture_pass": "setup", "url": "https://example.com/rates", "method": "GET", "status": 200,
-                "res_mime": "text/html", "res_text": form, "ui_filter": False}
-        for label, task, expected in (("Search", "Show the results for 2025", True),
-                                      ("Save", "Show the results for 2025", False),
-                                      ("Search", "Show the results for 2026", False)):
-            with self.subTest(label=label, task=task):
+                "res_mime": "text/html", "res_text": form + results, "ui_filter": False,
+                "trigger": {"source": "target", "kind": "click"}}
+        for label, body, expected in (("Search", results.replace("42", "12"), True),
+                                      ("Rechercher", results.replace("42", "12"), True),
+                                      ("Search", results, False)):
+            with self.subTest(label=label, expected=expected):
                 before = dict(page)
-                post = {"run": 0, "capture_pass": "trial", "referer": page["url"], "method": "POST", "status": 200,
-                        "res_mime": "text/html", "res_text": returned + results, "req_body": {"year": "2025", "go": label},
-                        "trigger": {"source": "submit_control", "control": {"name": "go", "label": label}}}
-                mapper.mark_selection_queries([before, post], task)
+                post = dict(page, capture_pass="trial", referer=page["url"], method="POST",
+                            res_text=returned + body, req_body={"year": "2025", "go": "apply"},
+                            trigger={"source": "submit_control", "control": {"name": "go", "label": label}})
+                mapper.mark_selection_queries([before, post])
                 self.assertEqual(bool(post.get("selection_query")), expected)
-                self.assertEqual(bool(before.get("selection_prep")), expected)
+                self.assertEqual(bool(before.get("selection_default")), expected)
+                if expected:
+                    common = dict(polling=False, sends_secret=False, res_hdr={}, res_json=None, ui_action=None, req_body=None)
+                    self.assertEqual(mapper.baseline(dict(common, **before), [])["role"], "business_read")
+                    self.assertEqual(mapper.baseline(dict(common, **post), [])["role"], "business_read")
+                    for trigger in ({"source": "target", "kind": "start"}, {"source": "recorded", "kind": "click"}):
+                        incidental = dict(page, trigger=trigger, html_evidence={"task_result": True})
+                        mapper.mark_selection_queries([incidental, post])
+                        self.assertEqual(mapper.baseline(dict(common, **incidental), [])["role"], "form_page")
 
-    def test_login_bootstrap_keeps_task_reads_and_dependency_providers(self):
+    def test_login_bootstrap_follows_the_landing_document_not_the_last_control(self):
         host = "example.com"
         scope = {"run": 0, "capture_pass": None, "host": host}
         landing_url = f"https://{host}/home"
-        login = dict(scope, sends_secret=True, status=303, res_hdr={"location": "/home"}, target_links={landing_url},
+        login = dict(scope, sends_secret=True, url=f"https://{host}/submit", method="POST", status=303, res_hdr={"location": "/home"},
                      depends_on=[])
         landing = dict(scope, sends_secret=False, method="GET", status=200, res_mime="text/html", t=1,
                        url=landing_url, depends_on=[])
         widget = dict(scope, sends_secret=False, method="GET", status=200, res_mime="application/json",
-                      t=50, referer=landing_url, url=f"https://{host}/data", res_json={}, res_text="{}",
-                      trigger=None, ui_action=None, resource_type="xhr", req_headers={}, depends_on=[])
-        task_read = dict(widget, res_text='{"rates":[42]}')
+                      t=60000, referer=landing_url, url=f"https://{host}/data", res_json={}, res_text="{}",
+                      trigger={"source": "recorded"}, ui_action="asynchronous context", resource_type="xhr",
+                      req_headers={}, depends_on=[])
+        task_read = dict(widget, trigger={"source": "target"})
         provider = dict(widget)
         consumer = dict(widget, method="POST", depends_on=[{"from_call": 4}])
-        mapper.mark_login_bootstrap([login, landing, widget, task_read, provider, consumer], ["read rates"], 3000)
+        other_document = dict(landing, url=f"https://{host}/elsewhere")
+        after_navigation = dict(widget)
+        mapper.mark_login_bootstrap([login, landing, widget, task_read, provider, consumer, other_document, after_navigation])
         self.assertTrue(widget["login_bootstrap"])
         self.assertNotIn("login_bootstrap", task_read)
         self.assertNotIn("login_bootstrap", provider)
+        self.assertNotIn("login_bootstrap", after_navigation)
 
-    def map_fixture(self, requests, task="", actions=()):
+    def map_fixture(self, requests, task="", actions=(), referrers=None):
         import json, subprocess, sys
         from pathlib import Path
 
         entries = []
         for i, (method, url, post, status, mime, text, headers, event) in enumerate(requests):
             request = {"method": method, "url": "https://example.com" + url, "headers": []}
+            if referrers and i in referrers:
+                request["headers"].append({"name": "Referer", "value": "https://example.com" + referrers[i]})
             if post:
                 request["postData"] = {"mimeType": post[0], "text": post[1]}
             entry = {"startedDateTime": f"2026-01-01T00:00:0{i}.000Z", "request": request,
@@ -132,21 +302,24 @@ class MappingTests(unittest.TestCase):
     def test_parameterized_redirect_keeps_the_input_to_a_captured_download(self):
         requests = [
             ("GET", "/download?report=annual", None, 302, "text/html", "", {"Location": "/artifact/opaque"}, 0),
-            ("GET", "/artifact/opaque", None, 200, "application/pdf", "", {}, 1),
+            ("GET", "/data", None, 200, "application/json", "{}", {}, None),
+            ("GET", "/artifact/opaque", None, 307, "text/html", "", {"Location": "/archive"}, None),
+            ("GET", "/archive", None, 200, "application/zip", "", {"Content-Type": "Application/Zip; x=y"}, 1),
         ]
         events = [{"i": i, "t": 1767225600000 + i * 1000, "kind": "click", "el": {"tag": "a", "text": text}}
                   for i, text in enumerate(("Download", "Open file"))]
         replay, decisions = self.map_fixture(requests, actions=events)
         self.assertEqual((decisions[0]["role"], decisions[0]["critical"]), ("business_read", True))
-        op, = (op for op in replay["operations"].values() if op["steps"])
+        op, = (op for op in replay["operations"].values() if op["steps"] and "report" in op["inputs"])
         self.assertIn("report", op["inputs"])
         step, = op["steps"]
-        self.assertEqual((step["har_index"], step["response"]["mime"]), (0, "application/pdf"))
+        self.assertEqual((step["har_index"], step["response"]["mime"]), (0, "application/zip"))
+        self.assertFalse(any(s["har_index"] == 3 for op in replay["operations"].values() for s in op["steps"]))
 
     def test_lookup_text_is_a_result_even_when_autocomplete_consumes_hidden_state(self):
         form = '<form><input name="search"><input type="hidden" name="csrf" value="nonce123">'
         requests = [
-            ("GET", "/lookup?id=89", None, 200, "text/html", form + "<p>Account balance is 42.</p></form>", {}, None),
+            ("GET", "/lookup?id=89", None, 200, "text/html", form + "<p>Account balance: <output>42</output></p></form>", {}, None),
             ("POST", "/lookup", ("application/x-www-form-urlencoded",
              "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample"),
              200, "application/xml", "<partial-response/>", {}, None),
@@ -171,7 +344,7 @@ class MappingTests(unittest.TestCase):
                     res_mime="text/html", res_json=None, polling=False, sends_secret=False,
                     ui_action=None, req_body=None)
         form = '<form><input name="term"><input type="hidden" name="state" value="nonce"></form>'
-        for response, role in ((form, "form_page"), (form + "<p>Record 89</p>", "business_read")):
+        for response, role in ((form, "form_page"), (form + '<p>Record <data value="89">89</data></p>', "business_read")):
             call["res_text"] = response
             call["html_evidence"] = mapper.html_evidence(call, "Find records")
             self.assertFalse(mapper.form_state_only(call, {"unrelated"}))
@@ -183,13 +356,45 @@ class MappingTests(unittest.TestCase):
         call = dict(method="GET", url="https://example.com/records?id=89", status=200, res_hdr={},
                     res_mime="text/html", res_json=None, polling=False, sends_secret=False,
                     ui_action=None, req_body=None, targeted_ui=True)
-        for body, role in (("<p>Temporarily unavailable.</p>", "form_page"),
-                           ("<p>The account balance is 42.</p>", "business_read"),
-                           ("<p>Entry 89</p>", "business_read")):
+        for status, body, role in ((200, "<p>Temporarily unavailable.</p>", "form_page"),
+                                   (200, '<a href="/">Return</a><p>Account balance for entry 89 unavailable.</p>', "form_page"),
+                                   (200, "<p>The account balance is <output>42</output>.</p>", "business_read"),
+                                   (200, "<span>2025</span><span>42</span>", "business_read"),
+                                   (500, "<p>The account balance is <output>42</output>.</p>", "form_page"),
+                                   (200, "<p>Entry 89</p>", "form_page")):
+            call["status"] = status
             call["res_text"] = "<title>Records</title><h1>Records</h1>" + body
             call["html_evidence"] = mapper.html_evidence(call, "Check the account balance")
             with self.subTest(body=body):
                 self.assertEqual(mapper.baseline(call, [])["role"], role)
+
+    def test_sibling_record_links_support_a_selected_document_with_a_record_heading(self):
+        requests = [
+            ("GET", "/directory", None, 200, "text/html",
+             '<a href="/details?id=1">Record A</a><a href="/details?id=2">Record B</a>', {}, None),
+            ("GET", "/details?id=1", None, 200, "text/html", "<main><h2>Record A</h2></main>", {}, None),
+            ("GET", "/details?id=2", None, 200, "text/html", '<main><h2>Unavailable</h2><a href="/">Return</a></main>', {}, None),
+        ]
+        _, rows = self.map_fixture(requests)
+        self.assertEqual([row["role"] for row in rows], ["form_page", "business_read", "form_page"])
+
+    def test_record_lineage_requires_a_rendered_identity_or_a_followed_artifact(self):
+        post = ("application/x-www-form-urlencoded", "sample=1")
+        requests = [
+            ("POST", "/submit", post, 303, "text/html", "", {"Location": "/confirm?item=217"}, None),
+            ("GET", "/confirm?item=217", None, 200, "text/html",
+             '<p>Record 217</p><a href="/document?item=217">Copy</a>', {}, None),
+            ("GET", "/document?item=217", None, 200, "application/pdf", "", {}, None),
+            ("POST", "/submit", post, 303, "text/html", "", {"Location": "/confirm?item=841"}, None),
+            ("GET", "/confirm?item=841", None, 200, "text/html", '<p>Unavailable: 841</p><a href="/">Return</a>', {}, None),
+            ("GET", "/directory", None, 200, "text/html",
+             '<table><tr><td><a href="/show?item=12">A</a></td></tr></table>', {}, None),
+            ("GET", "/show?item=12", None, 200, "text/html", '<span id="result">12</span>', {}, None),
+            ("GET", "/show?item=43", None, 200, "text/html", '<span id="result">43</span>', {}, None),
+        ]
+        _, rows = self.map_fixture(requests, referrers={2: "/confirm?item=217", 6: "/directory", 7: "/directory"})
+        self.assertEqual([rows[i]["role"] for i in (1, 4, 6, 7)],
+                         ["business_read", "form_page", "business_read", "form_page"])
 
     def test_sibling_routes_require_matching_action_schema_and_distinct_data(self):
         def call(path, body, action="list reports"):

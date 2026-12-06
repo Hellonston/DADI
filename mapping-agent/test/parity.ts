@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../src/core/envfile.js";
 import { runPipeline } from "../src/core/pipeline.js";
+import { readOpenaiTrace } from "../src/core/deciders.js";
+import { ROLES, VERBS } from "../src/core/mapper.js";
 
 const REPO = join(ROOT, "..");
 const M = join(REPO, "mapping");
@@ -25,6 +27,7 @@ const CASES = [
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
   { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
   { name: "mapper-regressions", files: [], task: "Check account balance" },
+  { name: "generalist-results", files: [], task: "Show both the default and adjusted results" },
   { name: "selection-trigger", files: ["network.har", "actions.jsonl"].map(f =>
     [join(M, "eval", "captures", "pensiones_filters", f), f]), task: readFileSync(join(M, "eval", "captures", "pensiones_filters", "task.md"), "utf8") },
 ] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
@@ -160,7 +163,7 @@ function writeMapperRegressions(dir: string) {
     { method: "GET", path: "/download?report=annual", mimeType: "text/html", text: "", location: "/artifact/opaque" },
     { method: "GET", path: "/artifact/opaque", mimeType: "application/pdf", text: "" },
     { method: "GET", path: "/lookup?id=89", mimeType: "text/html",
-      text: '<form><input name="search"><input type="hidden" name="csrf" value="nonce123"><p>Account balance is 42.</p></form>' },
+      text: '<form><input name="search"><input type="hidden" name="csrf" value="nonce123"><p>Account balance is <output>42</output>.</p></form>' },
     { method: "POST", path: "/lookup", postData: { mimeType: form,
       text: "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample" },
       mimeType: "application/xml", text: "<partial-response/>" },
@@ -177,6 +180,66 @@ function writeMapperRegressions(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
 }
 
+function writeGeneralistResults(dir: string) {
+  const site = "https://example.test", start = Date.parse("2026-01-01T00:00:00Z");
+  const html = "text/html", json = "application/json", form = "application/x-www-form-urlencoded";
+  const content = (option: string, result: number) =>
+    `<form><select name="period"><option value="red" ${option === "red" ? "selected" : ""}>Red</option>
+    <option value="blue" ${option === "blue" ? "selected" : ""}>Blue</option></select>
+    <button name="apply" value="submit-variant">Afficher</button></form>
+    <table><tr><th>Name</th><th>Count</th></tr><tr><td>Sample</td><td>${result}</td></tr></table>`;
+  type Recorded = [number, string, string, number, string, string, string?, number?, string?, Record<string, string>?];
+  const rows: Recorded[] = [
+    [0, "POST", "/entry", 303, html, "", "key=%3Csecret%3E", 0, undefined, { Location: "/home" }],
+    [1, "GET", "/home", 200, html, "", undefined, 0, "document"],
+    [30, "GET", "/widget", 200, json, "{}", undefined, 0, "xhr"],
+    [31, "GET", "/status?k=42", 200, html, '<p>Results for 42 unavailable</p><a href="/">Return</a>', undefined, 1, "document"],
+    [32, "GET", "/failed?k=42", 500, html, "<output>42</output>", undefined, 1, "document"],
+    [33, "GET", "/records", 200, html, content("red", 30), undefined, 2, "document"],
+    [34, "POST", "/records", 200, html, content("blue", 17), "period=blue&apply=submit-variant", 4, "document"],
+    [35, "GET", "/export?variant=complete", 302, html, "", undefined, 5, "document", { Location: "/objects" }],
+    [36, "GET", "/unrelated", 200, json, "{}"],
+    [37, "GET", "/objects", 200, "application/zip", "", undefined, undefined, "document",
+      { "Content-Type": "Application/ZIP; name=bundle" }],
+    [38, "POST", "/submit", 303, html, "", "sample=1", undefined, undefined, { Location: "/result?id=217" }],
+    [39, "GET", "/result?id=217", 200, html, '<p>Record 217</p><a href="/copy?id=217">Copy</a>'],
+    [40, "GET", "/copy?id=217", 200, "application/pdf", ""],
+    [41, "GET", "/directory", 200, html, '<table><tr><td><a href="/record?id=12">A</a></td></tr></table>'],
+    [42, "GET", "/record?id=12", 200, html, '<span id="record">12</span>'],
+    [43, "GET", "/record?id=43", 200, html, '<span id="record">43</span>'],
+    [44, "GET", "/data?item=12", 200, json, '{"value":16}'],
+    [45, "GET", "/widget?item=12", 200, json, "{}"],
+    [46, "GET", "/file?item=12", 200, "application/pdf", ""],
+    [47, "POST", "/records", 200, "text/xml",
+      '<partial-response><changes><update id="result"><![CDATA[<span>42</span>]]></update></changes></partial-response>',
+      "javax.faces.partial.ajax=true&javax.faces.source=box%3AbtnUpdate&javax.faces.partial.render=result"],
+    [48, "POST", "/records", 200, "text/xml",
+      '<partial-response><error/></partial-response>',
+      "javax.faces.partial.ajax=true&javax.faces.source=box%3AbtnUpdate&javax.faces.partial.render=result"],
+  ];
+  const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"],
+    [16, "/directory"], [17, "/directory"], [18, "/directory"]]);
+  const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers], i) => ({
+    _dadiAction: action, _resourceType: resource, startedDateTime: new Date(start + seconds * 1000).toISOString(),
+    request: { method, url: site + path, headers: referrers.has(i) ?
+      [{ name: "Referer", value: site + referrers.get(i) }] : [],
+      ...(body ? { postData: { mimeType: form, text: body } } : {}) },
+    response: { status, headers: Object.entries(headers || {}).map(([name, value]) => ({ name, value })),
+      content: { mimeType, text } },
+  }));
+  const actions = [
+    { t: start + 29000, kind: "click", page: site + "/home", el: { tag: "button", text: "Submit" } },
+    { t: start + 31000, kind: "click", page: site + "/home", el: { tag: "a", href: "/other" } },
+    { t: start + 33000, kind: "click", page: site + "/home", el: { tag: "a", href: "/records" } },
+    { t: start + 34000, kind: "click", page: site + "/records",
+      el: { tag: "button", type: "submit", form: "/records", name: "apply", text: "Afficher" } },
+    { t: start + 34001, kind: "submit", page: site + "/records", el: { tag: "form" } },
+    { t: start + 35000, kind: "click", page: site + "/records", el: { tag: "a", href: "/export?variant=complete" } },
+  ];
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), actions.map((action, i) => JSON.stringify({ ...action, i })).join("\n"));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
   const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
@@ -190,9 +253,12 @@ for (const c of CASES) {
     if (c.name === "filter-result") writeFilterResult(dir);
     if (c.name === "sibling-routes") writeSiblingRoutes(dir);
     if (c.name === "mapper-regressions") writeMapperRegressions(dir);
+    if (c.name === "generalist-results") writeGeneralistResults(dir);
     const registry = join(base, impl, "registry.json");
+    const dump = c.name === "generalist-results" ? join(dir, "openai-payloads.jsonl") : undefined;
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
+      if (dump) args.push("--dump-decisions", dump);
       if (c.site) args.push("--site", c.site);
       if (c.taskFile) args.push("--task-file", c.taskFile, "--actions", actions!);
       else if (task) args.push("--task", task);
@@ -200,8 +266,36 @@ for (const c of CASES) {
       const p = spawnSync("python3", args, { encoding: "utf8", env: { ...process.env, OPENAI_API_KEY: "", OPENROUTER_API_KEY: "" } });
       if (p.status !== 0) { console.log(`${c.name}: python mapper failed\n${p.stderr.slice(-800)}`); failures++; }
     } else {
-      await runPipeline({ captureDir: dir, task, actions, site: c.site, decider: "rules", quiet: true, registry, log: () => {} });
+      await runPipeline({ captureDir: dir, task, actions, site: c.site, decider: "rules", quiet: true, registry, dump, log: () => {} });
     }
+  }
+  if (c.name === "generalist-results") {
+    const [py, ts] = ["py", "ts"].map(impl => JSON.parse(readFileSync(join(base, impl, c.name, "openai-payloads.jsonl"), "utf8")));
+    assert.deepEqual(ts, py);
+    const { body } = ts, trace = body.input[1].content[1].data.trace;
+    const state = (i: number) => trace.find((row: any) => row.index === i).evidence;
+    assert.deepEqual(state(6).response.result_diff, { rows_added: 1, rows_removed: 1, fields_changed: ["period"] });
+    assert.match(state(6).response.result_excerpt, /Sample 17/);
+    assert.equal(state(6).request.body.period, "blue");
+    assert.equal(state(6).trigger.source, "submit_control");
+    assert.deepEqual(state(6).response.tables, [{ columns: ["Name", "Count"], data_rows: 1 }]);
+    assert.ok(state(6).submitted_controls.some((field: any) => field.field === "period" && field.type === "select"));
+    assert.equal(state(3).result_assessment, "uncertain");
+    assert.deepEqual(state(9).response.redirect_lineage, [{ method: "GET", status: 302, direction: "from" }]);
+    assert.equal(state(11).response.result_excerpt, "Record 217 Copy");
+    assert.ok(!body.questions.some((q: any) => q.name === "r6_critical"));
+    for (const index of [16, 18, 19]) assert.ok(!body.questions.some((q: any) => q.name === `r${index}_critical`));
+    for (const index of [17, 20]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
+    const parsed = readOpenaiTrace({ answers: [
+      { name: "r3_role", type: "choice", choice: "business_read", confidence: 0.9 },
+      { name: "r3_critical", type: "predicate", probability: false },
+      { name: "r3_evidence", type: "choice", choice: "response", confidence: 0.8 },
+      { name: "r6_critical", type: "predicate", probability: 0.1 },
+    ] }, body, [], ROLES, VERBS);
+    assert.equal(parsed.get(3)?.role, "business_read");
+    assert.equal(parsed.get(3)?.fields.critical.reason, "invalid_probability");
+    assert.deepEqual(parsed.get(3)?.decision_evidence, { kind: "response", confidence: 0.8 });
+    assert.ok(!parsed.has(6));
   }
   for (const f of FILES) {
     const a = JSON.parse(readFileSync(join(base, "py", c.name, f), "utf8"));
@@ -267,7 +361,7 @@ for (const c of CASES) {
     }
     if (c.name === "selection-trigger" && f === "decisions_per_request.json") {
       for (const rows of [a, b]) {
-        assert.deepEqual([0, 20, 40, 60].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
+        assert.deepEqual([0, 14, 28, 42].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
           [["form_page", "read", false], ["business_read", "read", true],
             ["form_page", "read", false], ["business_read", "read", true]]);
       }
@@ -275,8 +369,29 @@ for (const c of CASES) {
     if (c.name === "selection-trigger" && f === "handoff.json") {
       for (const handoff of [a, b]) {
         const requests = handoff.actions.flatMap((action: any) => action.requests).filter((r: any) => r.har_index != null);
-        assert.deepEqual(requests.map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
-          [[20, 6, "submit_control", "Buscar"], [60, 14, "submit_control", "Buscar"]]);
+        assert.deepEqual(requests.filter((r: any) => [14, 42].includes(r.har_index))
+          .map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
+          [[14, 6, "submit_control", "Buscar"], [42, 14, "submit_control", "Buscar"]]);
+      }
+    }
+    if (c.name === "generalist-results" && f === "decisions_per_request.json") {
+      for (const rows of [a, b]) {
+        assert.deepEqual([2, 3, 4, 5, 6, 7].map(i => rows[i].role),
+          ["ui_support", "form_page", "form_page", "business_read", "business_read", "business_read"]);
+        assert.equal(rows[2].trigger.source, "recorded");
+        assert.equal(rows[3].trigger, undefined);
+        assert.equal(rows[6].trigger.source, "submit_control");
+        assert.deepEqual([11, 14, 15].map(i => rows[i].role), ["business_read", "business_read", "form_page"]);
+      }
+    }
+    if (c.name === "generalist-results" && f === "replay.json") {
+      for (const replay of [a, b]) {
+        const operations: any[] = Object.values(replay.operations);
+        assert.ok(operations.some(op => op.steps.map((s: any) => s.har_index).join() === "5"));
+        assert.ok(operations.some(op => op.steps.map((s: any) => s.har_index).join() === "6"));
+        const download = operations.find(op => op.steps[0]?.har_index === 7);
+        assert.equal(download.steps[0].response.mime, "application/zip");
+        assert.ok(!operations.some(op => op.steps.some((step: any) => step.har_index === 9)));
       }
     }
     if (f === "decisions_per_request.json" && (c.name === "operator" || c.name === "admissions")) {

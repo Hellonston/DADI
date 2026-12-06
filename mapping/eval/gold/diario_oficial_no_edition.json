@@ -2,7 +2,7 @@
   "har": "mapping/eval/captures/diario_oficial_no_edition/network.har",
   "request_set_sha256": "7919f2156f45e2d28b510a535dbbe18e6efee1cb712f0a53aff15ae1c26ff1dc",
   "portal": "diario_oficial",
-  "split": "holdout",
+  "split": "dev",
   "workflow_steps": {
     "GET /edicionelectronica/index.php @3fc1ad5c96f3eb81 #1": {
       "kind": "form_prep",

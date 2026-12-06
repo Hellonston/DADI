@@ -233,21 +233,29 @@ function requestTrigger(entry: Entry, recorded: any, actions: any[], referer: st
   };
   const destination = normalized(url);
   if (!destination) return null;
-  const targetMatches = (event: any) => {
+  const eventTarget = (event: any): [string | null, string | null] => {
     const el = event.el || {}, page = event.page || url;
-    if (["navigate", "start"].includes(event.kind)) return normalized(event.page) === destination;
-    if (normalized(el.href || event.href, page) === destination) return true;
+    if (["navigate", "start"].includes(event.kind)) return [normalized(event.page), destination];
+    const href = el.href || event.href;
+    if (href) return [normalized(href, page), destination];
     const pathOnly = String(method).toUpperCase() === "GET";
-    return el.form && ["submit", "image"].includes(el.type) &&
-      normalized(el.form, page, pathOnly) === normalized(url, url, pathOnly);
+    if (el.form && ["submit", "image"].includes(el.type)) {
+      return [normalized(el.form, page, pathOnly), normalized(url, url, pathOnly)];
+    }
+    return [null, destination];
   };
+  const targetMatches = (event: any) => {
+    const [target, request] = eventTarget(event);
+    return target !== null && target === request;
+  };
+  const hasNoTarget = (event: any) => eventTarget(event)[0] === null;
   const recent = actions.filter(a => a._run === entry._run &&
     (!entry._dadiPass || a.pass == null || a.pass === entry._dadiPass) && t - a.t >= -150 && t - a.t <= window);
   const controls = ["click", "submit", "change", "key"];
   let chosen: any, source = "";
-  if (recent.includes(recorded) && (controls.includes(recorded.kind) || targetMatches(recorded))) {
+  if (recent.includes(recorded) && (targetMatches(recorded) || (controls.includes(recorded.kind) && hasNoTarget(recorded)))) {
     chosen = recorded;
-    source = "recorded";
+    source = targetMatches(recorded) ? "target" : "recorded";
     if (recorded.kind === "submit") {
       const click = recent.slice(0, recent.indexOf(recorded)).reverse().find(a =>
         a.kind === "click" && recorded.t - a.t >= 0 && recorded.t - a.t <= 150 &&
@@ -260,7 +268,7 @@ function requestTrigger(entry: Entry, recorded: any, actions: any[], referer: st
     chosen = recent.find(a => [...controls, "navigate", "start"].includes(a.kind) && targetMatches(a));
     if (chosen) source = "target";
     else if (sourcePage) {
-      chosen = recent.find(a => ["click", "submit", "key"].includes(a.kind) && normalized(a.page) === sourcePage);
+      chosen = recent.find(a => ["click", "submit", "key"].includes(a.kind) && hasNoTarget(a) && normalized(a.page) === sourcePage);
       if (chosen) source = referer ? "referer" : "initiator";
     }
   }
@@ -293,7 +301,15 @@ export type Call = {
   form_state_only?: boolean;
   download_redirect_to?: number; download_redirect_from?: number;
   login_bootstrap?: boolean;
-  selection_query?: boolean; selection_prep?: boolean;
+  selection_query?: boolean; selection_default?: boolean; selection_preparation?: boolean;
+  response_context?: { content_type: string; redirect_lineage?: RedirectEvidence[];
+    result_excerpt?: string; excerpt_basis?: string;
+    tables?: { columns: string[]; data_rows: number }[];
+    result_diff?: { rows_added: number; rows_removed: number; fields_changed: string[] } };
+  decider_trigger?: Omit<Trigger, "run">;
+  decider_query?: Record<string, string>;
+  record_links_from?: number[];
+  linked_records_followed?: number;
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
@@ -394,8 +410,9 @@ function observedFilter(event: any, url: string, method: string, resourceType: s
   return !!(legacy && legacy[1] === method && legacy[2] === target.path && resourceType === "document");
 }
 
-function hasResultRows(html: string) {
+function resultRows(html: string) {
   const tables: string[][] = [];
+  const results = new Map<number, string[][]>();
   let pos = 0;
   for (const m of html.matchAll(/<\/?table\b[^>]*>/gi)) {
     tables.at(-1)?.push(html.slice(pos, m.index));
@@ -403,29 +420,37 @@ function hasResultRows(html: string) {
     if (m[0].toLowerCase().startsWith("<table")) tables.push([]);
     else if (tables.length) {
       let headings = false;
-      const rows = new Map<number, number>();
+      const rows = new Map<number, string[][]>();
       for (const [, row] of tables.pop()!.join("").matchAll(/<tr\b[^>]*>(.*?)<\/tr>/gis)) {
         if (/<(?:input|select|textarea|button)\b/i.test(row)) continue;
         const cells = [...row.matchAll(/<(td|th)\b[^>]*>(.*?)<\/\1>/gis)];
-        if (cells.length < 2 || !cells.every(([, , value]) => decodeHTML(value.replace(/<[^>]+>/g, "")).trim())) continue;
+        const values = cells.map(([, , value]) => decodeHTML(value.replace(/<[^>]+>/g, "")).trim());
+        if (cells.length < 2 || !values.every(Boolean)) continue;
         if (cells.some(([, tag]) => tag.toLowerCase() === "th")) headings = true;
-        else rows.set(cells.length, (rows.get(cells.length) || 0) + 1);
+        else {
+          if (!rows.has(cells.length)) rows.set(cells.length, []);
+          rows.get(cells.length)!.push(values);
+        }
       }
-      if ([...rows.values()].some(n => n >= (headings ? 1 : 3))) return true;
+      for (const [width, values] of rows) {
+        if (values.length >= (headings ? 1 : 3)) results.set(width, [...(results.get(width) || []), ...values]);
+      }
     }
   }
-  return false;
+  return results;
+}
+
+function hasResultRows(html: string) {
+  return resultRows(html).size > 0;
 }
 
 function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
   title: string; tables: number; lists: number; has_form: boolean; task_terms: string[];
-  targeted_ui: boolean; record_selector: boolean; document_index: boolean; task_result: boolean; filter_result: boolean;
-  ungrounded_query: boolean;
-  payload_matches_task: boolean;
+  targeted_ui: boolean; document_index: boolean; task_result: boolean; filter_result: boolean;
 }> {
   if ((c.method !== "GET" && !c.ui_filter) || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
   const html = c.res_text.replace(/<(script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
-  const title = titleOf(c.res_text), heading = /<h1\b[^>]*>(.*?)<\/h1>/is.exec(html)?.[1] || "";
+  const title = titleOf(c.res_text);
   const tables = U.htmlTables(html, 2);
   const has_form = /<form\b/i.test(html);
   const lists = [...html.matchAll(/<(ul|ol)\b[^>]*>(.*?)<\/\1>/gis)].filter((m) => {
@@ -458,26 +483,68 @@ function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
     .filter((h) => decodeHTML(h.replace(/<[^>]+>/g, "")).trim().toLowerCase() !== title.toLowerCase());
   const context = [...headings, sp.path, parseQsl(sp.query).map(([k]) => k).join(" ")].join(" ");
   const matched = matching([context, ...tables.map((t) => Object.keys(t[0]).join(" ")), ...lists.slice(0, 3).map((x) => x.slice(0, 1000))].join(" "));
-  const targeted = !!c.targeted_ui, structured = !!(tables.length || lists.length);
-  const query = Object.fromEntries(parseQsl(sp.query));
-  const record_selector = !!(Object.keys(query).length && has_form && (title || heading) &&
-    U.parseControls(html).some((control) => control?.type === "hidden" && control.value && query[control.name] === control.value));
-  const columns = [...html.matchAll(/<th\b[^>]*>(.*?)<\/th>/gis)].map((x) => decodeHTML(x[1].replace(/<[^>]+>/g, "")).trim().toLowerCase());
-  const document_index = !!(tables.length && columns.some((x) => /^(?:file|archivo|attachment|adjunto|download|descarga)$/.test(x)) &&
-    columns.some((x) => /^(?:date|fecha)$/.test(x)));
-  const filter_result = !!(c.ui_filter && (hasResultRows(html) || lists.length ||
-    new Set([...html.matchAll(/\bhref\s*=\s*["']([^"']+\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)(?:[?#][^"']*)?)["']/gi)].map(m => m[1])).size >= 2));
+  const targeted = !!c.targeted_ui;
+  const filesLinked = new Set([...html.matchAll(/\bhref\s*=\s*["']([^"']+\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)(?:[?#][^"']*)?)["']/gi)].map(m => m[1]));
+  const document_index = !!(tables.length && filesLinked.size >= 2);
+  const semanticValues = /<(?:output|data|dd)\b[^>]*>\s*[^<\s]/i.test(html);
+  const structured = !!(tables.length || lists.length || semanticValues);
+  const filter_result = !!(c.ui_filter && (hasResultRows(html) || lists.length || filesLinked.size >= 2));
   if (c.method !== "GET" && !filter_result) return {};
-  const task_result = !!(filter_result || (structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
-    (targeted && matched.length && !(has_form && !structured)) ||
-    (!task.trim() && !actions.length && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
   const payload = html.replace(/<(head|h[1-6])\b[^>]*>.*?<\/\1>/gis, " ");
   const visible = decodeHTML(payload.replace(/<[^>]+>/g, " "));
-  const payload_matches_task = !!matching(visible).length;
-  const ungrounded_query = !!Object.keys(query).length && !(task_result || structured || has_form || payload_matches_task ||
-    /<a\b[^>]*\bhref\s*=/i.test(payload) || echoesQuery(visible, Object.values(query)));
-  return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result,
-    ungrounded_query, payload_matches_task, ...(filter_result ? { filter_result: true } : {}) };
+  const content = payload.replace(/<(select|button)\b[^>]*>.*?<\/\1>/gis, " ");
+  const queryValues = parseQsl(sp.query).map(([, v]) => v);
+  const fields = new Set([...content.matchAll(/<(?:span|tr)\b[^>]*>([^<>]+)<\/(?:span|tr)>/gi)]
+    .map(([, value]) => decodeHTML(value).trim()).filter(value => value && !queryValues.includes(value)));
+  const renderedFields = queryValues.length && fields.size >= 2;
+  const supported = matched.length || semanticValues && matching(visible).length || echoesQuery(visible, queryValues);
+  const task_result = !!(filter_result || document_index || renderedFields || (structured && (
+    supported && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length) ||
+    !task.trim() && !actions.length && c.resource_type === "document" && title)));
+  return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted,
+    document_index, task_result, ...(filter_result ? { filter_result: true } : {}) };
+}
+
+function markLinkedRecords(calls: Call[]) {
+  const selected = new Map<string, [number, Set<string>][]>();
+  const visited = new Map<number, Set<string>>();
+  const text = (value: string) => decodeHTML(value.replace(/<[^>]+>/g, " ")).toLowerCase().trim().replace(/\s+/g, " ");
+  for (const [i, c] of calls.entries()) {
+    const url = captureUrl(c.url), scope = JSON.stringify([c.run, c.capture_pass]);
+    const evidence = c.html_evidence;
+    const sources = url && selected.get(scope + url.key);
+    if (evidence && evidence.title !== undefined && url && sources) {
+      const content = c.res_text.replace(/<(head|script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
+      const titles = [...content.matchAll(/<(h[1-6]|span)\b[^>]*>(.*?)<\/\1>/gis)].map(([, , value]) => text(value));
+      const matching = sources.filter(([, labels]) => titles.some(title => labels.has(title))).map(([src]) => src);
+      if (matching.length) {
+        evidence.task_result = true;
+        c.record_links_from = matching.map(src => calls[src].idx);
+        for (const src of matching) {
+          if (!visited.has(src)) visited.set(src, new Set());
+          visited.get(src)!.add(url.key);
+        }
+      }
+    }
+    if (!successful(c) || !c.res_mime.includes("html")) continue;
+    const links = new Map<string, Map<string, Set<string>>>();
+    for (const [, , href, value] of c.res_text.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>(.*?)<\/a>/gis)) {
+      const target = captureUrl(decodeHTML(href), c.url), label = text(value);
+      if (!target?.query || target.origin !== url?.origin || !label) continue;
+      if (!links.has(target.route)) links.set(target.route, new Map());
+      const targets = links.get(target.route)!;
+      if (!targets.has(target.key)) targets.set(target.key, new Set());
+      targets.get(target.key)!.add(label);
+    }
+    for (const targets of links.values()) if (targets.size > 1) {
+      for (const [target, names] of targets) {
+        const key = scope + target;
+        if (!selected.has(key)) selected.set(key, []);
+        selected.get(key)!.push([i, names]);
+      }
+    }
+  }
+  for (const [i, targets] of visited) if (targets.size >= 2) calls[i].linked_records_followed = targets.size;
 }
 
 function incidentalForm(f: any, task: string) {
@@ -595,22 +662,113 @@ function readRedirect(c: Call) {
 }
 
 function fileResponse(c: Call) {
-  return (c.res_hdr["content-disposition"] || "").includes("attachment") ||
-    /pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream/.test(c.res_mime);
+  const disposition = (c.res_hdr["content-disposition"] || "").split(";", 1)[0].trim().toLowerCase();
+  const mediaType = (c.res_hdr["content-type"] || c.res_mime).split(";", 1)[0].trim().toLowerCase();
+  return disposition === "attachment" || [
+    "application/pdf", "application/octet-stream", "application/zip", "application/gzip",
+    "application/msword", "application/vnd.ms-excel", "text/csv",
+  ].includes(mediaType) || mediaType.startsWith("application/vnd.openxmlformats-officedocument.") ||
+    mediaType.startsWith("application/vnd.oasis.opendocument.");
+}
+
+function captureUrl(value?: string | null, base?: string) {
+  if (!value) return null;
+  try {
+    const url = new URL(value, base);
+    if (!["http:", "https:"].includes(url.protocol)) return null;
+    const route = url.origin + url.pathname;
+    return { origin: url.origin, route, query: url.search, key: route + url.search };
+  } catch { return null; }
+}
+
+function successful(c: Call) {
+  return c.status >= 200 && c.status < 300;
+}
+
+function redirectChain(calls: Call[], start: number) {
+  const chain: number[] = [];
+  let i = start;
+  while ([301, 302, 303, 307, 308].includes(calls[i].status)) {
+    const source = calls[i];
+    const origin = captureUrl(source.url);
+    const target = captureUrl(source.res_hdr.location, source.url);
+    if (!origin || !target || origin.origin !== target.origin) return [];
+    const method = source.status === 303 && source.method !== "HEAD" ||
+      [301, 302].includes(source.status) && source.method === "POST" ? "GET" : source.method;
+    const candidates: number[] = [];
+    for (let j = i + 1; j < calls.length; j++) {
+      const candidate = calls[j];
+      if (candidate.run !== source.run || candidate.capture_pass !== source.capture_pass) continue;
+      const url = captureUrl(candidate.url)?.key;
+      if (candidate.method === method && url === target.key) candidates.push(j);
+      else if (candidate.method === source.method && url === origin.key) break;
+    }
+    const referred = candidates.filter(j => captureUrl(calls[j].referer)?.key === origin.key);
+    const matches = referred.length ? referred : candidates;
+    if (matches.length !== 1) return [];
+    i = matches[0];
+    chain.push(i);
+  }
+  return successful(calls[i]) ? chain : [];
 }
 
 function markDownloadRedirects(calls: Call[]) {
-  for (let i = 0; i + 1 < calls.length; i++) {
-    const [source, dest] = [calls[i], calls[i + 1]];
-    const target = withoutFragment(decodeHTML(source.res_hdr.location || ""), source.url);
-    const followMethod = [307, 308].includes(source.status) ? source.method : "GET";
-    if (readRedirect(source) && parseQsl(urlsplit(source.url).query).length &&
-        source.run === dest.run && source.capture_pass === dest.capture_pass &&
-        source.host === dest.host && dest.method === followMethod && dest.status >= 200 && dest.status < 300 &&
-        target !== null && target === withoutFragment(dest.url) &&
-        !dest.depends_on?.some((d) => d.from_call === i && d.from_response_path.startsWith("location.")) && fileResponse(dest)) {
-      source.download_redirect_to = i + 1;
+  for (const [i, source] of calls.entries()) {
+    if (!readRedirect(source) || !parseQsl(urlsplit(source.url).query).length) continue;
+    const chain = redirectChain(calls, i);
+    const end = chain.at(-1);
+    if (end === undefined) continue;
+    const dest = calls[end];
+    if (dest.download_redirect_from === undefined && fileResponse(dest) && !dest.depends_on?.some(
+      d => [i, ...chain].includes(d.from_call) && d.from_response_path.startsWith("location."))) {
+      source.download_redirect_to = end;
       dest.download_redirect_from = i;
+    }
+  }
+}
+
+function markRecordLineage(calls: Call[]) {
+  const redirectResults = new Set<number>();
+  const artifacts = new Map<string, [number, string][]>();
+  const key = (c: Call, url?: string) => JSON.stringify([c.run, c.capture_pass, url ?? null]);
+  for (const [i, c] of calls.entries()) {
+    if (!["GET", "HEAD"].includes(c.method) && !c.sends_secret && [301, 302, 303, 307, 308].includes(c.status)) {
+      const end = redirectChain(calls, i).at(-1);
+      if (end !== undefined) redirectResults.add(end);
+    }
+    const page = captureUrl(c.referer);
+    if (c.method === "GET" && successful(c) && fileResponse(c) && page) {
+      const scope = key(c, page.key);
+      if (!artifacts.has(scope)) artifacts.set(scope, []);
+      artifacts.get(scope)!.push([i, c.url]);
+    }
+  }
+
+  const records = new Map<string, Set<string>>();
+  for (const [i, c] of calls.entries()) {
+    if (!successful(c) || !c.res_mime.includes("html")) continue;
+    const url = captureUrl(c.url), referrer = captureUrl(c.referer);
+    const evidence = c.html_evidence;
+    const text = c.res_text.replace(/<(head|script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
+    const query = parseQsl(urlsplit(c.url).query);
+    const redirected = redirectResults.has(i);
+    if (url && c.method === "GET" && evidence?.title !== undefined && query.length &&
+        (redirected || records.get(key(c, referrer?.key))?.has(url.key))) {
+      const fields = new Set([...text.matchAll(/<span\b[^>]*\bid\s*=[^>]*>(.*?)<\/span>/gis)]
+        .map(([, value]) => decodeHTML(value.replace(/<[^>]+>/g, " ")).trim()));
+      const links = new Set([...(c.target_links || [])].map(link => captureUrl(link)?.key));
+      const visible = decodeHTML(text.replace(/<[^>]+>/g, " "));
+      if (query.some(([, v]) => fields.has(v)) || redirected && (artifacts.get(key(c, url.key)) || []).some(([j, link]) => {
+        const carried = new Set(parseQsl(urlsplit(link).query).map(pair => JSON.stringify(pair)));
+        return j > i && links.has(captureUrl(link)?.key) &&
+          echoesQuery(visible, query.filter(pair => carried.has(JSON.stringify(pair))).map(([, v]) => v));
+      })) evidence.task_result = true;
+    }
+    if (url) {
+      const cells = [...text.matchAll(/<td\b[^>]*>(.*?)<\/td>/gis)].map(([, cell]) => cell).join(" ");
+      const targets = [...cells.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)]
+        .map(([, , link]) => captureUrl(decodeHTML(link), c.url));
+      records.set(key(c, url.key), new Set(targets.flatMap(target => target?.origin === url.origin ? [target.key] : [])));
     }
   }
 }
@@ -625,67 +783,62 @@ function echoesQuery(text: string, values: string[]) {
 
 function formStateOnly(c: Call, consumed: Set<string>) {
   const evidence = c.html_evidence;
-  if (!evidence?.has_form || evidence.task_result || evidence.tables || evidence.lists || evidence.payload_matches_task) return false;
-  const queryValues = parseQsl(urlsplit(c.url).query).map(([, value]) => value);
+  if (!evidence?.has_form || evidence.task_result || c.selection_default) return false;
   const controls = U.parseControls(c.res_text);
-  if (!controls.some((x) => x.type === "hidden" && consumed.has(x.name)) ||
-      !controls.some((x) => x.type !== "hidden" && !BUTTON_TYPES.includes(x.type))) return false;
-  const text = c.res_text.replace(/<(head|script|style)\b[^>]*>.*?<\/\1>/gis, " ");
-  const visible = decodeHTML(text.replace(/<[^>]+>/g, " "));
-  return !controls.some((x) => x.value !== null && queryValues.includes(x.value)) && !echoesQuery(visible, queryValues);
+  return controls.some(x => x.type === "hidden" && consumed.has(x.name)) &&
+    controls.some(x => x.type !== "hidden" && !BUTTON_TYPES.includes(x.type));
 }
 
-function markLoginBootstrap(calls: Call[], businessActions: string[], window: number) {
-  if (!businessActions.length) return;
+function markLoginBootstrap(calls: Call[]) {
   const consumed = new Set(calls.flatMap(c => (c.depends_on || []).map(d => d.from_call)));
-  let login: Call | null = null, landing: Call | null = null;
+  const landings = new Set(calls.flatMap((c, i) => c.sends_secret ? redirectChain(calls, i).slice(-1) : []));
+  const active = new Map<string, NonNullable<ReturnType<typeof captureUrl>>>();
   for (const [i, c] of calls.entries()) {
-    if (login && (login.run !== c.run || login.capture_pass !== c.capture_pass)) {
-      login = null;
-      landing = null;
-    }
+    const scope = JSON.stringify([c.run, c.capture_pass]);
     if (c.sends_secret) {
-      login = c.status >= 300 && c.status < 400 && c.res_hdr.location ? c : null;
-      landing = null;
-    } else if (!login) continue;
-    else if (c.method === "GET" && c.res_mime.includes("html") && c.status >= 200 && c.status < 300) {
-      if (!landing && login.target_links?.has(withoutFragment(c.url) || "")) landing = c;
-      else { login = null; landing = null; }
-    } else if (landing && c.method === "GET" && c.status >= 200 && c.status < 300 && c.res_json != null) {
-      const xhr = ["xhr", "fetch"].includes(c.resource_type || "") ||
-        c.req_headers["x-requested-with"]?.toLowerCase() === "xmlhttprequest";
-      if (xhr && c.host === landing.host && c.t - landing.t >= 0 && c.t - landing.t <= window &&
-          !c.trigger && !c.ui_action && (c.referer === null || c.referer === landing.url) &&
-          !consumed.has(i) && !c.depends_on?.length && !guessAction(c.url + " " + c.res_text, businessActions)) {
-        c.login_bootstrap = true;
+      active.delete(scope);
+    } else if (c.resource_type === "document" || !c.resource_type && c.method === "GET" && c.res_mime.includes("html")) {
+      active.delete(scope);
+      const url = captureUrl(c.url);
+      if (url && landings.has(i) && successful(c) && c.res_mime.includes("html")) active.set(scope, url);
+    } else {
+      const landing = active.get(scope);
+      if (landing && c.method === "GET" && successful(c) && c.res_json != null) {
+        const xhr = ["xhr", "fetch"].includes(c.resource_type || "") ||
+          c.req_headers["x-requested-with"]?.toLowerCase() === "xmlhttprequest";
+        const referrer = captureUrl(c.referer);
+        if (xhr && captureUrl(c.url)?.origin === landing.origin && (!referrer || referrer.key === landing.key) &&
+            !["target", "submit_control"].includes(c.trigger?.source || "") && !c.ui_effect &&
+            !consumed.has(i) && !c.depends_on?.length) c.login_bootstrap = true;
       }
     }
   }
 }
 
-function markSelectionQueries(calls: Call[], task: string) {
-  if (!task) return;
+function markSelectionQueries(calls: Call[]) {
   const pages = new Map<string, Call>();
   for (const c of calls) {
-    if (!(c.status >= 200 && c.status < 300 && c.res_mime.includes("html"))) continue;
+    if (!successful(c) || !c.res_mime.includes("html")) continue;
     const pageKey = (url: string | null) => JSON.stringify([c.run, url]);
     if (c.method === "GET") {
       pages.set(pageKey(c.url), c);
       continue;
     }
-    const { name, label } = c.trigger?.control || {};
+    const { name } = c.trigger?.control || {};
     const body = c.req_body;
     const page = pages.get(pageKey(c.referer));
-    if (c.method !== "POST" || c.trigger?.source !== "submit_control" || actionVerb(label) !== "read" ||
-        !isDict(body) || !name || body[name] !== label || !page || page.ui_filter) continue;
+    if (c.method !== "POST" || c.trigger?.source !== "submit_control" ||
+        !isDict(body) || !name || !Object.hasOwn(body, name) || !page) continue;
     const selected = (x: Call) => new Map(U.parseControls(x.res_text).filter(k => k.type === "select").map(k => [k.name, k.value]));
     const before = selected(page), after = selected(c);
     const selections = Object.entries(body).filter(([key]) => key !== name);
-    if (selections.length && selections.every(([k, v]) => typeof v === "string" && before.has(k) && after.get(k) === v) &&
-        echoesQuery(task, selections.filter(([k, v]) => before.get(k) !== v).map(([, v]) => v as string)) &&
-        hasResultRows(c.res_text)) {
+    if (!selections.length || !selections.every(([k, v]) => typeof v === "string" && before.has(k) && after.get(k) === v) ||
+        !selections.some(([k, v]) => before.get(k) !== v)) continue;
+    const oldRows = resultRows(page.res_text), newRows = resultRows(c.res_text);
+    if ([...newRows].some(([width, rows]) => oldRows.has(width) && JSON.stringify(oldRows.get(width)) !== JSON.stringify(rows))) {
       c.selection_query = true;
-      page.selection_prep = true;
+      page.selection_default = page.trigger?.source === "target" && ["click", "navigate"].includes(page.trigger.kind);
+      page.selection_preparation = !(page.selection_default || page.ui_filter);
     }
   }
 }
@@ -699,7 +852,7 @@ export function baseline(c: Call, businessActions: string[]) {
   else if (/login|logout|signin|signout|auth|session|token|ingreso|salir/.test(path) || c.sends_secret) [role, verb] = ["auth", "auth"];
   else if (c.download_redirect_to !== undefined) [role, verb] = ["business_read", "read"];
   else if (c.login_bootstrap) [role, verb] = ["ui_support", "none"];
-  else if (readRedirect(c) || c.form_state_only || c.selection_prep) [role, verb] = ["form_page", "read"];
+  else if (readRedirect(c) || c.form_state_only || c.selection_preparation) [role, verb] = ["form_page", "read"];
   else if (m === "DELETE") [role, verb] = ["business_write", "delete"];
   else if (m === "PUT" || m === "PATCH") [role, verb] = ["business_write", "update"];
   else if (c.partial_interaction || (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k))))) [role, verb] = ["ui_support", "none"];
@@ -709,9 +862,8 @@ export function baseline(c: Call, businessActions: string[]) {
     [role, verb] = ["business_read", "read"];
   else if (m === "POST" && (c.ui_effect === "read" || c.selection_query || imagePostback(c))) [role, verb] = ["business_read", "read"]; // filters/navigation, not writes
   else if (m === "POST") [role, verb] = ["business_write", "create"];
-  else if ((c.res_json !== null && c.res_json !== undefined) || fileResponse(c)) [role, verb] = ["business_read", "read"];
-  else if (c.html_evidence?.task_result) [role, verb] = ["business_read", "read"];
-  else if (c.res_mime.includes("html") && urlsplit(c.url).query && !c.html_evidence?.ungrounded_query) [role, verb] = ["business_read", "read"];
+  else if (c.res_json != null || (successful(c) && fileResponse(c))) [role, verb] = ["business_read", "read"];
+  else if (c.html_evidence?.task_result || c.selection_default) [role, verb] = ["business_read", "read"];
   else if (c.res_mime.includes("html")) [role, verb] = ["form_page", "read"];
   else [role, verb] = ["noise", "none"];
   const text = [c.ui_action, c.url, truthy(c.req_body) ? pyDumps(c.req_body, { ensureAscii: false }) : ""].filter(Boolean).join(" ");
@@ -725,20 +877,132 @@ export function baseline(c: Call, businessActions: string[]) {
   return { role, critical: crit, verb, business_action: act, source: "baseline" } as Record<string, any>;
 }
 
+type RedirectEvidence = { method: string; status: number; direction: "from" | "to" };
+
+function resultBlocks(html: string): [string, string][] {
+  html = html.replace(/<!--.*?-->|<(head|script|style|template|nav|header|footer|aside|select|textarea|button)\b[^>]*>.*?<\/\1>/gis, " ");
+  const main = [...html.matchAll(/<main\b[^>]*>(.*?)<\/main\s*>/gis)];
+  if (main.length) html = main.map(m => m[1]).join(" ");
+  return html.split(/(?=<(?:p|h[1-6]|tr|li|div|section|article|br)\b)/i).flatMap(block => {
+    const plain = decodeHTML(block.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+    return plain ? [[/^<p\b/i.test(block) ? "p" : "", plain]] : [];
+  });
+}
+
+function tableShapes(html: string, clip: (value: string, limit: number) => string) {
+  const shapes: { columns: string[]; data_rows: number }[] = [];
+  for (const [, table] of html.matchAll(/<table\b[^>]*>(.*?)<\/table\s*>/gis)) {
+    let columns: string[] = [], data_rows = 0;
+    for (const [, row] of table.matchAll(/<tr\b[^>]*>(.*?)<\/tr\s*>/gis)) {
+      if (/<(?:input|select|textarea|button)\b/i.test(row)) continue;
+      const cells = [...row.matchAll(/<(td|th)\b[^>]*>(.*?)<\/\1>/gis)];
+      if (cells.length && cells.every(([, tag]) => tag.toLowerCase() === "th") && !columns.length) {
+        columns = cells.slice(0, 12).map(([, , value]) => clip(decodeHTML(value.replace(/<[^>]*>/g, " ")).trim().replace(/\s+/g, " "), 80));
+      } else if (cells.some(([, tag]) => tag.toLowerCase() === "td")) data_rows++;
+    }
+    if (columns.some(Boolean)) {
+      shapes.push({ columns, data_rows });
+      if (shapes.length === 3) break;
+    }
+  }
+  return shapes;
+}
+
+function responseContext(calls: Call[], credentials: string[]) {
+  const clip = (value: string, limit: number) => {
+    for (const credential of credentials) if (credential) value = value.split(credential).join("[redacted]");
+    return Array.from(value.replace(/\S{61,}/gu, "[opaque]")).slice(0, limit).join("");
+  };
+  const incoming = new Map<number, RedirectEvidence[]>();
+  const add = (index: number, event: RedirectEvidence) => {
+    if (!incoming.has(index)) incoming.set(index, []);
+    incoming.get(index)!.push(event);
+  };
+  for (const [i, c] of calls.entries()) {
+    if (![301, 302, 303, 307, 308].includes(c.status)) continue;
+    const first = redirectChain(calls, i)[0];
+    if (first === undefined) continue;
+    add(first, { method: c.method, status: c.status, direction: "from" });
+    add(i, { method: calls[first].method, status: calls[first].status, direction: "to" });
+  }
+  type Page = { blocks: [string, string][]; rows: Map<string, number>; fields: Map<string, string | null> };
+  const pages = new Map<string, Page>();
+  const key = (c: Call, url: string) => JSON.stringify([c.run, url]);
+  const rowDelta = (now: Map<string, number>, before: Map<string, number>) =>
+    [...now].reduce((n, [row, count]) => n + Math.max(0, count - (before.get(row) || 0)), 0);
+  for (const [i, c] of calls.entries()) {
+    const context: NonNullable<Call["response_context"]> = { content_type: clip(c.res_hdr["content-type"] || c.res_mime, 120) };
+    if (incoming.has(i)) context.redirect_lineage = incoming.get(i)!.slice(0, 5);
+    c.response_context = context;
+    c.decider_query = redact(U.maskSecrets(Object.fromEntries(parseQsl(urlsplit(c.url).query)), credentials));
+    if (!successful(c) || !context.content_type.toLowerCase().includes("html") || c.sends_secret) continue;
+    const url = captureUrl(c.url), referrer = captureUrl(c.referer);
+    if (!url) continue;
+    const submitted = c.method !== "GET" || c.trigger?.kind === "submit" || c.trigger?.source === "submit_control";
+    const prep = (referrer?.origin === url.origin && (submitted || referrer.route === url.route) ? pages.get(key(c, referrer.key)) : undefined) ??
+      pages.get(key(c, url.key)) ?? pages.get(key(c, url.route));
+    const blocks = resultBlocks(c.res_text), rows = new Map<string, number>(), fields = new Map<string, string | null>();
+    for (const group of resultRows(c.res_text).values()) for (const row of group) {
+      const id = JSON.stringify(row);
+      rows.set(id, (rows.get(id) || 0) + 1);
+    }
+    for (const field of U.parseControls(c.res_text)) {
+      if (![...BUTTON_TYPES, "hidden", "password", "file"].includes(field.type)) fields.set(field.name, field.value);
+    }
+    const content = [...blocks.filter(([kind]) => kind === "p"), ...blocks.filter(([kind]) => kind !== "p")].map(([, value]) => value);
+    let changed: string[] = [];
+    if (prep) {
+      const oldText = new Set(prep.blocks.map(([, value]) => value));
+      changed = content.filter(value => !oldText.has(value));
+      context.result_diff = {
+        rows_added: rowDelta(rows, prep.rows), rows_removed: rowDelta(prep.rows, rows),
+        fields_changed: [...new Set([...fields.keys(), ...prep.fields.keys()])].sort()
+          .filter(name => fields.get(name) !== prep.fields.get(name)).slice(0, 12).map(name => clip(name, 80)),
+      };
+    }
+    context.result_excerpt = clip([...new Set(changed.length ? changed : content)].join("\n"), 800);
+    context.excerpt_basis = changed.length ? "changed_blocks" : "visible_content";
+    const tables = tableShapes(c.res_text, clip);
+    if (tables.length) context.tables = tables;
+    if (c.method === "GET") {
+      pages.set(key(c, url.key), { blocks, rows, fields });
+      pages.set(key(c, url.route), { blocks, rows, fields });
+    }
+    if (c.trigger) {
+      const { kind, source, action_index, control } = c.trigger;
+      c.decider_trigger = { kind, source, action_index, control: Object.fromEntries(Object.entries(control || {})
+        .filter(([name]) => ["tag", "type", "name", "label"].includes(name)).map(([name, value]) => [name, clip(value, 120)])) };
+    }
+  }
+}
+
+function uncertainResult(c: Call, role?: string) {
+  const evidence = c.html_evidence;
+  return !!(c.response_context?.result_excerpt && !(c.selection_query || c.selection_default || c.record_links_from ||
+    c.linked_records_followed ||
+    evidence?.filter_result || evidence?.document_index || c.form_state_only || c.command_effect) &&
+    (role === "form_page" || c.method === "GET" && role === "business_read" && evidence?.has_form));
+}
+
 /** The evidence every decider gets about one request (the task is added by the decider). */
-export function requestState(c: Call) {
+export function requestState(c: Call, decider?: D.Decider, role?: string) {
   const sp = urlsplit(c.url);
   const rh: Record<string, string> = {};
   for (const [k, v] of Object.entries(c.req_headers)) {
     if (k === "content-type" || k === "accept" || k.startsWith("x-") || k.startsWith("faces")) rh[k] = plen(v) < OPAQUE ? v : "<opaque>";
   }
+  const context = decider === "openai" ? c.response_context : undefined;
+  const trigger = context ? c.decider_trigger : undefined;
   return {
-    request: { method: c.method, url: `${sp.netloc}${c.path}`, query: redact(Object.fromEntries(parseQsl(sp.query))),
-      relevant_headers: rh, body: redact(c.req_body) },
-    response: { status: c.status, summary: summarizeResponse(c) },
-    triggering_ui_action: c.ui_action,
+    request: { method: c.method, url: `${sp.netloc}${c.path}`, query: context ? c.decider_query : redact(Object.fromEntries(parseQsl(sp.query))),
+      relevant_headers: context ? Object.fromEntries(Object.entries(rh).filter(([k]) => ["accept", "content-type"].includes(k))) : rh,
+      body: redact(c.req_body) },
+    response: { status: c.status, ...(!context?.content_type.toLowerCase().includes("html") ? { summary: summarizeResponse(c) } : {}), ...context },
+    ...(trigger ? { trigger } : { triggering_ui_action: c.ui_action }),
+    ...(context && uncertainResult(c, role) ? { result_assessment: "uncertain" } : {}),
     capture: { resource_type: c.resource_type ?? null, pass: c.capture_pass ?? null, targeted_ui: !!c.targeted_ui },
     html_evidence: c.html_evidence || {},
+    ...(c.selection_preparation ? { selection_preparation: true } : {}),
     ...(c.partial_interaction ? { partial_interaction: c.partial_interaction } : {}),
     ...(c.command_effect ? { command_effect: c.command_effect } : {}),
     ...(c.opens_dialog ? { opens_dialog: true } : {}),
@@ -755,30 +1019,143 @@ function fallback(c: Call, actions: string[], reason: string) {
   return out;
 }
 
+function decisionSkip(c: Call) {
+  return c.polling ? "polling" : readRedirect(c) ? "read_redirect" : c.form_state_only ? "form_state_only" :
+    ["GET", "HEAD"].includes(c.method) && c.res_mime.includes("html") && !successful(c) ? "unsuccessful_html" : null;
+}
+
 export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
-  const reason = c.polling ? "polling" : readRedirect(c) ? "read_redirect" : c.form_state_only ? "form_state_only" : null;
+  const reason = decisionSkip(c);
   const out = fallback(c, businessActions, reason || "rules_requested");
   if (decider === "rules" || reason) return out;
-  const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site, cacheDir);
+  const state = requestState(c, decider, out.role);
+  const ans = await D.ask(decider, state, task, businessActions, ROLES, VERBS, site, cacheDir);
+  return mergeDecision(decider, c, out, state.result_assessment === "uncertain", ans);
+}
+
+function mergeDecision(decider: D.Decider, c: Call, out: Record<string, any>, uncertain: boolean, ans: Record<string, any>) {
   const evidence = c.html_evidence || {};
+  const settledRead = !uncertain && (evidence.task_result || decider === "openai" && (c.selection_query || c.selection_default ||
+    c.record_links_from || c.linked_records_followed));
   const ungroundedNavigation = !!(evidence.title !== undefined && !evidence.task_result && !urlsplit(c.url).query &&
     out.role === "form_page" && (evidence.has_form || (c.resource_type && !evidence.targeted_ui)));
   for (const [name, meta] of Object.entries(ans.fields as Record<string, any>)) {
-    let guarded = evidence.task_result && ["role", "verb", "critical"].includes(name) && out.role === "business_read" &&
+    let guarded = settledRead && ["role", "verb", "critical"].includes(name) && out.role === "business_read" &&
       (name === "critical" ? (ans[name] ?? out[name]) < 0.5 : (ans[name] ?? out[name]) !== out[name]);
-    guarded ||= ungroundedNavigation && ((name === "critical" && (ans[name] || 0) >= 0.5) ||
-      (name === "role" && ["business_read", "business_write"].includes(ans[name])) ||
+    guarded ||= ungroundedNavigation && ((!uncertain && name === "critical" && (ans[name] || 0) >= 0.5) ||
+      (name === "role" && (ans[name] === "business_write" || !uncertain && ans[name] === "business_read")) ||
       (name === "verb" && ["create", "update", "delete"].includes(ans[name])));
-    if (guarded) out.field_sources[name] = { ...meta, source: "baseline", reason: evidence.task_result ? "task_result" : "navigation_without_result" };
+    if (guarded) out.field_sources[name] = { ...meta, source: "baseline",
+      reason: settledRead ? (evidence.task_result ? "task_result" : "selection_result") : "navigation_without_result" };
     else if (name in ans) {
       out[name] = ans[name];
       out.field_sources[name] = { ...meta, source: decider };
     } else out.field_sources[name] = { ...meta, source: "baseline" };
   }
-  for (const k of ["cost", "usage", "cache_hit"]) if (k in ans) out[k] = ans[k];
+  for (const k of ["cost", "usage", "cache_hit", "decision_evidence"]) if (k in ans) out[k] = ans[k];
   const sources = new Set(Object.values(out.field_sources).map((m: any) => m.source));
   out.source = sources.size > 1 ? "mixed" : sources.values().next().value;
   return out;
+}
+
+function renderedCommand(c: Call) {
+  const body = c.req_body, text = c.res_text;
+  if (!c.command_effect || !successful(c) || !isDict(body) ||
+      !/<partial-response\b/.test(text) || /<(?:error|redirect)\b/.test(text)) return false;
+  const targets = new Set(["javax.faces.", "jakarta.faces."].flatMap(prefix =>
+    body[prefix + "partial.ajax"] === "true" ? String(body[prefix + "partial.render"] || "").split(/\s+/).filter(Boolean) : []));
+  return [...text.matchAll(/<update\b[^>]*\bid=(['"])([^'"]+)\1[^>]*>\s*<!\[CDATA\[(.*?)\]\]>\s*<\/update>/gs)]
+    .some(([, , key, fragment]) => targets.has(key) && /<[a-z][\w:-]*\b/i.test(fragment));
+}
+
+function observedResult(c: Call, role: string, verb: string, rendered: boolean, commandProviders: Set<number>) {
+  if (!successful(c) || !["business_read", "business_write"].includes(role)) return null;
+  if (rendered && c.command_effect === verb) return "observed_command";
+  if (role !== "business_read") return null;
+  const html = c.html_evidence;
+  if (c.record_links_from || c.linked_records_followed || c.selection_query || c.selection_default ||
+      html?.filter_result || html?.document_index) return "observed_result";
+  const url = captureUrl(c.url), referrer = captureUrl(c.referer);
+  if (c.method !== "GET" || !url || !parseQsl(url.query.slice(1)).length) return null;
+  if (commandProviders.has(c.idx) && html?.task_result) return "observed_result";
+  const mime = c.res_mime.split(";", 1)[0].trim().toLowerCase();
+  if (referrer?.origin === url.origin && (fileResponse(c) ||
+      mime === "application/json" && (isDict(c.res_json) || Array.isArray(c.res_json)) && Object.keys(c.res_json).length)) {
+    return "observed_result";
+  }
+  return null;
+}
+
+async function traceDecisions(calls: Call[], task: string, actions: string[], site: string, log: (message: string) => void,
+    cacheDir?: string, dump?: (entry: any) => void, execute = true) {
+  const decisions: Record<string, any>[] = [];
+  let failures = 0, answered = false;
+  const rendered = new Set(calls.filter(renderedCommand).map(c => c.idx));
+  const commandProviders = new Set(calls.filter(c => rendered.has(c.idx)).flatMap(c => (c.depends_on || [])
+    .filter(d => d.from_response_path.startsWith("html.input.")).map(d => calls[d.from_call].idx)));
+  for (let start = 0; start < calls.length; start += D.TRACE_WINDOW) {
+    const window = calls.slice(start, start + D.TRACE_WINDOW);
+    const trace: Record<string, any>[] = [], targets: [number, string[]][] = [];
+    const states = new Map<number, [Call, Record<string, any>, boolean]>();
+    for (const c of window) {
+      const index = c.idx, reason = decisionSkip(c), out = fallback(c, actions, reason || "rules_requested");
+      decisions.push(out);
+      const role = out.role;
+      const observed = observedResult(c, role, out.verb, rendered.has(index), commandProviders);
+      const fields = D.fieldNames(actions).filter(f => !reason && (!observed || f === "business_action"));
+      const summary: Record<string, any> = { index, run: c.run, method: c.method, route: c.path.slice(0, 160), status: c.status ?? null };
+      if (c.record_links_from) summary.record_links_from = c.record_links_from.slice(-8);
+      if (c.linked_records_followed) summary.linked_records_followed = c.linked_records_followed;
+      if (c.depends_on?.length) summary.depends_on = [...new Set(c.depends_on.map(d => calls[d.from_call].idx))].sort((a, b) => a - b).slice(0, 8);
+      if (fields.length || observed) {
+        const state = requestState(c, "openai", role);
+        if (observed) delete state.result_assessment;
+        const pos = start + trace.length;
+        const prep = c.method !== "GET" || Object.keys(state.request.query || {}).length ? pageFor(calls, pos) : null;
+        const controls = prep != null && calls[prep].run === c.run ? {
+          submitted_controls: U.parseControls(calls[prep].res_text)
+            .filter(f => Object.hasOwn(state.request.query || {}, f.name) ||
+              isDict(state.request.body) && Object.hasOwn(state.request.body, f.name))
+            .slice(0, 12).map(f => ({ field: Array.from(f.name).slice(0, 80).join(""), type: f.type })),
+        } : {};
+        summary.evidence = { ...state, ...controls };
+      }
+      if (fields.length) {
+        targets.push([index, fields]);
+        states.set(index, [c, out, summary.evidence.result_assessment === "uncertain"]);
+      }
+      if (observed) for (const field of ["role", "verb", "critical"]) out.field_sources[field].reason = observed;
+      trace.push(summary);
+    }
+    if (!targets.length) continue;
+    const body = D.openaiTraceBody(trace, targets, task, actions, ROLES, VERBS, site);
+    dump?.({ har_indices: targets.map(([index]) => index), body });
+    if (!execute) continue;
+    if (failures >= 5 && !answered) {
+      for (const [, out] of states.values()) for (const meta of Object.values<any>(out.field_sources)) {
+        if (meta.reason === "rules_requested") meta.reason = "circuit_open";
+      }
+      continue;
+    }
+    let answers: Awaited<ReturnType<typeof D.askOpenaiTrace>>;
+    try {
+      answers = await D.askOpenaiTrace(body, actions, ROLES, VERBS, cacheDir);
+    } catch (ex) {
+      failures++;
+      log(`openai trace failed at #${window[0].idx}, using the baseline: ${ex}`);
+      for (const [, out] of states.values()) for (const meta of Object.values<any>(out.field_sources)) {
+        if (meta.reason === "rules_requested") meta.reason = "transport_error";
+      }
+      continue;
+    }
+    for (const [index, answer] of answers) {
+      if (!answer.cache_hit) answered = true;
+      const [c, out, uncertain] = states.get(index)!;
+      mergeDecision("openai", c, out, uncertain, answer);
+    }
+  }
+  if (failures) log(`openai: ${failures} trace batches fell back to the baseline`);
+  return decisions;
 }
 
 // ---------------------------------------------------------------- fields: parameter, page_state, etc.
@@ -939,7 +1316,7 @@ export function pageFor(calls: Call[], i: number): number | null {
 const notEmpty = (v: any) => !(v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length));
 
 /** What the recorded response shows, for the outcome evidence of the handoff (values are templated there). */
-export function responseEvidence(c: Call, fields: Record<string, any>) {
+export function responseEvidence(c: Call, fields: Record<string, any>, includeTraceShape = false) {
   const txt = c.res_text || "", mime = c.res_mime || "";
   const tm = /<title>([\s\S]*?)<\/title>/i.exec(txt);
   const out: Record<string, any> = { status: c.status, mime, bytes: c.res_size, title: (tm ? tm[1] : "").trim() || null };
@@ -951,6 +1328,10 @@ export function responseEvidence(c: Call, fields: Record<string, any>) {
   if (mime.includes("html") || mime.includes("xml")) {
     out.messages = U.htmlMessages(txt).map((m) => m.slice(0, 160)).slice(0, 3);
     out.tables = U.htmlTables(txt).filter((t) => t.length).map((t) => Object.keys(t[0]).slice(0, 12)).slice(0, 3);
+    if (includeTraceShape) {
+      const columns = (c.response_context?.tables || []).filter(shape => !shape.data_rows).map(shape => shape.columns);
+      if (columns.length && out.tables.every((table: string[]) => table.every(k => /^col\d+$/.test(k)))) out.tables = columns;
+    }
   }
   if (c.res_json !== null && c.res_json !== undefined) {
     let j = c.res_json;
@@ -1079,7 +1460,7 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
   const instances: { action: string; ids: number[]; named_by: string }[] = [];
   calls.forEach((c, i) => {
     if (!c.critical || loginIds.has(i) || c.decision.role === "auth") return;
-    if (c.download_redirect_from !== undefined && instances.at(-1)?.ids.at(-1) === c.download_redirect_from) return;
+    if (c.download_redirect_from !== undefined && calls[c.download_redirect_from].critical) return;
     const namedBy = c.decision.business_action ? "business_action" : c.ui_action ? "ui" : "request";
     const name = c.decision.business_action || c.ui_action || `${c.decision.verb} ${c.path}`;
     const first = instances.length ? calls[instances[instances.length - 1].ids[0]] : null;
@@ -1094,7 +1475,9 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
       !c.depends_on?.some((d) => previousIds.includes(d.from_call))));
     const separate = previous && preparation(previous) !== preparation(c) &&
       !c.depends_on?.some((d) => previousIds.includes(d.from_call));
-    if (!instances.length || instances[instances.length - 1].action !== name || repeat || separate || c.route_sibling || previous?.route_sibling)
+    const independentSelection = previous && (previous.selection_default && c.selection_query ||
+      previous.selection_query && c.selection_default);
+    if (!instances.length || instances[instances.length - 1].action !== name || repeat || separate || independentSelection || c.route_sibling || previous?.route_sibling)
       instances.push({ action: name, ids: [], named_by: namedBy });
     instances[instances.length - 1].ids.push(i);
   });
@@ -1173,7 +1556,7 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
         decided_by: c.decision.source, critical_reason: c.critical_reason ?? null,
         body: redact(c.req_body), ui_trigger: c.ui_action,
         ...(c.trigger ? { trigger: c.trigger } : {}),
-        status: c.status, response: responseEvidence(calls[c.download_redirect_to ?? i], fields),
+        status: c.status, response: responseEvidence(calls[c.download_redirect_to ?? i], fields, decider === "openai"),
         fields,
         depends_on: (c.depends_on || []).map((d) => ({ field: d.field, from_har_index: calls[d.from_call].idx, response_path: d.from_response_path,
           in_operation: opIds.has(d.from_call) })),
@@ -1330,7 +1713,7 @@ export async function mapCapture(o: MapOptions) {
     const target = ev && (ev.el?.href || ev.href || (ev.kind === "navigate" ? ev.page : null));
     const targeted = !!(ev && ["click", "submit", "navigate"].includes(ev.kind) &&
       ((target && withoutFragment(target, ev.page || req.url) === withoutFragment(req.url)) ||
-        (recorded && e._resourceType === "document" && ["click", "submit"].includes(ev.kind) &&
+        (!target && recorded && e._resourceType === "document" && ["click", "submit"].includes(ev.kind) &&
           ev.page === qh.referer && t - ev.t >= -150 && t - ev.t <= windowMs)));
     calls.push({
       t, idx: e._idx, run: e._run, method: String(req.method).toUpperCase(), url: req.url, scheme: sp.scheme,
@@ -1379,9 +1762,11 @@ export async function mapCapture(o: MapOptions) {
     c.next = i + 1 < calls.length && calls[i + 1].run === c.run ? `${calls[i + 1].method} ${calls[i + 1].path}` : null;
   });
   findDependencies(calls);
+  markLinkedRecords(calls);
+  markRecordLineage(calls);
   markDownloadRedirects(calls);
-  markLoginBootstrap(calls, biz, windowMs);
-  markSelectionQueries(calls, task);
+  markLoginBootstrap(calls);
+  markSelectionQueries(calls);
 
   const stateProviders = new Map<number, Set<string>>();
   for (const c of calls) {
@@ -1395,16 +1780,23 @@ export async function mapCapture(o: MapOptions) {
   for (const [i, fields] of stateProviders) calls[i].form_state_only = formStateOnly(calls[i], fields);
 
   const decider = D.pick(o.decider);
+  if (decider === "openai" || (o.dump && decider !== "jev")) responseContext(calls, [...secretVals, ...userVals]);
   if (o.dump) {
-    const lines = calls.map((c) => JSON.stringify({ har_index: c.idx,
-      body: D.bodyFor(decider === "jev" ? "jev" : "openai", requestState(c), task, biz, ROLES, VERBS, site) }));
+    const lines: string[] = [];
+    if (decider === "jev") {
+      for (const c of calls) lines.push(JSON.stringify({ har_index: c.idx,
+        body: D.bodyFor("jev", requestState(c), task, biz, ROLES, VERBS, site) }));
+    } else {
+      await traceDecisions(calls, task, biz, site, log, undefined, entry => lines.push(JSON.stringify(entry)), false);
+    }
     writeFileSync(o.dump, lines.join("\n") + "\n");
   }
   log(`decider: ${decider}` + (decider !== "rules" ? ` (${D.modelFor(decider)})` : " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"));
   const failures: string[] = [];
   let answered = 0;
   const cacheDir = o.noDecisionCache ? undefined : o.decisionCacheDir || join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "dadi", "decisions");
-  const decisions = await pool(calls, o.workers ?? 8, async (c) => {
+  const decisions = decider === "openai" ? await traceDecisions(calls, task, biz, site, log, cacheDir) :
+    await pool(calls, o.workers ?? 8, async (c) => {
     if (decider === "rules" || c.polling) return fallback(c, biz, c.polling ? "polling" : "rules_requested");
     if (failures.length >= 5 && !answered) return fallback(c, biz, "circuit_open");
     try {
@@ -1449,6 +1841,7 @@ export async function mapCapture(o: MapOptions) {
       path_template: c.path, reason: c.critical_reason || (c.polling ? "polling" : c.critical ? "above_threshold"
         : c.decision.role === "noise" ? "noise" : "below_threshold"),
       field_sources: c.decision.field_sources || {}, cache_hit: !!c.decision.cache_hit,
+      ...(c.decision.decision_evidence ? { decision_evidence: c.decision.decision_evidence } : {}),
       ...(c.trigger ? { trigger: c.trigger } : {}) })),
     ...entries.filter((e) => e._filter_reason).map((e) => ({ index: e._idx, critical: false, role: "filtered", verb: "none",
       decided_by: "filter", reason: e._filter_reason })),
