@@ -7,6 +7,8 @@ const fieldName = z.string().min(1).refine(
 );
 const primitiveType = z.enum(['string', 'number', 'boolean']);
 const primitiveValue = z.union([z.string(), z.number(), z.boolean()]);
+const routeValue = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/);
+const routeSlot = '{route_value}';
 const sourceSchema = z.union([
   z.strictObject({ input: fieldName }),
   z.strictObject({ context: fieldName }),
@@ -18,6 +20,7 @@ const stepSchema = z.strictObject({
   id: fieldName,
   method: z.enum(['GET', 'POST']),
   path: fieldName,
+  pathInput: z.strictObject({input:fieldName, observed:z.array(routeValue).min(2)}).optional(),
   query: z.record(fieldName, sourceSchema).optional(),
   encoding: z.enum(['form','json']).optional(),
   body: z.record(fieldName, sourceSchema).optional(),
@@ -89,7 +92,13 @@ function validateContract(contract) {
   const steps = new Map();
   for (const step of contract.steps) {
     if (steps.has(step.id)) throw new TypeError('duplicate step id ' + step.id);
-    validatePath(step.path, step.id);
+    if (step.pathInput) {
+      if (step.method !== 'GET' || step.path.split(routeSlot).length !== 2 ||
+          new Set(step.pathInput.observed).size !== step.pathInput.observed.length ||
+          !Object.hasOwn(input,step.pathInput.input) || input[step.pathInput.input] !== 'string')
+        throw new TypeError('Invalid observed read route input');
+      for (const value of step.pathInput.observed) validatePath(step.path.replace(routeSlot,value), step.id);
+    } else validatePath(step.path, step.id);
     if (step.method === 'GET' && step.body !== undefined) throw new TypeError('GET step ' + step.id + ' cannot declare a body');
     if (step.encoding && !step.body) throw new TypeError('Body encoding requires a body on step ' + step.id);
     for (const field of Object.keys(step.query ?? {})) {
@@ -192,6 +201,7 @@ export function compileOperation(candidate) {
   const contract = parseContract(candidate);
   const contextTypes = validateContract(contract);
   const inputShape = Object.fromEntries(Object.entries(contract.input).map(([field, type]) => [field, schemaFor(type)]));
+  for (const step of contract.steps) if (step.pathInput) inputShape[step.pathInput.input] = routeValue;
   const outputShape = Object.fromEntries(Object.entries(contract.output).map(([field, output]) => [field, schemaFor(output.type)]));
   const inputSchema = z.strictObject(inputShape);
   const outputSchema = z.strictObject(outputShape);
@@ -205,7 +215,8 @@ export function compileOperation(candidate) {
     let wrote = false;
 
     for (const step of contract.steps) {
-      const url = new URL(step.path, origin);
+      const path = step.pathInput ? step.path.replace(routeSlot, input[step.pathInput.input]) : step.path;
+      const url = new URL(path, origin);
       if (url.origin !== origin) throw new Error('step ' + step.id + ' path attempts to change origin');
       for (const [wireField, source] of Object.entries(step.query ?? {})) {
         const value = resolveSource(source, input, context, completed, now);

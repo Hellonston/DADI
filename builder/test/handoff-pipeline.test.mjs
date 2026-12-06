@@ -64,19 +64,47 @@ test('portal URL becomes a handoff and only independently verified revisions rea
     {args:{[input]:'east'},expected:{status:'Open'},observation:{path:'/register',before:register,after:register}},
     {args:{[input]:'west'},expected:{status:'Closed'},observation:{path:'/register',before:register,after:register}}
   ];
-  const results = await buildHandoff(handoff,replay,{
+  const owners = {
     loadProjection:key => keyMatches(key) ? projection : null,
     sourceSnapshot:key => keyMatches(key) ? snapshot : null,
     reviewEvidence:() => null,
     loadReference:key => keyMatches(key) ? {...key,cases,effect:'read',open:portal} : null,
     designer:mapping => ({decision:'candidate',name:'search_directory',description:mapping.intent,
       requestRef:mapping.requestRef,question:''})
-  });
+  };
+  const results = await buildHandoff(handoff,replay,owners);
   const published = results.filter(result => result.decision === 'verified');
   assert.deepEqual(published.map(result => result.key.actionId),[search.action_id],JSON.stringify(results));
   assert.equal(published[0].checks.length,4);
   assert.match(results.find(result => result.key.actionId === detail.action_id).question,/how is it selected/);
   assert.match(results.find(result => result.key.actionId === form.action_id).question,/never submitted/);
+
+  const invariant = cases.map(item => ({...item,expected:cases[0].expected}));
+  const rejected = await buildHandoff(handoff,replay,{
+    ...owners,
+    loadReference:key => keyMatches(key) ? {...key,cases:invariant,effect:'read',
+      open:() => assert.fail('Identical results must fail before replay')} : null
+  });
+  const held = rejected.find(result => result.key.actionId === search.action_id);
+  assert.equal(held.decision,'insufficient_evidence');
+  assert.ok(held.question.includes(input));
+  assert.equal(held.entry,undefined);
+
+  let opens = 0;
+  const capped = await buildHandoff(handoff,replay,{
+    ...owners,
+    loadReference:key => keyMatches(key) ? {...key,cases,effect:'read',open:async () => {
+      opens++;
+      const limited = express();
+      limited.get('/register', (_req,res) => res.json(register));
+      limited.get('/search', (_req,res) => res.sendStatus(429));
+      return listen(limited);
+    }} : null
+  });
+  const blocked = capped.find(result => result.key.actionId === search.action_id);
+  assert.equal(blocked.decision,'verification_incomplete');
+  assert.equal(blocked.entry,undefined);
+  assert.equal(opens,1);
 
   const forged = {...published[0].entry,draft:{...published[0].draft,name:'forged'}};
   const catalog = await createVerifiedCatalog(upstream.url,[...results,{decision:'verified',entry:forged}]);
@@ -94,4 +122,43 @@ test('portal URL becomes a handoff and only independently verified revisions rea
     assert.deepEqual((await client.listTools()).tools.map(tool => tool.name),['search_directory']);
     assert.deepEqual((await client.callTool({name:'search_directory',arguments:cases[1].args})).structuredContent,cases[1].expected);
   } finally { await client.close(); }
+});
+
+test('a sibling filename slot is verified only with two observed values', async () => {
+  const origin = 'https://example.com';
+  const key = {portalRef:'example.com',actionId:'act_1',revision:1};
+  const path = '/reports/annual{route_value}.html', ref = 'req.1';
+  const action = {action_id:key.actionId,revision:key.revision,status:'complete',
+    meaning:{name:'Read annual reports',effect:'read'},outcome_evidence:{response:{ref}},
+    requests:[{ref,har_index:0,method:'GET',url:origin + path,template:'replay.json#/operations/act_1/steps/0'}],
+    bindings:[{target:ref + '.path.2',source:'caller',input:'route_value',type:'string'}]};
+  const handoff = {format:'dadi.handoff/1',origin,site:key.portalRef,actions:[action]};
+  const step = {har_index:0,method:'GET',status:200,url:origin + '/reports/annual2025.html',path_template:path,
+    fields:{'path.2':{location:'path',position:2,path_prefix:'annual',path_suffix:'.html',sample:'2025',values:['2025','2026']}},
+    response:{json_keys:['count']}};
+  const replay = {site:key.portalRef,operations:{act_1:{action_id:key.actionId,revision:key.revision,effect:'read',steps:[step]}}};
+  const projection = {count:'number'};
+  const snapshot = evidenceSnapshot(handoffPacket(handoff,replay,action,projection));
+  const state = {stable:true}, seen = [];
+  const item = (value,count) => ({args:{route_value:value},expected:{count},observation:{path:'/state',before:state,after:state}});
+  const owners = {
+    loadProjection:() => projection, sourceSnapshot:() => snapshot, reviewEvidence:() => null,
+    designer:packet => ({decision:'candidate',name:'annual_reports',description:packet.intent,requestRef:packet.requestRef,question:''})
+  };
+  const verify = cases => buildHandoff(handoff,replay,{...owners,loadReference:() => ({...key,cases,effect:'read',open:() => {
+    const app = express();
+    app.get('/state', (_req,res) => res.json(state));
+    for (const [year,count] of [['2025',4],['2026',8]]) app.get('/reports/annual' + year + '.html', (req,res) => {
+      seen.push(req.path);
+      res.json({count});
+    });
+    return listen(app);
+  }})});
+  const [held] = await verify([item('2025',4),item('2027',9)]);
+  assert.equal(held.decision,'insufficient_evidence');
+  assert.deepEqual(seen,[]);
+  const [verified] = await verify([item('2025',4),item('2026',8)]);
+  assert.equal(verified.decision,'verified',JSON.stringify(verified));
+  assert.deepEqual(seen,['/reports/annual2025.html','/reports/annual2025.html','/reports/annual2026.html','/reports/annual2026.html']);
+  assert.equal(verified.entry.operation.inputSchema.safeParse({route_value:'../state'}).success,false);
 });

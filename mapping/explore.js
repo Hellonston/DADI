@@ -36,14 +36,11 @@ const SAFE_FORM = /\b(?:search|buscar|busca|query|filt(?:er|r)\w*|consult\w*|fin
 const SEARCH_FIELD = /^(q|query|search|buscar|keywords?|palabras?([_-]?clave)?|term|termino|término)$/i;
 const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b/i;
 // Language switches: the same site again in another language
-const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang/i; // path-style switches
+const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b/i;
 // a language kept in the query is a switch only when it differs from the page's own language: many portals keep ?lang=es on every link
 const LANG_QUERY = /^(languageId|lang|language|locale|lng|hl|culture|idioma)$/i;
 const LANG_NAME = /^(english|espa[ñn]ol|spanish|portugu[eê]s|fran[cç]ais|deutsch|italiano|en|es|pt|fr|de|it|eng|esp)$/i;
 const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
-// Where the data and the forms usually are, versus institutional pages (any site, Spanish or English)
-const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
-const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
@@ -68,17 +65,19 @@ const normUrl = u => { try { const x = new URL(u); x.hash = ''; return x.toStrin
 
 const SUBMIT = 'button[type=submit],input[type=submit],button:not([type]),input[type=image]';
 
-function linkScore(url, link, source, depth, task) {
-  const u = new URL(url), from = new URL(source);
-  const plain = tokens(link.text), route = tokens(u.pathname);
+function taskOverlap(words, task) {
   const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
   const terms = new Set(task.filter(t => t.length >= 2 && !stop.test(t)).map(t => t.slice(0, 5)));
-  const overlap = words => new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+  return new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+}
+
+function linkScore(url, link, source, depth, task) {
+  const u = new URL(url), from = new URL(source);
+  const plain = taskOverlap(tokens(link.text), task), route = taskOverlap(tokens(u.pathname), task);
   const common = u.pathname.split('/').filter(Boolean).findIndex((part, i) => part !== from.pathname.split('/').filter(Boolean)[i]);
   const affinity = u.origin === from.origin ? Math.min(3, common < 0 ? u.pathname.split('/').filter(Boolean).length : common) : 0;
-  return 5 * Math.min(3, overlap(plain)) + 2 * Math.min(2, overlap(route)) + 2 * affinity -
-    2 * depth - (link.global ? 8 : 0) +
-    (DATA_HINT.test(link.text) ? 2 : 0) - (INSTITUTIONAL.test(link.text) ? 3 : 0);
+  return 5 * Math.min(3, plain) + 2 * Math.min(2, route) + 2 * affinity -
+    2 * depth - (link.global ? 8 : 0);
 }
 
 function selectSubmit(form, start, writes = false) {
@@ -130,7 +129,7 @@ async function describeForms(page) {
   }), SUBMIT);
 }
 
-async function fillAndSubmit(page, form, button, timeLeft, blocked) {
+async function fillAndSubmit(page, form, button, timeLeft, blocked, beforeSubmit) {
   const timeout = ms => Math.max(1, Math.min(ms, timeLeft()));
   const loc = page.locator('form').nth(form.index);
   const control = button.implicit ? loc.locator('input[type=search]').first() : loc.locator(SUBMIT).nth(button.index);
@@ -141,12 +140,16 @@ async function fillAndSubmit(page, form, button, timeLeft, blocked) {
     const el = loc.locator('[name="' + f.name.replace(/"/g, '\\"') + '"]').first();
     try {
       if (f.tag === 'select') {
-        const vals = await el.locator('option').evaluateAll(os => os.map(o => o.value).filter(Boolean));
-        if (vals.length && timeLeft() && !(await blocked())) await el.selectOption(vals[Math.min(1, vals.length - 1)], { timeout: timeout(1500) });
+        const options = await el.locator('option').evaluateAll(os => os.filter(o => o.value && !o.matches(':disabled')).map(o => ({ value: o.value, selected: o.selected })));
+        const value = selectValue(options);
+        if (value != null && timeLeft() && !(await blocked())) await el.selectOption(value, { timeout: timeout(1500) });
       } else if (f.type === 'checkbox' || f.type === 'radio') {
         await el.check({ timeout: timeout(1500) });
       } else if (await el.isVisible()) {
-        if (['date', 'number', 'time', 'datetime-local'].includes(f.type)) {
+        if (f.type === 'date') {
+          const bounds = await el.evaluate(e => ({ value: e.value, min: e.min, max: e.max }));
+          if (timeLeft() && !(await blocked())) await el.fill(recentDate(bounds), { timeout: timeout(1500) });
+        } else if (['number', 'time', 'datetime-local'].includes(f.type)) {
           await el.fill(dummyValue(f), { timeout: timeout(1500) });
         } else {
           await el.fill('', { timeout: timeout(1500) });
@@ -156,10 +159,69 @@ async function fillAndSubmit(page, form, button, timeLeft, blocked) {
     } catch { /* field not interactable: skipped */ }
   }
   if (!(await pause(page, timeLeft)) || await blocked()) return false;
+  beforeSubmit();
   if (button.implicit) await control.press('Enter', { timeout: timeout(3000) });
   else await control.click({ timeout: timeout(3000) });
   await page.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
   return true;
+}
+
+function recentDate({ value, min, max }, now = new Date()) {
+  const prior = new Date(now);
+  prior.setUTCDate(prior.getUTCDate() - 1);
+  const day = prior.toISOString().slice(0, 10);
+  if (value && value <= day) return value;
+  return min && day < min ? min : max && day > max ? max : day;
+}
+
+function selectValue(options) {
+  return (options.find(o => !o.selected) || options[0])?.value;
+}
+
+async function selectCalendar(page, blocked, task, takeStep, timeLeft) {
+  const toggles = page.locator('button:visible,[role=button]:visible,a:visible').filter({ hasNotText: WRITE_LABEL });
+  const candidates = await toggles.evaluateAll(nodes => nodes.flatMap((e, index) => {
+    const href = e.getAttribute('href') || '';
+    const interactive = /^\s*(?:#|javascript:void\(0\);?)?\s*$/i.test(href);
+    const label = (e.getAttribute('aria-label') || e.innerText || '').trim();
+    const opensWidget = e.matches('[aria-haspopup],[aria-controls],[aria-expanded]') || e.querySelector('i,svg');
+    return label && interactive && opensWidget && !e.closest('form') ? [{ index, label }] : [];
+  }));
+  const candidate = candidates.filter(c => !DANGEROUS.test(c.label))
+    .map(c => ({ ...c, score: taskOverlap(tokens(c.label), task) }))
+    .sort((a, b) => b.score - a.score)[0];
+  if (!candidate?.score || timeLeft() <= PAUSE_MS || await blocked() || !takeStep()) return false;
+  const days = page.locator('table:visible td a:visible,[role=dialog]:visible button:visible:enabled');
+  await days.evaluateAll(nodes => { window.__dadiVisibleDays = new WeakSet(nodes); });
+  await toggles.nth(candidate.index).click({ timeout: Math.min(3000, timeLeft()) });
+  if (!(await pause(page, timeLeft)) || await blocked()) return false;
+  const today = new Date().toISOString().slice(0, 10);
+  const choices = await days.evaluateAll(nodes => nodes.map((e, index) => {
+    if (window.__dadiVisibleDays?.has(e)) return { index };
+    const data = e.closest('td')?.dataset;
+    const pad = n => String(n).padStart(2, '0');
+    return { index, date: e.dataset.date || (data && `${data.year}-${pad(Number(data.month) + 1)}-${pad(e.textContent.trim())}`) };
+  }));
+  const selected = choices.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date < today).sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (!selected || !timeLeft() || await blocked()) return false;
+  const source = new URL(page.url());
+  let observed = false;
+  const onRequest = req => {
+    const url = new URL(req.url());
+    if (observed || req.redirectedFrom() || !req.isNavigationRequest() || req.method() !== 'GET' ||
+        url.origin !== source.origin || !url.search || url.search === source.search) return;
+    try { if (req.frame() !== page.mainFrame()) return; } catch { return; }
+    observed = true;
+    intent(candidate.label, { effect: 'read', navigation_action: url.href, page: source.href });
+  };
+  page.on('request', onRequest);
+  try {
+    await days.nth(selected.index).click({ timeout: Math.min(3000, timeLeft()) });
+    await page.waitForLoadState('networkidle', { timeout: Math.max(1, Math.min(6000, timeLeft())) }).catch(() => {});
+  } finally {
+    page.off('request', onRequest);
+  }
+  return observed;
 }
 
 async function login(page, blocked) {
@@ -243,7 +305,7 @@ async function explore() {
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
   const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
   const queue = [], queued = new Map(), visited = new Set(), attempted = new Set(), sections = new Map();
-  let order = 0, pageCount = 0;
+  let order = 0, pageCount = 0, widgetSelected = false;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
   const push = (u, depth, source, link) => {
     if (!u || visited.has(u) || DANGEROUS.test(u) || FILE_EXT.test(u) || !sameSite(u, startUrl)) return;
@@ -329,6 +391,10 @@ async function explore() {
             && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, depth + 1, page.url(), l);
       }
 
+      if (!widgetSelected) {
+        widgetSelected = await selectCalendar(page, blocked, objective, takeStep, timeLeft);
+        if (widgetSelected || !timeLeft() || await blocked() || normUrl(page.url()) !== pageUrl) return;
+      }
       const candidates = [];
       for (const form of forms) {
         // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
@@ -363,11 +429,12 @@ async function explore() {
         const selected = selectSubmit(current, startUrl, !safe && allowWrites);
         if (JSON.stringify(selected) !== JSON.stringify(button)) continue;
         attempted.add(sig);
-        intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
-          safe ? { effect: 'read' } : {});
         try {
-          allowedFormAction = selected.method === 'POST' ? normUrl(selected.action) : null;
-          record.executed = await fillAndSubmit(page, current, selected, timeLeft, blocked);
+          record.executed = await fillAndSubmit(page, current, selected, timeLeft, blocked, () => {
+            intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
+              safe ? { effect: 'read', form_method: selected.method, form_action: selected.action } : {});
+            allowedFormAction = selected.method === 'POST' ? normUrl(selected.action) : null;
+          });
           if (record.executed) Object.assign(record, { action: selected.action, method: selected.method });
           else attempted.delete(sig);
         } finally {

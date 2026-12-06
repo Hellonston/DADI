@@ -44,6 +44,60 @@ class MappingTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(mapper.baseline(call, [])["role"], role)
 
+    def test_sibling_routes_require_matching_action_schema_and_distinct_data(self):
+        def call(path, body, action="list reports"):
+            return dict(url="https://example.com" + path, path=path, run=0, method="GET", status=200,
+                        critical=True, decision=dict(business_action=action, role="business_read", verb="read"),
+                        res_mime="application/json", res_json=body, depends_on=[])
+        first = call("/periods/report2025.html", {"count": 10})
+        for second in (
+            call("/periods/report2026.html", {"count": "11"}),
+            call("/archive/report2026.html", {"count": 11}),
+            call("/periods/report2026.html", {"count": 10}),
+            call("/periods/report2026.html", {"count": 11}, "find archive"),
+        ):
+            with self.subTest(second=second["url"], body=second["res_json"]):
+                mapper.infer_sibling_routes([first, second])
+                self.assertNotIn("route_sibling", first)
+                self.assertNotIn("route_sibling", second)
+        second = call("/periods/report2026.html", {"count": 11})
+        conflicting = [first, second, call("/periods/report2027.html", {"other": 12}), call("/periods/report2028.html", {"other": 13})]
+        mapper.infer_sibling_routes(conflicting)
+        self.assertTrue(all("route_sibling" not in c for c in conflicting))
+        mapper.infer_sibling_routes([first, second])
+        self.assertEqual(first["path"], "/periods/report{route_value}.html")
+        self.assertEqual(first["route_sibling"]["values"], ["2025", "2026"])
+        self.assertEqual(second["route_sibling"]["sample"], "2026")
+
+    def test_grounded_filter_uses_result_rows_not_layout_or_form_controls(self):
+        event = dict(kind="intent", effect="read", t=1000, form_method="POST", form_action="https://example.com/results")
+        self.assertFalse(mapper.observed_filter(event, "https://example.com/other", "POST", "document", 1100, 500))
+        self.assertFalse(mapper.observed_filter(event, event["form_action"], "POST", "document", 3000, 500))
+        submitted = mapper.observed_filter(event, event["form_action"], "POST", "document", 1100, 500)
+        self.assertTrue(submitted)
+        call = dict(method="POST", url=event["form_action"], path="/results", res_mime="text/html", status=200,
+                    resource_type="document", ui_filter=submitted, ui_effect="read", polling=False, sends_secret=False,
+                    req_body={"period": "recent"}, req_headers={}, res_hdr={}, res_json=None, ui_action=None,
+                    prev=None, next=None, depends_on=[])
+        controls = '<table><tr><td><input name="period"></td><td>Period</td></tr></table>'
+        rows = '<tr><th>Item</th><th>Value</th></tr><tr><td>Example</td><td>42</td></tr>'
+        call["res_text"] = controls
+        self.assertFalse(mapper.html_evidence(call, "find values"))
+        call["res_text"] += f'<table>{rows}<tr><td>{controls}</td></tr></table>'
+        call["html_evidence"] = mapper.html_evidence(call, "find values")
+        self.assertTrue(call["html_evidence"]["filter_result"])
+        with patch.object(deciders, "ask", return_value=dict(critical=0.09, fields={"critical": {}})):
+            out = mapper.decide_with("openai", call, "find values", [], "example.com")
+        self.assertTrue(out["critical"] >= 0.5)
+        self.assertEqual(out["field_sources"]["critical"]["reason"], "task_result")
+
+    def test_calendar_filter_matches_selected_date_on_same_origin(self):
+        event = dict(kind="intent", effect="read", t=1000, navigation_action="https://example.com/edition?day=12-03-2025", page="https://example.com/editions")
+        for url, expected in (("https://example.com/edition?day=12-03-2025", True),
+                              ("https://example.com/edition?day=13-03-2025", False),
+                              ("https://other.example.com/edition?day=12-03-2025", False)):
+            self.assertEqual(mapper.observed_filter(event, url, "GET", "document", 1100, 500), expected)
+
     def test_title_alone_does_not_ground_results_but_document_index_does(self):
         call = dict(method="GET", url="https://example.com/info", res_mime="text/html", status=200,
                     resource_type="document", targeted_ui=True)

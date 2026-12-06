@@ -374,7 +374,9 @@ class Runner:
                 v = self.value_for(i, key, f, cx)
                 if v is None:
                     return None
-                segs[f["position"]] = quote(str(v), safe="")
+                if "path_prefix" in f and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", str(v)):
+                    raise ValueError("Invalid route value")
+                segs[f["position"]] = f.get("path_prefix", "") + quote(str(v), safe="") + f.get("path_suffix", "")
         # query
         q = []
         for k, v0 in parse_qsl(u.query, keep_blank_values=True):

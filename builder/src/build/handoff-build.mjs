@@ -30,14 +30,15 @@ function recipe(action, replay, projection, handoff) {
       return fail('Which successfully executed replay step defines ' + request.ref + '?');
     const url = new URL(request.url);
     const captured = new URL(recorded.url);
+    const path = url.pathname.replace('%7Broute_value%7D','{route_value}');
     if (url.origin !== new URL(handoff.origin).origin || url.origin !== captured.origin ||
-        url.pathname !== recorded.path_template || url.search || url.hash || url.username || url.password)
+        path !== recorded.path_template || url.search || url.hash || url.username || url.password)
       return fail('Which original same-origin request defines ' + request.ref + '?');
     if (new Set(captured.searchParams.keys()).size !== [...captured.searchParams].length ||
         Object.keys(recorded.headers ?? {}).some(header => header.toLowerCase() !== 'accept'))
       return fail('Which supported wire recipe preserves the query and headers of ' + request.ref + '?');
 
-    const step = {id:request.ref, method:request.method, path:url.pathname,
+    const step = {id:request.ref, method:request.method, path,
       query:Object.create(null), outputs:Object.create(null)};
     if (recorded.body_kind && recorded.body_kind !== 'none') {
       if (!['form','json'].includes(recorded.body_kind)) return fail(unbound(request.ref + '.body'));
@@ -52,6 +53,19 @@ function recipe(action, replay, projection, handoff) {
       const target = request.ref + '.' + wireKey;
       const bindings = action.bindings?.filter(binding => binding.target === target);
       const b = bindings?.[0], destination = field.location === 'query' ? step.query : field.location === 'body' ? step.body : null;
+      if (field.location === 'path' && typeof field.path_prefix === 'string' && typeof field.path_suffix === 'string') {
+        const segment = step.path.split('/')[field.position];
+        if (action.meaning.effect !== 'read' || step.method !== 'GET' || step.pathInput ||
+            bindings?.length !== 1 || b.source !== 'caller' || b.question || !b.input || b.type !== 'string' ||
+            segment !== field.path_prefix + '{route_value}' + field.path_suffix ||
+            !Array.isArray(field.values) || new Set(field.values).size < 2 || !field.values.includes(field.sample) ||
+            step.path.replace('{route_value}', field.sample) !== captured.pathname)
+          return fail('Which observed sibling routes support ' + target + '?');
+        input[b.input] = 'string';
+        step.pathInput = {input:b.input,observed:field.values};
+        consumed.add(b);
+        continue;
+      }
       if (bindings?.length !== 1 || !destination || b.question) return fail(b?.question || unbound(target));
       consumed.add(b);
       let source;

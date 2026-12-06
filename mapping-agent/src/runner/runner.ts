@@ -217,7 +217,9 @@ export class Runner {
       if (f.location === "path") {
         const v = this.valueFor(i, key, f, cx);
         if (v === null || v === undefined) return null;
-        segs[f.position] = quotePlus(pyStr(v), "utf-8", false);
+        if (f.path_prefix !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(pyStr(v)))
+          throw new Error("Invalid route value");
+        segs[f.position] = (f.path_prefix ?? "") + quotePlus(pyStr(v), "utf-8", false) + (f.path_suffix ?? "");
       }
     }
     const q: [string, string][] = [];
