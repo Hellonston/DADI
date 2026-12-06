@@ -174,13 +174,46 @@ async function describeForms(page) {
     if ((virtual && (f.closest('form') || f.querySelector('form')))) return [];
     const visible = b => !!b.getClientRects().length && getComputedStyle(b).visibility === 'visible' &&
       !b.matches(':disabled,[aria-disabled=true]');
-    const fields = [...f.querySelectorAll(selector.fields)].map((e,index) => {
+    const inputs = [...f.querySelectorAll(selector.fields)];
+    const textFields = inputs.filter(e => ['text','search','number'].includes(e.type) && visible(e) && !e.readOnly);
+    const exampleCue = /\b(?:e\.\s*g\.|for example|examples?|p\.\s*ej\.|por ejemplo|ejemplos?)\s*[:,]?\s*/i;
+    const exampleTail = text => {
+      const tail = text.split(exampleCue)[1]?.trim().replace(/\)$/, '').trim();
+      return tail && !/\b(?:or|and|to get|such as|u|para)\b/i.test(tail) ? tail : '';
+    };
+    const examplesIn = node => {
+      if (!node || !visible(node) || !exampleCue.test(node.innerText) && !/^\s*try\b/i.test(node.innerText)) return [];
+      const cue = node.innerText.match(exampleCue) || node.innerText.match(/^\s*try\b/i);
+      const beforeCueEnd = cue.index + cue[0].length;
+      const marked = [...node.querySelectorAll('code,samp,kbd,strong,b,em')].filter(visible)
+        .map(element => element.innerText.trim())
+        .filter(text => text && node.innerText.indexOf(text) >= beforeCueEnd);
+      if (marked.length) return marked;
+      return [exampleTail(node.innerText)];
+    };
+    const adjacentHelp = [];
+    if (textFields.length === 1) {
+      for (let node = f.nextElementSibling; node?.matches('p,small,aside') && !node.querySelector(selector.fields);
+        node = node.nextElementSibling) {
+        if (visible(node) && node.innerText.trim()) {
+          adjacentHelp.push(node);
+          break;
+        }
+      }
+    }
+    const fields = inputs.map((e,index) => {
       const lbl = e.labels?.[0];
+      const descriptions = (e.getAttribute('aria-describedby') || '').split(/\s+/)
+        .filter(Boolean).map(id => document.getElementById(id));
+      const examples = [exampleTail(e.placeholder || ''), ...examplesIn(lbl), ...descriptions.flatMap(examplesIn),
+        ...(textFields[0] === e ? adjacentHelp.flatMap(examplesIn) : [])]
+        .filter(Boolean).map(value => value.replace(/\s+/g,' '));
       return { index, tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
                placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : e.getAttribute('aria-label') || '', hidden: e.type === 'hidden',
                value: e.value, min: e.min, max: e.max,
                options: e.tagName === 'SELECT' ? [...e.options].filter(o => o.value && !o.matches(':disabled')).map(o => ({ value:o.value, selected:o.selected })) : [],
                suggestions: [...(e.list?.options || [])].filter(o => !o.disabled).map(o => o.value),
+               examples: [...new Set(examples)],
                keyHandler: !!(e.onkeydown || e.onkeypress || e.onkeyup),
                editable: !e.matches('[readonly]') && visible(e) };
     });
@@ -234,7 +267,7 @@ function initialSearch(form, button, links) {
   return Object.fromEntries(searchFields(form).flatMap(f => {
     const linked = linkedValues(button,f,links).next().value;
     const value = f.type === 'select-one' ? selectValue(f.options) : f.type === 'date' ? recentDate(f) :
-      (searchValue(f.value) ? f.value : linked ?? f.suggestions.find(searchValue));
+      (searchValue(f.value) ? f.value : linked ?? f.suggestions.find(searchValue) ?? f.examples?.find(searchValue));
     return value === undefined ? [] : [[f.name,value]];
   }));
 }
@@ -270,6 +303,7 @@ function otherSearchValue(form, button, first, {links = [], cells = []} = {}, {o
   };
   return (!onlyLinks && find(f => f.options.find(o => distinct(f,o.value))?.value)) ||
     find(resultValue) || (!onlyLinks && (find(f => f.suggestions.find(v => distinct(f,v))) ||
+      find(f => f.examples?.find(v => distinct(f,v))) ||
       find(f => f.type === 'date' ? adjacentDate(first[f.name],f) : undefined))) || undefined;
 }
 
@@ -366,7 +400,8 @@ async function triggerJsSearch(page, frame, form, button, timeLeft, blocked, act
   if (!await control.isVisible() || !await field.isVisible() || await blocked()) return null;
   if (await field.inputValue() !== active.value)
     await field.fill(active.value,{timeout:timeout(1500)});
-  if (await field.inputValue() !== active.value || !(await pause(page,timeLeft)) || await blocked()) return null;
+  if (await field.inputValue() !== active.value || await field.evaluate(e => e.matches(':invalid')) ||
+      !(await pause(page,timeLeft)) || await blocked()) return null;
   const response = page.waitForResponse(res => active.request === res.request(),
     {timeout:timeout(5000)}).catch(() => null);
   active.armed = true;
@@ -410,9 +445,7 @@ async function selectCalendar(page, blocked, task, takeStep, timeLeft, intent) {
   const today = new Date().toISOString().slice(0, 10);
   const choices = await days.evaluateAll(nodes => nodes.map((e, index) => {
     if (window.__dadiVisibleDays?.has(e)) return { index };
-    const data = e.closest('td')?.dataset;
-    const pad = n => String(n).padStart(2, '0');
-    return { index, date: e.dataset.date || (data && `${data.year}-${pad(Number(data.month) + 1)}-${pad(e.textContent.trim())}`) };
+    return { index, date: e.querySelector('time[datetime]')?.dateTime || e.dataset.date };
   }));
   const selected = choices.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date < today).sort((a, b) => b.date.localeCompare(a.date))[0];
   if (!selected || !timeLeft() || await blocked()) return false;

@@ -22,7 +22,7 @@ test('uses a visible calendar to navigate to the most recent past day', { timeou
       <dialog role="dialog">
         <button data-date="2099-01-01">Future</button>
         <button data-date="2024-01-01" onclick="location.href='/result?when=2024-01-01'">January 1</button>
-        <table><tr><td data-year="2024" data-month="0"><a href="/result?when=archive_entry_2">2</a></td></tr></table>
+        <table><tr><td><a href="/result?when=archive_entry_2"><time datetime="2024-01-02">2</time></a></td></tr></table>
       </dialog>` : '<h1>Result</h1>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -345,6 +345,48 @@ test('skips ambiguous JS controls and stops before a JS search can send a write'
   assert.deepEqual(seen.filter(([,path]) => path !== '/favicon.ico'),[['GET','/']]);
   const actions = (await readFile(join(dir,'actions.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
   assert.match(actions.find(a => a.kind === 'blocked')?.reason,/potential write/);
+});
+
+test('fills empty searches only with explicit nearby or field-associated examples', {timeout:35000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    res.setHeader('Content-Type','text/html');
+    if (url.pathname !== '/') {
+      seen.push([url.pathname,url.searchParams.get('term')]);
+      return res.end('<p>Matching results</p>');
+    }
+    res.end(`
+      <form role="search">
+        <input type="search" name="phrase" placeholder="Example: Maple A" aria-describedby="example">
+        <p id="example">For example: <code>Cedar B</code>.</p>
+        <button type="button" onclick="run(this,'/explicit')">Search trees</button>
+      </form>
+      <form role="search">
+        <input type="search" name="park" placeholder="Enter a park name">
+        <button type="button" onclick="run(this,'/adjacent')">Search parks</button>
+      </form>
+      <p>Try <strong>North Hill</strong> or <strong>South Hill</strong>.</p>
+      <form role="search">
+        <input type="search" name="leaf" placeholder="Search leaves by name">
+        <button type="button" onclick="run(this,'/hint')">Search leaves</button>
+      </form>
+      <p>See the <code>map legend</code> for details.</p>
+      <script>function run(button,path) {
+        fetch(path + '?term=' + encodeURIComponent(button.form.querySelector('input').value)).catch(()=>{});
+      }</script>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-page-examples-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Find trees parks leaves','--max-pages=1'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.deepEqual(seen.filter(([p]) => p !== '/favicon.ico'),[
+    ['/explicit','Maple A'],['/explicit','Cedar B'],['/adjacent','North Hill'],['/adjacent','South Hill'],
+  ],stdout);
 });
 
 test('stops a JS search on mutation-like JSON or a challenge response', {timeout:45000}, async t => {
