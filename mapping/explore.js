@@ -3,7 +3,6 @@
 //
 // Usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed] [--task="text"]
 // Optional login: DADI_USER and DADI_PASS as environment variables (never on the command line).
-const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const { INIT } = require('./instrument');
@@ -17,19 +16,13 @@ const maxPages = parseInt(opt('max-pages', '20'), 10);
 const loginUrl = opt('login-url', null);
 const allowWrites = args.includes('--allow-writes');
 const headless = !args.includes('--headed');
-const taskWords = new Set((opt('task', '') || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  .split(/[^a-z0-9]+/).filter(w => w.length >= 4));
-if (!startUrl) { console.error('usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed]'); process.exit(1); }
+const tokens = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || [];
+const taskWords = tokens(opt('task', '') || '');
 
 // Universal safety rules
 const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eliminar|borrar|anular|remove|destroy|unsubscribe|desuscrib/i;
-// A POST form is submitted in safe mode only when its own name, action or button says it searches, filters or calculates
-// (or it has a search box), and its button does not say it saves, sends, requests or creates anything.
-const SAFE_FORM = /search|buscar|busca|query|filtr|consult|find|lookup|calcul|simula|estimat|indicador/i;
-const SEARCH_FIELD = /^(q|query|search|buscar|keywords?|palabras?([_-]?clave)?|term|termino|término)$/i;
+const SAFE_FORM = /\b(?:search|buscar|busca|query|filt(?:er|r)\w*|consult\w*|find|lookup)\b/i;
 const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b/i;
-// Liferay resource phase (p_p_lifecycle=2) only serves data by spec
-const READ_ONLY_ACTION = /[?&]p_p_lifecycle=2(&|$)/;
 // Language switches: the same site again in another language
 const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang/i; // path-style switches
 // a language kept in the query is a switch only when it differs from the page's own language: many portals keep ?lang=es on every link
@@ -42,10 +35,10 @@ const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corp
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
+const PERSONAL = /\b(?:rut|run|dni|pasaporte|password|correo|email|tel[eé]fono|celular|direcci[oó]n|apellido)\b/i;
+const pause = page => page.waitForTimeout(1000 + Math.random() * 2000);
 
-fs.mkdirSync(outDir, { recursive: true });
 const actionsFile = path.join(outDir, 'actions.jsonl');
-fs.writeFileSync(actionsFile, '');
 const log = a => fs.appendFileSync(actionsFile, JSON.stringify(a) + '\n');
 const intent = (text, extra = {}) => log({ kind: 'intent', t: Date.now(), intent: String(text).replace(/\s+/g, ' ').trim(), ...extra });
 const formsSeen = [];
@@ -55,6 +48,29 @@ function sameSite(u, base) {
   catch { return false; }
 }
 const normUrl = u => { try { const x = new URL(u); x.hash = ''; return x.toString(); } catch { return null; } };
+const SUBMIT = 'button[type=submit],input[type=submit],button:not([type]),input[type=image]';
+
+function linkScore(url, link, source, depth, task) {
+  const u = new URL(url), from = new URL(source);
+  const plain = tokens(link.text), route = tokens(u.pathname);
+  const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
+  const terms = new Set(task.filter(t => t.length >= 2 && !stop.test(t)).map(t => t.slice(0, 5)));
+  const overlap = words => new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+  const common = u.pathname.split('/').filter(Boolean).findIndex((part, i) => part !== from.pathname.split('/').filter(Boolean)[i]);
+  const affinity = u.origin === from.origin ? Math.min(3, common < 0 ? u.pathname.split('/').filter(Boolean).length : common) : 0;
+  return 5 * Math.min(3, overlap(plain)) + 2 * Math.min(2, overlap(route)) + 2 * affinity -
+    2 * depth - (link.global ? 8 : 0) +
+    (DATA_HINT.test(link.text) ? 2 : 0) - (INSTITUTIONAL.test(link.text) ? 3 : 0);
+}
+
+function selectSubmit(form, start, writes = false) {
+  const risky = form.fields.some(f => !f.hidden && PERSONAL.test(`${f.type} ${f.name} ${f.label} ${f.placeholder}`.replace(/[_-]+/g, ' ')));
+  if (form.hasPassword || (!writes && risky)) return null;
+  const candidates = form.buttons.filter(b => sameSite(b.action, start) && /^https?:/.test(b.action) && /^(GET|POST)$/.test(b.method) &&
+    (!b.target || b.target === '_self') && !DANGEROUS.test(b.action + ' ' + b.label) &&
+    (writes || (SAFE_FORM.test(b.label) && !WRITE_LABEL.test(b.label) && !WRITE_LABEL.test(new URL(b.action).pathname.replace(/[_-]+/g, ' ')))));
+  return candidates.length === 1 ? candidates[0] : null;
+}
 
 function dummyValue(f) {
   const k = `${f.type} ${f.name} ${f.id} ${f.label} ${f.placeholder}`.toLowerCase();
@@ -67,46 +83,58 @@ function dummyValue(f) {
 }
 
 async function describeForms(page) {
-  return page.$$eval('form', forms => forms.map((f, i) => {
+  return page.$$eval('form', (forms, selector) => forms.map((f, i) => {
     const fields = [...f.querySelectorAll('input,select,textarea')].map(e => {
       const lbl = e.id && document.querySelector(`label[for="${e.id}"]`);
       return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
                placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : '', hidden: e.type === 'hidden' };
     });
-    const submits = [...f.querySelectorAll('button,input[type=submit],input[type=image],input[type=button]')].map(b => (b.innerText || b.value || b.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const label = b => (b.innerText || b.value || b.getAttribute('aria-label') || b.alt || b.name || '').replace(/\s+/g, ' ').trim();
+    const submits = [...f.querySelectorAll('button,input[type=submit],input[type=image],input[type=button]')].map(label).filter(Boolean);
+    const buttons = [...f.querySelectorAll(selector)].map((b, index) => ({ index, label: label(b),
+      action: b.hasAttribute('formaction') ? b.formAction : f.action,
+      method: (b.getAttribute('formmethod') || f.method).toUpperCase(),
+      target: b.getAttribute('formtarget') || f.target,
+      usable: !!b.getClientRects().length && getComputedStyle(b).visibility === 'visible' && !b.matches(':disabled') }))
+      .filter(b => b.usable);
     return { index: i, method: (f.getAttribute('method') || 'GET').toUpperCase(), action: new URL(f.getAttribute('action') || '', location.href).href,
-             id: f.getAttribute('id') || f.getAttribute('name') || '', fields, submits, hasPassword: fields.some(x => x.type === 'password') };
-  }));
+             id: f.getAttribute('id') || f.getAttribute('name') || '', fields, submits, buttons, hasPassword: fields.some(x => x.type === 'password') };
+  }), SUBMIT);
 }
 
-async function fillAndSubmit(page, form) {
+async function fillAndSubmit(page, form, button, blocked) {
   const loc = page.locator('form').nth(form.index);
+  const btn = loc.locator(SUBMIT).nth(button.index);
+  if (!(await btn.isVisible()) || await blocked()) return false;
   for (const f of form.fields) {
     if (f.hidden || !f.name || ['submit', 'button', 'image', 'reset', 'file', 'password'].includes(f.type)) continue;
     const el = loc.locator(`[name="${f.name.replace(/"/g, '\\"')}"]`).first();
     try {
+      if (await blocked()) return false;
       if (f.tag === 'select') {
         const vals = await el.locator('option').evaluateAll(os => os.map(o => o.value).filter(v => v !== ''));
         if (vals.length) await el.selectOption(vals[Math.min(1, vals.length - 1)], { timeout: 1500 });
       } else if (f.type === 'checkbox' || f.type === 'radio') {
         await el.check({ timeout: 1500 });
       } else if (await el.isVisible()) {
-        await el.fill(dummyValue(f), { timeout: 1500 });
+        await el.fill('', { timeout: 1500 });
+        await el.pressSequentially(dummyValue(f), { delay: 70, timeout: 1500 });
       }
     } catch { /* field not interactable: skipped */ }
   }
-  const btn = loc.locator('button[type=submit],input[type=submit],button:not([type]),input[type=image]').first();
-  await Promise.all([
-    page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}),
-    (await btn.count()) ? btn.click({ timeout: 3000 }).catch(() => loc.evaluate(f => f.submit())) : loc.evaluate(f => f.submit()),
-  ]);
-  await page.waitForTimeout(800);
+  await pause(page);
+  if (await blocked()) return false;
+  await btn.click({ timeout: 3000 });
+  await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+  await pause(page);
+  return true;
 }
 
-async function login(page) {
+async function login(page, blocked) {
   const user = process.env.DADI_USER, pass = process.env.DADI_PASS;
   if (!user || !pass) return false;
   await page.goto(loginUrl || startUrl, { waitUntil: 'domcontentloaded' });
+  if (await blocked()) return false;
   const pwd = page.locator('input[type=password]').first();
   if (!(await pwd.count())) { console.log('No password field found; continuing without login.'); return false; }
   intent('log in');
@@ -114,7 +142,9 @@ async function login(page) {
   const scope = (await form.count()) ? form : page;
   const userField = scope.locator('input[type=email],input[type=text],input:not([type])').first();
   await userField.fill(user);
+  if (await blocked()) return false;
   await pwd.fill(pass);
+  if (await blocked()) return false;
   const btn = scope.locator('button[type=submit],input[type=submit],button:not([type])').first();
   await Promise.all([page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}),
     (await btn.count()) ? btn.click() : pwd.press('Enter')]);
@@ -123,46 +153,81 @@ async function login(page) {
   return true;
 }
 
-(async () => {
+async function explore() {
+  if (!startUrl) throw new Error('usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed]');
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(actionsFile, '');
+  const { chromium } = require('playwright');
   const browser = await chromium.launch({ headless });
   const context = await browser.newContext({ recordHar: { path: path.join(outDir, 'network.har'), content: 'embed' },
-                                             ignoreHTTPSErrors: true, locale: 'es-CL' });
+                                             acceptDownloads: false, serviceWorkers: 'block', locale: 'es-CL' });
   await context.exposeBinding('__dadiLog', (_s, a) => log(a));
   await context.addInitScript(INIT);
   const page = await context.newPage();
+  let blockedReason = null, allowedFormAction = null, authenticating = !!(process.env.DADI_USER && process.env.DADI_PASS);
+  const stop = (reason, url) => {
+    if (blockedReason) return;
+    blockedReason = reason;
+    log({ kind: 'blocked', t: Date.now(), page: url, reason });
+    console.log(`Blocked (${reason}): stopping the exploration.`);
+  };
+  page.on('response', response => {
+    if (sameSite(response.url(), startUrl) && [403, 429].includes(response.status())) {
+      stop(`HTTP ${response.status()}`, response.url());
+    }
+  });
+  await context.route('**/*', async route => {
+    const req = route.request();
+    if (blockedReason) return route.abort();
+    if (req.isNavigationRequest()) {
+      try {
+        const frame = req.frame();
+        if (frame.page() !== page || (frame === page.mainFrame() && !sameSite(req.url(), startUrl))) {
+          return route.abort();
+        }
+      } catch { return route.abort(); }
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method()) && !(authenticating && sameSite(req.url(), startUrl)) &&
+        !(allowedFormAction && req.method() === 'POST' && normUrl(req.url()) === allowedFormAction)) {
+      return route.abort();
+    }
+    return route.continue();
+  });
+  context.on('page', popup => { if (popup !== page) popup.close().catch(() => {}); });
+  const inspectBlock = async () => {
+    if (await page.$(CAPTCHA_SELECTOR).catch(() => null)) stop('captcha', page.url());
+    return blockedReason;
+  };
   page.on('dialog', d => d.dismiss().catch(() => {}));
   log({ kind: 'start', t: Date.now(), page: startUrl });
+  if (authenticating) {
+    await login(page, inspectBlock);
+    authenticating = false;
+  }
 
-  await login(page);
   // Priority instead of plain breadth-first: pages with data or forms first, institutional pages last,
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
   const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
   const queue = [], queued = new Set(), visited = new Set(), formsDone = new Set(), sections = new Map();
   let order = 0;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
-  const score = (u, text, richPage) => {
-    const hay = (decodeURIComponent(new URL(u).pathname + ' ' + new URL(u).search) + ' ' + text).toLowerCase();
-    const plain = hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    let sc = 0;
-    if (DATA_HINT.test(hay)) sc += 3;
-    if (INSTITUTIONAL.test(hay)) sc -= 2;
-    if (new URL(u).search) sc += 1;
-    sc += Math.min(6, 2 * [...taskWords].filter(w => plain.includes(w)).length);
-    if (richPage) sc += 1;
-    return sc;
-  };
-  const push = (u, text = '', richPage = false) => {
-    if (!u || queued.has(u) || visited.has(u)) return;
+  const push = (u, sc, depth) => {
+    if (!u || visited.has(u)) return;
+    if (queued.has(u)) {
+      const prior = queue.find(q => q.url === u);
+      if (prior && sc > prior.sc) Object.assign(prior, { sc, depth });
+      return;
+    }
     queued.add(u);
-    queue.push({ url: u, sc: score(u, text, richPage), i: order++ });
+    queue.push({ url: u, sc, depth, i: order++ });
   };
   const pop = () => {
     let best = -1, bestSc = -Infinity;
     queue.forEach((q, k) => {
-      const sc = q.sc - Math.max(0, (sections.get(section(q.url)) || 0) - 1);   // spread across sections
+      const sc = q.sc - Math.max(0, (sections.get(section(q.url)) || 0) - 2);
       if (sc > bestSc || (sc === bestSc && q.i < queue[best].i)) { best = k; bestSc = sc; }
     });
-    return queue.splice(best, 1)[0].url;
+    return queue.splice(best, 1)[0];
   };
   const langOf = u => { try { for (const [k, v] of new URL(u).searchParams) if (LANG_QUERY.test(k) && v) return v.toLowerCase().slice(0, 2); } catch {} return ''; };
   const isLanguageLink = (n, text, hreflang, pageLang = '') => {
@@ -172,10 +237,10 @@ async function login(page) {
     const seg = new URL(n).pathname.split('/')[1] || '';
     return LANG_SEG.test(seg) && seg.toLowerCase() !== startLang.toLowerCase();
   };
-  if (page.url() !== 'about:blank') push(normUrl(page.url()), '', true);
-  push(normUrl(startUrl), '', true);
-  while (queue.length && visited.size < maxPages) {
-    const url = normUrl(pop());
+  if (page.url() !== 'about:blank') push(normUrl(page.url()), 100, 0);
+  push(normUrl(startUrl), 100, 0);
+  while (queue.length && visited.size < maxPages && !blockedReason) {
+    const { url, depth } = pop();
     if (!url || visited.has(url) || DANGEROUS.test(url) || FILE_EXT.test(url) || !sameSite(url, startUrl)) continue;
     visited.add(url);
     sections.set(section(url), (sections.get(section(url)) || 0) + 1);
@@ -183,56 +248,62 @@ async function login(page) {
     const qk = [...u0.searchParams.keys()];
     intent(`view ${u0.pathname}${qk.length ? '?' + qk.map(k => k + '={…}').join('&') : ''}`);
     try {
-      const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+      const link = page.locator('a[href]:visible').filter({ hasNotText: WRITE_LABEL });
+      const idx = await link.evaluateAll((links, target) => links.findIndex(a => a.href.split('#')[0] === target &&
+          (!a.target || a.target === '_self') && !a.hasAttribute('download')), url).catch(() => -1);
+      let resp;
+      if (idx >= 0) {
+        await link.nth(idx).click({ timeout: 3000 });
+        await page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => {});
+      } else {
+        resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+      }
       await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
       const title = (await page.title()).trim() || new URL(url).pathname;
       console.log(`[${visited.size}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
       // blocked or challenged: stop here, never retry or work around it
       const status = resp ? resp.status() : 0;
-      const captcha = await page.$(CAPTCHA_SELECTOR).catch(() => null);
-      if (status === 403 || status === 429 || captcha) {
-        const why = captcha ? 'captcha' : `HTTP ${status}`;
-        log({ kind: 'blocked', t: Date.now(), page: url, reason: why });
-        console.log(`Blocked (${why}) on ${url}: stopping the exploration.`);
-        break;
-      }
+      if (status === 403 || status === 429) stop(`HTTP ${status}`, url);
+      if (await inspectBlock()) break;
+      await page.mouse.wheel(0, 350);
+      await pause(page);
+      if (await inspectBlock()) break;
 
       const forms = await describeForms(page);
       const editable = f => f.fields.filter(x => x.name && !x.hidden && !['submit', 'button', 'image', 'reset'].includes(x.type));
-      const rich = forms.some(f => editable(f).length) || (await page.$$eval('table', ts => ts.filter(t => t.rows.length > 2).length)) > 0;
+      if (forms.some(f => f.hasPassword) && !authenticating) continue;
       const pageLang = langOf(page.url()) || String(await page.evaluate(() => document.documentElement.lang || '').catch(() => '')).toLowerCase().slice(0, 2);
-      const links = await page.$$eval('a[href]', as => as.map(a => ({ href: a.href, text: (a.innerText || a.title || '').trim().slice(0, 60),
-                                                                     hreflang: a.getAttribute('hreflang') || '' })));
+      const links = await page.$$eval('a[href]:visible', as => as.map(a => ({ href: a.href, text: (a.innerText || a.title || '').trim().slice(0, 120),
+        hreflang: a.getAttribute('hreflang') || '', global: !!a.closest('header,nav,footer,[role=navigation]') })));
       for (const l of links) {
         const n = normUrl(l.href);
-        if (n && /^https?:/.test(n) && !visited.has(n) && sameSite(n, startUrl) && !DANGEROUS.test(n + ' ' + l.text) && !FILE_EXT.test(n)
-            && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, l.text, rich);
+        if (n && /^https?:/.test(n) && !visited.has(n) && sameSite(n, startUrl) && !DANGEROUS.test(n + ' ' + l.text) && !WRITE_LABEL.test(l.text) && !FILE_EXT.test(n)
+            && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, linkScore(n, l, page.url(), depth + 1, taskWords), depth + 1);
       }
 
       for (const form of forms) {
+        if (await inspectBlock()) break;
         const sig = `${form.method} ${form.action.split('?')[0]} ${form.fields.map(f => f.name).sort().join(',')}`;
         // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
         if (formsDone.has(sig) || form.hasPassword || !editable(form).length) continue;
         formsDone.add(sig);
-        const text = `${form.id} ${form.action} ${form.submits.join(' ')} ${form.fields.map(f => f.name + ' ' + f.label + ' ' + f.placeholder).join(' ')}`;
-        const label = `${form.id} ${form.submits.join(' ')}`;
-        // GET is not proof of a read (surveys and votes often use GET): a GET form whose button says it sends or saves
-        // something is submitted only when it also looks like a search
-        const looksSearch = SAFE_FORM.test(`${label} ${form.action}`) || form.fields.some(f => !f.hidden && SEARCH_FIELD.test(f.name));
-        const safe = READ_ONLY_ACTION.test(form.action) || (looksSearch && !WRITE_LABEL.test(label)) ||
-          (form.method === 'GET' && !WRITE_LABEL.test(label));
-        const risky = DANGEROUS.test(text);
+        const safe = selectSubmit(form, startUrl);
+        const button = safe || (allowWrites && selectSubmit(form, startUrl, true));
         const record = { page: url, page_title: title, method: form.method, action: form.action, id: form.id,
                          submits: form.submits, fields: form.fields.filter(f => !f.hidden).map(f => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),
                          hidden_fields: form.fields.filter(f => f.hidden).map(f => f.name), executed: false };
-        if ((safe && !risky) || (allowWrites && !risky)) {
-          // effect "read": submitted because it looks read-only (search, filter, calculator), not because writes are allowed
-          intent(`form "${form.submits[0] || form.id || 'unnamed'}" ${form.method} ${new URL(form.action).pathname}`, safe && !risky ? { effect: 'read' } : {});
-          await fillAndSubmit(page, form);
-          record.executed = true;
-          if (page.url() !== url) { intent(`view ${u0.pathname}`); await page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => {}); }
-        }
         formsSeen.push(record);
+        if (button) {
+          intent(`form "${button.label || form.id || 'unnamed'}" ${button.method} ${new URL(button.action).pathname}`, safe ? { effect: 'read' } : {});
+          try {
+            allowedFormAction = button.method === 'POST' ? normUrl(button.action) : null;
+            record.executed = await fillAndSubmit(page, form, button, inspectBlock);
+            if (record.executed) Object.assign(record, { action: button.action, method: button.method });
+          } finally {
+            allowedFormAction = null;
+          }
+        }
+        if (await inspectBlock() || page.url() !== url) break;
       }
     } catch (e) {
       console.log(`  error on ${url}: ${e.message.split('\n')[0]}`);
@@ -245,4 +316,7 @@ async function login(page) {
   require('./scrub').scrubRun(outDir);
   const writes = formsSeen.filter(f => !f.executed).length;
   console.log(`Done: ${visited.size} pages, ${formsSeen.length} forms (${writes} write forms not submitted, see forms.json) -> ${outDir}`);
-})();
+}
+
+module.exports = { linkScore, selectSubmit, tokens };
+if (require.main === module) explore().catch(error => { console.error(error); process.exitCode = 1; });

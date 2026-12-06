@@ -335,24 +335,32 @@ def html_evidence(c, task):
     title = title_of(c["res_text"])
     heading = re.search(r"<h1\b[^>]*>(.*?)</h1>", html, re.I | re.S)
     tables = U.html_tables(html, max_rows=2)
+    has_form = bool(re.search(r"<form\b", html, re.I))
     lists = []
-    for m in re.finditer(r"<(?:ul|ol)\b[^>]*>(.*?)</(?:ul|ol)>", html, re.I | re.S):
-        items = re.findall(r"<li\b[^>]*>(.*?)</li>", m[1], re.I | re.S)
+    files = re.compile(r"\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)$", re.I)
+    for m in re.finditer(r"<(ul|ol)\b[^>]*>(.*?)</\1>", html, re.I | re.S):
+        items = re.findall(r"<li\b[^>]*>(.*?)</li>", m[2], re.I | re.S)
         linked = defaultdict(set)
-        for href in re.findall(r"""\bhref\s*=\s*["']([^"']+)["']""", m[1], re.I):
-            path, _, query = U._unescape(href).partition("?")
+        documents = set()
+        hrefs = re.findall(r"""\bhref\s*=\s*["']([^"']+)["']""", m[2], re.I)
+        for href in hrefs:
+            path, _, query = U._unescape(href).split("#")[0].partition("?")
+            if files.search(path):
+                documents.add(path)
             if query:
                 linked[(path, tuple(k for k, _ in parse_qsl(query)))].add(query)
         descriptive = sum(bool(re.sub(r"<[^>]+>", "", re.sub(r"<a\b[^>]*>.*?</a>", "", item, flags=re.I | re.S)).strip()) for item in items)
-        if len(items) >= 2 and (descriptive >= 2 or any(len(values) >= 2 for values in linked.values())):
+        prose = descriptive >= 2 and (m[1].lower() == "ol" or (not has_form and (not hrefs or len(hrefs) >= len(items))))
+        if len(items) >= 2 and (prose or len(documents) >= 2 or any(len(values) >= 2 for values in linked.values())):
             lists.append(m[0])
     sp = urlsplit(c["url"])
     terms = task_terms(task)
     def matching(text):
         return sorted(terms & task_terms(re.sub(r"<[^>]+>", " ", text)))
-    context = " ".join((title, heading[1] if heading else "", sp.path, " ".join(k for k, _ in parse_qsl(sp.query))))
+    headings = [h for h in re.findall(r"<h[1-6]\b[^>]*>(.*?)</h[1-6]>", html, re.I | re.S)
+                if U._unescape(re.sub(r"<[^>]+>", "", h)).strip().lower() != title.lower()]
+    context = " ".join((*headings, sp.path, " ".join(k for k, _ in parse_qsl(sp.query))))
     matched = matching(" ".join((context, *(" ".join(t[0]) for t in tables), *(x[:1000] for x in lists[:3]))))
-    has_form = bool(re.search(r"<form\b", html, re.I))
     targeted = c.get("targeted_ui", False)
     structured = bool(tables or lists)
     document = c.get("resource_type") == "document"
@@ -366,7 +374,7 @@ def html_evidence(c, task):
                           and any(re.fullmatch(r"(?:date|fecha)", x) for x in columns))
     # A standalone document with records (or an explicitly targeted relevant page) can carry the business result.
     result = bool((structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
-                  (targeted and ((structured or matched) and not (has_form and not structured))) or
+                  (targeted and matched and not (has_form and not structured)) or
                   (not task.strip() and document and ((structured and title) or record_selector)) or document_index)
     return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
             "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
@@ -595,8 +603,9 @@ def decide_with(decider, c, task, business_actions, site, cache_dir=None):
         return out
     ans = D.ask(decider, request_state(c), task, business_actions, ROLES, VERBS, site, cache_dir)
     evidence = c["html_evidence"]
-    ungrounded_navigation = (evidence and c["resource_type"] and not evidence["task_result"] and
-                             not evidence["targeted_ui"] and not urlsplit(c["url"]).query and out["role"] == "form_page")
+    ungrounded_navigation = (evidence and not evidence["task_result"] and not urlsplit(c["url"]).query and
+                             out["role"] == "form_page" and
+                             (evidence["has_form"] or (c["resource_type"] and not evidence["targeted_ui"])))
     for name, meta in ans["fields"].items():
         guarded = (evidence.get("task_result") and name in ("role", "verb", "critical") and
                    out["role"] == "business_read" and
@@ -1083,6 +1092,9 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
             sig_values[s][("query", k)].append(v)
 
     # instances: consecutive critical steps with the same action (no login or logout)
+    def preparation(c):
+        return c["decision"]["role"] == "form_page" and c.get("html_evidence", {}).get("has_form", False)
+
     instances = []
     for i, c in enumerate(calls):
         if not c["critical"] or i in login_ids or c["decision"]["role"] == "auth":
@@ -1093,7 +1105,11 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
         # the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
         # another) is a new occurrence of the action, not one more step of it
         repeat = first is not None and c["ui_event"] is not None and c["ui_event"] != first["ui_event"] and sig(c) == sig(first)
-        if not instances or instances[-1]["action"] != name or repeat:
+        previous_ids = instances[-1]["ids"] if instances else []
+        previous = calls[previous_ids[-1]] if previous_ids else None
+        separate = (previous is not None and preparation(previous) != preparation(c) and
+                    not any(d["from_call"] in previous_ids for d in c["depends_on"]))
+        if not instances or instances[-1]["action"] != name or repeat or separate:
             instances.append({"action": name, "ids": [], "named_by": named_by})
         instances[-1]["ids"].append(i)
     total = len(instances) or 1

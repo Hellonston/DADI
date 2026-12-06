@@ -60,6 +60,9 @@ function writeLiteralPages(dir: string) {
     ["/records/company-5678.html", page("Institution record", table)],
     ["/article-5678.html", page("Partners", "<p>Our community.</p>")],
     ["/layout.css", "body { color: red }"],
+    ["/fees", page("Supervised institution directory", "<h1>Supervised institution directory</h1><table><tr><th>Fee</th><th>Amount</th></tr><tr><td>Filing</td><td>30</td></tr></table>")],
+    ["/downloads", page("Site", '<h2>Institution documents</h2><ul><li><a href="/a.pdf">Notice A</a></li><li><a href="/b.pdf">Notice B</a></li></ul>')],
+    ["/institutions/filter", page("Site", '<h2>Filter institutions</h2><ul><li>Choose an institution</li><li>Pick a date</li></ul><form><input name="q"></form>')],
   ];
   const entries = paths.map(([path, text], i) => ({
     startedDateTime: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
@@ -130,6 +133,9 @@ for (const c of CASES) {
         ["/records/{id}", true, "business_read"],
         ["/article-5678.html", false, "form_page"],
         ["", false, "filtered"],
+        ["/fees", false, "form_page"],
+        ["/downloads", true, "business_read"],
+        ["/institutions/filter", false, "form_page"],
       ]);
       assert.equal(a[5].reason, "static");
     }
