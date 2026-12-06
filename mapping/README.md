@@ -109,6 +109,10 @@ The code only has rules that hold for any site and stack. Everything that depend
 
 The request state every decider gets has these keys: `request` (`method`, `url`, `query`, `relevant_headers`, `body`), `response` (`status`, `summary`), `triggering_ui_action`, `prev_request`, `next_request`, plus the person's task.
 
+Filenames stay literal unless sibling requests show convincing variation. The mapper uses capture metadata and HTML evidence to recognize task results even without query parameters, and promotes providers only when a request in the same run and recorded pass consumes their value. `decisions_per_request.json` includes filtered requests, the reason for each outcome, and per-field model confidence and fallback provenance.
+
+Decider payloads include capture and result structure and identify any consumed fields. Complete, valid model answers are cached locally by a hash of the full payload (including the task, model and questions), provider and cache version. The cache stores answers, not HAR content. Use `--no-decision-cache` to bypass it or `--decision-cache-dir <dir>` to override the default (`${XDG_CACHE_HOME:-~/.cache}/dadi/decisions`). `evaluate.py` also reports exact role and verb accuracy when labels are supplied.
+
 This way a POST to the same URL in ASP.NET WebForms, JSF or PHP is told apart by what it really does, without per-framework rules.
 
 The baseline (no decider) also knows these universal HTTP facts: a POST that only suggests while typing (`suggest`, `autocomplete`, `typeahead`) is `ui_support`; a POST that searches, filters, queries, calculates, simulates or quotes (by its path or by a body key such as `q`, `query`, `searchText`), and a Liferay resource request (`p_p_lifecycle=2`), are `business_read`, not writes.

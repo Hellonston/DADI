@@ -15,7 +15,7 @@ import { capture } from "../explore/capture.js";
 import { parseArgs, str } from "./args.js";
 
 const [cmd, ...rest] = process.argv.slice(2);
-const { opts, pos } = parseArgs(rest, ["allowWrites", "headed", "headless", "quiet", "noJev"]);
+const { opts, pos } = parseArgs(rest, ["allowWrites", "headed", "headless", "quiet", "noJev", "noDecisionCache"]);
 loadEnv(); // .env files; the shell wins
 const num = (v: unknown) => (v === undefined || v === true ? undefined : Number(v));
 const task = str(opts.task) || str(opts.tarea) || (str(opts.taskFile) || str(opts.tareaFile) ? readFileSync((str(opts.taskFile) || str(opts.tareaFile))!, "utf8") : undefined);
@@ -23,6 +23,7 @@ const mapping = {
   actions: str(opts.actions) || str(opts.acciones), site: str(opts.site), decider: opts.noJev ? "rules" : str(opts.decider),
   registry: str(opts.registry), quiet: !!opts.quiet, dump: str(opts.dumpDecisions), workers: num(opts.workers),
   windowMs: num(opts.windowMs), minCritical: num(opts.minCritical),
+  noDecisionCache: !!opts.noDecisionCache, decisionCacheDir: str(opts.decisionCacheDir),
 };
 
 if (cmd === "map" && pos[0]) {
