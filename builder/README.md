@@ -2,7 +2,7 @@
 
 Run the commands below from `builder/`. The mapping team owns the repository’s sibling `mapping/` module. The demo uses synthetic handoffs in `fixtures/application/`.
 
-Requires Node 22.13+ and Chrome or Chromium. Set `CHROME_PATH` if Chrome is outside the supported default locations. Run `npm ci` and `npm test`. Run `npm start` for a local interactive application portal and a verified HTTP/MCP catalog. It prints their loopback URLs. Select Save or Submit in the portal to see the state and receipt count.
+Requires Node 22.13+ and Chrome or Chromium. Set `CHROME_PATH` if Chrome is outside the supported default locations. Run `npm ci`, `npm install --prefix ../mapping`, `npm run setup --prefix ../mapping`, and `npm test`; the URL-to-catalog test also uses Python 3. Run `npm start` for a local interactive application portal and a verified HTTP/MCP catalog. It prints their loopback URLs. Select Save or Submit in the portal to see the state and receipt count.
 
 For the live designer, supply `OPENAI_API_KEY` through the environment and run `npm run test:live`. This exercises four independent model decisions with the Mastra Agent, OpenAI Responses, `gpt-6.2-sol`, low reasoning effort, no tools and structured output. Only synthetic handoff data goes to OpenAI. Use `npm start -- --live` for a running catalog built with the live model. The default demo and CI test use a deterministic designer and need no API key.
 
