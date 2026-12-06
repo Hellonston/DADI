@@ -1,0 +1,145 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { anonymize, parseDelta } from '../src/anonymize.ts';
+import { rutDv, deaccent } from '../src/rules.ts';
+import { sampleHar, sampleActions, sampleSnapshots, S, JWT } from './fixture.ts';
+
+const run = () => anonymize({ har: sampleHar(), actions: sampleActions(), snapshots: sampleSnapshots(), terms: [], task: `Log in with RUT ${S.rut} and search "${S.search}".` });
+const res = run();
+const all = JSON.stringify({ har: res.har, actions: res.actions, snaps: res.snapshots.map(s => ({ ...s, png: undefined })), task: res.task, report: res.report });
+const E = res.har.log.entries;
+const hdr = (i: number, side: 'request' | 'response', name: string) => E[i][side].headers.find(x => x.name.toLowerCase() === name)?.value || '';
+
+test('no original sensitive value survives anywhere, in any encoding', () => {
+  const originals = [
+    S.rut, S.rutBody + S.rutDv, `${S.rutBody}-${S.rutDv}`, S.receptorRut, S.orgRut,
+    S.email, encodeURIComponent(S.email), S.phone, S.phoneCompact, S.address,
+    S.password, encodeURIComponent(S.password), S.session, S.authCookie, S.csrf, S.ticket, JWT,
+    S.viewstate1, encodeURIComponent(S.viewstate1), S.eventvalidation1, S.viewstate2, encodeURIComponent(S.viewstate2), S.viewstate3,
+    S.glosa, S.receptorName, S.amountShown, '1.234.567', '150.000',
+  ];
+  for (const o of originals) assert.ok(!all.includes(o), `leaked: ${o.slice(0, 30)}`);
+  for (const name of [S.given, S.surname1, S.surname2, deaccent(S.surname1)]) {
+    assert.ok(!new RegExp(`(?<![\\p{L}])${name}(?![\\p{L}])`, 'iu').test(all), `name leaked: ${name}`);
+  }
+  assert.ok(!/k3j4h5g6/.test(all) && !/MiClave/i.test(all));
+  assert.equal(res.report.leakCheck.passed, true, JSON.stringify(res.report.leakCheck.findings));
+});
+
+test('the same session cookie gets the same placeholder in Set-Cookie and in every Cookie header', () => {
+  const set = /ASP\.NET_SessionId=([^;]+)/.exec(hdr(0, 'response', 'set-cookie'))![1];
+  assert.match(set, /^DADISESSION\d+$/);
+  for (const i of [1, 2, 4, 5, 6]) assert.ok(hdr(i, 'request', 'cookie').includes(`ASP.NET_SessionId=${set}`), `entry ${i}`);
+  const auth = /\.ASPXAUTH=([^;]+)/.exec(hdr(1, 'response', 'set-cookie'))![1];
+  assert.ok(hdr(2, 'request', 'cookie').includes(`.ASPXAUTH=${auth}`));
+  assert.ok(hdr(1, 'request', 'cookie').includes('lang=es'), 'trivial cookies are kept');
+  assert.equal(E[2].request.cookies.find(c => c.name === 'ASP.NET_SessionId')?.value, set);
+});
+
+test('ViewState and EventValidation: stable placeholders that keep their length and link response to the next POST', () => {
+  const vsOut = /name="__VIEWSTATE" id="__VIEWSTATE" value="([^"]+)"/.exec(E[0].response.content.text!)![1];
+  assert.equal(vsOut.length, S.viewstate1.length);
+  assert.match(vsOut, /^DADIVIEWSTATE\d+x+$/);
+  const posted = new URLSearchParams(E[1].request.postData!.text!).get('__VIEWSTATE');
+  assert.equal(posted, vsOut);
+  const ev = /name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="([^"]+)"/.exec(E[0].response.content.text!)![1];
+  assert.equal(new URLSearchParams(E[1].request.postData!.text!).get('__EVENTVALIDATION'), ev);
+  assert.ok(E[0].response.content.text!.includes('value="C2EE9ABB"'), 'the ViewState generator is not secret');
+  assert.equal(E[1].request.postData!.params, undefined);
+});
+
+test('CSRF from the meta tag matches the header and the form field; the redirect ticket matches the next URL', () => {
+  const meta = /<meta name="csrf-token" content="([^"]+)"/.exec(E[0].response.content.text!)![1];
+  assert.equal(hdr(1, 'request', 'x-csrf-token'), meta);
+  assert.equal(new URLSearchParams(E[1].request.postData!.text!).get('csrf_token'), meta);
+  const loc = hdr(1, 'response', 'location');
+  const ticket = /ticket=([^&]+)/.exec(loc)![1];
+  assert.match(ticket, /^DADI(TOKEN)\d+$/);
+  assert.equal(E[2].request.url, `https://portal.example.cl/inicio.aspx?ticket=${ticket}`);
+  assert.equal(E[2].request.queryString[0].value, ticket);
+});
+
+test('RUTs become valid fakes in the same format, consistently across forms, links and JSON', () => {
+  const form = new URLSearchParams(E[1].request.postData!.text!).get('txtRut')!;
+  assert.match(form, /^\d{1,2}\.\d{3}\.\d{3}-[\dK]$/);
+  const body = form.replace(/\./g, '').split('-')[0];
+  assert.equal(rutDv(body), form.slice(-1));
+  assert.ok(E[2].response.content.text!.includes(`rut=${body}&amp;dv=${rutDv(body)}`), 'rut + dv link pair');
+  const prof = JSON.parse(E[3].response.content.text!);
+  assert.equal(prof.usuario.rut, Number(body));
+  assert.equal(prof.usuario.dv, rutDv(body));
+  assert.equal(res.actions[1].value, form);
+  assert.notEqual(form, S.rut);
+});
+
+test('names, e-mails, phones, addresses and amounts are replaced; public data survives', () => {
+  const home = E[2].response.content.text!;
+  assert.match(home, /Bienvenida NAME\d+ NAME\d+ NAME\d+/);
+  assert.match(home, /user\d+@example\.com/);
+  assert.match(home, /\+56 9 0000 \d{4}/);
+  assert.match(home, /Saldo disponible: \$1\.\d{3}\.\d{3}/);
+  for (const c of S.comunas) assert.ok(home.includes(`<option>${c}</option>`), c);
+  const prof = JSON.parse(E[3].response.content.text!);
+  assert.match(prof.usuario.nombres, /^Name\d+$/);
+  assert.match(prof.usuario.direccion, /^Address\d+$/);
+  assert.equal(String(prof.boletas[0].montoBruto).length, S.amountTyped.length);
+  assert.equal(prof.boletas[0].glosa, 'Asesoría técnica');
+  assert.equal(hdr(3, 'request', 'authorization').startsWith('Bearer DADIAUTH'), true);
+  const preview = E[6].response.content.text!;
+  assert.ok(preview.includes('Emitir boleta') && preview.includes('Vista previa'));
+  assert.match(preview, /Total honorarios: \$1\d{2}\.\d{3}/);
+});
+
+test('search terms and public tender data are kept', () => {
+  assert.ok(E[4].request.postData!.text!.includes(`txtBuscar=${S.search}`));
+  assert.equal(res.actions[3].value, S.search);
+  const segs = parseDelta(E[4].response.content.text!);
+  assert.ok(segs, 'the UpdatePanel delta still parses (lengths recomputed)');
+  const panel = segs!.find(s => s.type === 'updatePanel')!.content;
+  assert.ok(panel.includes(S.tender) && panel.includes(S.org));
+  assert.ok(!panel.includes(S.orgRut));
+  assert.match(segs!.find(s => s.id === '__VIEWSTATE')!.content, /^DADIVIEWSTATE\d+x+$/);
+});
+
+test('typed values: password never logged, free text and amounts become placeholders', () => {
+  assert.equal(res.actions[2].value, '***');
+  assert.match(res.actions[5].value!, /^Typed\d+$/);
+  assert.equal(res.actions[4].value!.length, S.amountTyped.length);
+  assert.ok(!E[6].request.postData!.text!.includes('Desarrollo'));
+  assert.match(E[6].response.content.text!, /<p>Typed\d+<\/p>/);
+});
+
+test('binary bodies are dropped; the report lists counts and placeholders, never originals', () => {
+  assert.equal(E[5].response.content.text, undefined);
+  assert.match(E[5].response.content.comment!, /binary body omitted/);
+  assert.ok(res.report.droppedBodies.some(d => /binary/.test(d.reason)));
+  const cats = Object.fromEntries(res.report.categories.map(c => [c.category, c]));
+  for (const c of ['RUT', 'NAME', 'EMAIL', 'PHONE', 'SESSION', 'VIEWSTATE', 'CSRF', 'PASSWORD', 'AMOUNT', 'TOKEN', 'AUTH', 'ADDRESS', 'TYPED']) assert.ok(cats[c], `category ${c} missing`);
+  assert.ok(res.report.redactedFields.PASSWORD.includes('txtClave'));
+});
+
+test('screenshots: boxes of sensitive text and personal inputs are blacked out, public text and search box are not', () => {
+  const s = res.snapshots[0];
+  const ys = s.redactRects.map(r => r.y);
+  assert.ok(ys.includes(10), 'welcome line with the name');
+  assert.ok(ys.includes(70), 'balance with an amount');
+  assert.ok(ys.includes(160), 'input with a name');
+  assert.ok(ys.includes(190), 'password input');
+  assert.ok(!ys.includes(40), 'tender title stays visible');
+  assert.ok(!ys.includes(130), 'search box stays visible');
+  assert.ok(!s.html!.includes('dadi-toolbar'), 'the DADI toolbar is not part of the page');
+  assert.ok(!s.html!.includes(S.given));
+});
+
+test('terms from ~/.dadi/redact.txt hide free text the portal shows without a label', () => {
+  const har = sampleHar();
+  har.log.entries[2].response.content.text += '<footer>Cuenta de Ignacio Valdés Soto</footer>';
+  const r = anonymize({ har, actions: [], snapshots: [], terms: ['Ignacio Valdés Soto'] });
+  const t = r.har.log.entries[2].response.content.text!;
+  assert.ok(!/Ignacio|Vald[eé]s|Soto/.test(t));
+  assert.match(t, /Cuenta de Name\d+ Name\d+ Name\d+/);
+});
+
+test('deterministic: the same capture anonymizes to the same output', () => {
+  assert.equal(JSON.stringify(run().har), JSON.stringify(res.har));
+});

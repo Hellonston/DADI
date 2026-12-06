@@ -1,0 +1,70 @@
+# dadi capture
+
+Records a real session on a legacy portal with login and writes **only an anonymized copy**: the HAR with bodies, the UI action log, and the HTML and a screenshot of every step. The team uses these captures to build local "twins" of the portals for simulation.
+
+```bash
+cd capture
+./dadi capture https://www.mercadopublico.cl --portal mercadopublico --task-file tasks/mercadopublico.md
+```
+
+The first run installs the dependencies and Chromium. A Chromium window opens:
+
+1. You log in yourself. Nobody else types or sees your credentials.
+2. A small **DADI rec** bar sits at the bottom left: **Next pass** (pass1, pass2...), **Error pass** (error1...), **Mark step**, **Finish**.
+3. Do the task. Each request, action and step is tagged with its pass.
+4. Press **Finish**, close every window, or press Ctrl+C in the terminal. A second Ctrl+C aborts and writes nothing.
+
+To anonymize a HAR exported somewhere else (Chrome DevTools, another tool): `./dadi anonymize file.har --delete-input`.
+
+## Output
+
+Written to `capture/out/<portal>-<time>/` (git-ignored) or `--out dir`:
+
+| File | What it holds |
+|---|---|
+| `network.har` | HAR 1.2 with request and response bodies. Each entry has `_dadiPass` (setup, pass1, pass2, error1) and `_dadiAction` (index of the last UI action before it). |
+| `actions.jsonl` | Clicks, changes (typed values, already anonymized), submits, navigations, downloads, dialogs, pass changes. |
+| `steps/NNNN.png`, `steps/NNNN.html`, `steps/index.jsonl` | Screenshot (sensitive boxes blacked out) and HTML of the page after each load and each action. |
+| `task.md` | The task: objective, order of steps, evidence of success. |
+| `redaction_report.md`, `.json` | What was replaced, where, which fields, what was dropped, and the leak check. Counts and placeholders only, never originals. |
+
+## What is anonymized
+
+Raw traffic lives only in memory. Nothing raw is written to disk.
+
+| Kind | Found by | Becomes |
+|---|---|---|
+| Cookies, `Set-Cookie`, session ids | cookie headers, `;jsessionid=` | `DADISESSION1`, `DADICOOKIE2` |
+| `Authorization`, tokens, tickets, OAuth `code`/`state`, JWT | header, field names, JWT shape, long high-entropy values | `Bearer DADIAUTH1`, `DADITOKEN3` |
+| ViewState, EventValidation, CSRF | field names (`__VIEWSTATE`, `csrf`, meta `csrf-token`...) | `DADIVIEWSTATE1xxxx...` with the original length |
+| Passwords | field names, `type=password` | `DADIPASSWORD1`; never logged from the page |
+| RUT | regex with valid check digit, `rut`/`dv` fields, JWT and JSON claims | another valid RUT, same format; a `dv` field next to it is updated |
+| Names | name fields, JSON and JWT claims, "Bienvenido ...", "Razón social: ...", typed values, `~/.dadi/redact.txt` | `Name1` (keeps upper/lower case) |
+| E-mails, phones, addresses | regex (+56) and field names | `user1@example.com`, `+56 9 0000 0001`, `Address1` |
+| Amounts | `$` amounts and amount fields (monto, total, honorarios...) | same number of digits and format |
+| Other typed text | the action log | `Typed1` |
+
+The same original always maps to the same placeholder, in every request and in every encoding (URL, Latin-1 URL, HTML entities, JSON escapes), so the dependencies between requests survive: the ViewState a page returns is the one the next POST sends, the session cookie set at login is the one every later request carries. ASP.NET UpdatePanel responses get their lengths recomputed. Binary bodies (PDF, images) are not kept.
+
+Before writing, a leak check scans the output for every original value. A request that still leaks loses its bodies, or is dropped, and the report says so.
+
+Add what the portal shows without a label (your name, RUT, e-mail, phone, address, company), one per line, to `~/.dadi/redact.txt`, or use `--redact-file` or `DADI_REDACT="a;b"`.
+
+## Safety while recording
+
+- Confirm and prompt dialogs are always dismissed. A final "¿Emitir?" never gets accepted by the tool.
+- Search fields (buscar, query, keyword...) are kept, so the twin knows what was searched.
+
+## Options
+
+`--portal name`, `--out dir`, `--task "..."` or `--task-file f`, `--redact-file f`, `--channel chrome` (use the installed Chrome instead of Playwright's Chromium), `--no-screenshots`, `--headless`.
+
+## Tests
+
+```bash
+npm install && npx playwright install chromium
+npm test            # anonymizer unit tests + end-to-end capture against a local portal
+npm run typecheck
+```
+
+Needs Node 22.18 or later (TypeScript runs directly); with an older Node the `dadi` script falls back to `npx tsx`.
