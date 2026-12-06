@@ -22,6 +22,7 @@ const CASES = [
   { name: "literal-pages", files: [], task: "Consult the supervised institution directory" },
   { name: "acronym-focus", files: [], task: "Consult values without entering personal data", actions: "consult annual XY table" },
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
+  { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
 ] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
 const FILES = ["decisions_per_request.json", "mapping.json", "replay.json", "integration_definition.json", "handoff.json"];
 
@@ -64,6 +65,7 @@ function writeLiteralPages(dir: string) {
     ["/fees", page("Supervised institution directory", "<h1>Supervised institution directory</h1><table><tr><th>Fee</th><th>Amount</th></tr><tr><td>Filing</td><td>30</td></tr></table>")],
     ["/downloads", page("Site", '<h2>Institution documents</h2><ul><li><a href="/a.pdf">Notice A</a></li><li><a href="/b.pdf">Notice B</a></li></ul>')],
     ["/institutions/filter", page("Site", '<h2>Filter institutions</h2><ul><li>Choose an institution</li><li>Pick a date</li></ul><form><input name="q"></form>')],
+    ["/news", page("Site", "<h2>Supervised institutions</h2><ul><li>New rules for an institution.</li><li>The rest of the proposal.</li></ul>")],
     ["/info", page("Site", "<h2>Personal data</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
     ["/annual-report", page("Site", "<h2>XY</h2><table><tr><th>Year</th><th>Amount</th></tr><tr><td>2026</td><td>42</td></tr></table>")],
   ];
@@ -102,6 +104,31 @@ function writeSharedLabel(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), JSON.stringify({ i: 0, t: Date.UTC(2026, 0, 1), pass: "pass1", kind: "start", page: "https://portal.example.com/" }));
 }
 
+function writeFilterResult(dir: string) {
+  const start = Date.UTC(2026, 0, 5);
+  const site = "https://portal.example.com";
+  const table = '<table><tr><th>Name</th><th>Rate</th></tr><tr><td>Sample</td><td>10</td></tr>' +
+    '<tr><td><table><tr><td><input name="download"></td></tr></table></td></tr></table>';
+  const documents = '<a href="/a.pdf">Document A</a><a href="/b.pdf">Document B</a>';
+  const rows = [
+    { method: "POST", url: site + "/rate", body: "period=recent", text: table },
+    { method: "GET", url: site + "/editions?when=04-01-2026", body: "", text: documents },
+  ];
+  const entries = rows.map((r, i) => ({
+    _resourceType: "document", startedDateTime: new Date(start + 100 + i * 2000).toISOString(),
+    request: { method: r.method, url: r.url, headers: [],
+      ...(r.body ? { postData: { mimeType: "application/x-www-form-urlencoded", text: r.body } } : {}) },
+    response: { status: 200, headers: [], content: { mimeType: "text/html", text: r.text } },
+  }));
+  const actions = [
+    { kind: "start", t: start - 50, page: site + "/" },
+    { kind: "intent", t: start, effect: "read", intent: "filter rates", form_action: site + "/rate", form_method: "POST" },
+    { kind: "intent", t: start + 2000, effect: "read", intent: "filter by calendar date", navigation_action: rows[1].url, page: site + "/editions" },
+  ];
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
   const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
@@ -112,6 +139,7 @@ for (const c of CASES) {
     for (const [src, dst] of c.files) copyFileSync(src, join(dir, dst));
     if (c.name === "literal-pages" || c.name === "acronym-focus") writeLiteralPages(dir);
     if (c.name === "shared-label") writeSharedLabel(dir);
+    if (c.name === "filter-result") writeFilterResult(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
@@ -139,6 +167,7 @@ for (const c of CASES) {
         ["/fees", false, "form_page"],
         ["/downloads", true, "business_read"],
         ["/institutions/filter", false, "form_page"],
+        ["/news", false, "form_page"],
         ["/info", false, "form_page"],
         ["/annual-report", false, "form_page"],
       ]);
@@ -157,6 +186,14 @@ for (const c of CASES) {
         ["view record", "complete", ["https://portal.example.com/records/view.php"]],
       ]);
       assert.match(a.actions[1].gaps[0], /same business action as act_\d+ \("search regulations"\)/);
+    }
+    if (c.name === "filter-result" && f === "decisions_per_request.json") {
+      assert.deepEqual(a.map((r: any) => [r.critical, r.verb]), [[true, "read"], [true, "read"]]);
+    }
+    if (c.name === "filter-result" && f === "handoff.json") {
+      assert.ok(a.actions.some((action: any) => action.bindings.some(
+        (binding: any) => binding.source === "caller" && binding.target.endsWith(".query.when")
+      )));
     }
     if (f === "mapping.json") { delete a.registry; delete b.registry; }
     const ds = diff(a, b);

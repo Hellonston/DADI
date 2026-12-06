@@ -227,6 +227,7 @@ export type Call = {
   res_text: string; res_size: number; sends_secret: boolean; ui_action: string | null; ui_event: string | null;
   /** "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator). */
   ui_effect?: string | null;
+  ui_filter?: boolean;
   capture_pass?: string | null; resource_type?: string | null; targeted_ui?: boolean;
   html_evidence?: ReturnType<typeof htmlEvidence>; target_links?: Set<string>;
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
@@ -308,8 +309,52 @@ const taskTerms = (text: string) => new Set([...words(decodeHTML(text))].map((w)
 const acronyms = (text: string) => [...decodeHTML(text).matchAll(/(?<![\p{L}\p{N}_])[A-Z]{2,3}(?![\p{L}\p{N}_])/gu)]
   .map((m) => m[0].toLowerCase());
 
-function htmlEvidence(c: Call, task: string, actions: string[]) {
-  if (c.method !== "GET" || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
+function observedFilter(event: any, url: string, method: string, resourceType: string | undefined, t: number, window: number) {
+  if (!event || event.kind !== "intent" || event.effect !== "read" || t - event.t < -150 || t - event.t > window) return false;
+  const target = urlsplit(url);
+  if (event.navigation_action) {
+    const source = urlsplit(event.page || "");
+    return method === "GET" && resourceType === "document" && !!target.query &&
+      source.scheme === target.scheme && source.netloc === target.netloc &&
+      withoutFragment(event.navigation_action) === withoutFragment(url);
+  }
+  if (event.form_action) {
+    const action = urlsplit(event.form_action);
+    return event.form_method === method && action.scheme === target.scheme && action.netloc === target.netloc &&
+      action.path === target.path && (method === "GET" || action.query === target.query);
+  }
+  const legacy = /^form ".*" (GET|POST) (\/.*)$/.exec(event.intent || "");
+  return !!(legacy && legacy[1] === method && legacy[2] === target.path && resourceType === "document");
+}
+
+function hasResultRows(html: string) {
+  const tables: string[][] = [];
+  let pos = 0;
+  for (const m of html.matchAll(/<\/?table\b[^>]*>/gi)) {
+    tables.at(-1)?.push(html.slice(pos, m.index));
+    pos = m.index + m[0].length;
+    if (m[0].toLowerCase().startsWith("<table")) tables.push([]);
+    else if (tables.length) {
+      let headings = false;
+      const rows = new Map<number, number>();
+      for (const [, row] of tables.pop()!.join("").matchAll(/<tr\b[^>]*>(.*?)<\/tr>/gis)) {
+        if (/<(?:input|select|textarea|button)\b/i.test(row)) continue;
+        const cells = [...row.matchAll(/<(td|th)\b[^>]*>(.*?)<\/\1>/gis)];
+        if (cells.length < 2 || !cells.every(([, , value]) => decodeHTML(value.replace(/<[^>]+>/g, "")).trim())) continue;
+        if (cells.some(([, tag]) => tag.toLowerCase() === "th")) headings = true;
+        else rows.set(cells.length, (rows.get(cells.length) || 0) + 1);
+      }
+      if ([...rows.values()].some(n => n >= (headings ? 1 : 3))) return true;
+    }
+  }
+  return false;
+}
+
+function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
+  title: string; tables: number; lists: number; has_form: boolean; task_terms: string[];
+  targeted_ui: boolean; record_selector: boolean; document_index: boolean; task_result: boolean; filter_result: boolean;
+}> {
+  if ((c.method !== "GET" && !c.ui_filter) || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
   const html = c.res_text.replace(/<(script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
   const title = titleOf(c.res_text), heading = /<h1\b[^>]*>(.*?)<\/h1>/is.exec(html)?.[1] || "";
   const tables = U.htmlTables(html, 2);
@@ -330,7 +375,7 @@ function htmlEvidence(c: Call, task: string, actions: string[]) {
       linked.get(key)!.add(query);
     }
     const descriptive = items.filter((item) => item[1].replace(/<a\b[^>]*>.*?<\/a>/gis, "").replace(/<[^>]+>/g, "").trim()).length;
-    const prose = descriptive >= 2 && (m[1].toLowerCase() === "ol" || (!has_form && (!hrefs.length || hrefs.length >= items.length)));
+    const prose = descriptive >= 2 && (m[1].toLowerCase() === "ol" || c.ui_filter);
     return items.length >= 2 && (prose || documents.size >= 2 || [...linked.values()].some((vs) => vs.size >= 2));
   }).map((m) => m[0]);
   const sp = urlsplit(c.url), subjects = actions.map(acronyms);
@@ -351,10 +396,14 @@ function htmlEvidence(c: Call, task: string, actions: string[]) {
   const columns = [...html.matchAll(/<th\b[^>]*>(.*?)<\/th>/gis)].map((x) => decodeHTML(x[1].replace(/<[^>]+>/g, "")).trim().toLowerCase());
   const document_index = !!(tables.length && columns.some((x) => /^(?:file|archivo|attachment|adjunto|download|descarga)$/.test(x)) &&
     columns.some((x) => /^(?:date|fecha)$/.test(x)));
-  const task_result = !!((structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
+  const filter_result = !!(c.ui_filter && (hasResultRows(html) || lists.length ||
+    new Set([...html.matchAll(/\bhref\s*=\s*["']([^"']+\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)(?:[?#][^"']*)?)["']/gi)].map(m => m[1])).size >= 2));
+  if (c.method !== "GET" && !filter_result) return {};
+  const task_result = !!(filter_result || (structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
     (targeted && matched.length && !(has_form && !structured)) ||
     (!task.trim() && !actions.length && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
-  return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result };
+  return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result,
+    ...(filter_result ? { filter_result: true } : {}) };
 }
 
 function incidentalForm(f: any, task: string) {
@@ -1044,6 +1093,7 @@ export async function mapCapture(o: MapOptions) {
       ui_action: actionLabel(ev), ui_event: ev ? JSON.stringify([e._run, ev.t, ev.kind]) : null,
       capture_pass: pass, resource_type: e._resourceType ?? null, targeted_ui: targeted,
       ui_effect: ev && ev.kind === "intent" && ev.effect === "read" ? "read" : null,
+      ui_filter: observedFilter(ev, req.url, String(req.method).toUpperCase(), e._resourceType, t, windowMs),
     });
   }
   const scope = (c: Call) => JSON.stringify([c.method, c.host]);

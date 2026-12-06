@@ -10,6 +10,33 @@ const { promisify } = require('node:util');
 const { linkScore, selectSubmit, tokens } = require('./explore');
 const { taskObjectives, relevance, runObjectives, formSignature } = require('./explore-planning');
 
+test('uses a visible calendar to navigate to the most recent past day', { timeout: 30000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dadi-calendar-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push(req.url);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(req.url === '/' ? `<a href="javascript:void(0)" aria-haspopup="dialog" onclick="document.querySelector('dialog').showModal()">
+      Lookup archive</a>
+      <dialog role="dialog">
+        <button data-date="2099-01-01">Future</button>
+        <button data-date="2024-01-01" onclick="location.href='/result?when=2024-01-01'">January 1</button>
+        <table><tr><td data-year="2024" data-month="0"><a href="/result?when=archive_entry_2">2</a></td></tr></table>
+      </dialog>` : '<h1>Result</h1>');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const child = spawn(process.execPath, [join(__dirname, 'explore.js'), `http://127.0.0.1:${server.address().port}/`, dir,
+    '--max-pages=1', '--task=inspect archive'], { env: { ...process.env, DADI_USER: '', DADI_PASS: '' } });
+  t.after(() => child.kill());
+  const chunks = [];
+  child.stderr.on('data', chunk => chunks.push(chunk));
+  assert.equal(await new Promise(resolve => child.on('close', resolve)), 0, Buffer.concat(chunks).toString());
+  assert.deepEqual(seen.filter(url => url.startsWith('/result')), ['/result?when=archive_entry_2']);
+  assert.match(readFileSync(join(dir, 'actions.jsonl'), 'utf8'), /"navigation_action":"http:[^"]+\/result\?when=archive_entry_2"/);
+});
+
 test('recognizes lists of objectives without treating workflow instructions as objectives', async () => {
   assert.deepEqual(taskObjectives('# Tarea\n\n## Objetivos de mapeo\n1. Buscar clientes\n2. Consultar inventário\n\nPasos:\n1. No guardar'), [
     ['buscar', 'clientes'], ['consultar', 'inventario'],

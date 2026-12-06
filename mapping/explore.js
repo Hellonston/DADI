@@ -129,7 +129,7 @@ async function describeForms(page) {
   }), SUBMIT);
 }
 
-async function fillAndSubmit(page, form, button, timeLeft, blocked) {
+async function fillAndSubmit(page, form, button, timeLeft, blocked, beforeSubmit) {
   const timeout = ms => Math.max(1, Math.min(ms, timeLeft()));
   const loc = page.locator('form').nth(form.index);
   const control = button.implicit ? loc.locator('input[type=search]').first() : loc.locator(SUBMIT).nth(button.index);
@@ -140,12 +140,16 @@ async function fillAndSubmit(page, form, button, timeLeft, blocked) {
     const el = loc.locator('[name="' + f.name.replace(/"/g, '\\"') + '"]').first();
     try {
       if (f.tag === 'select') {
-        const vals = await el.locator('option').evaluateAll(os => os.map(o => o.value).filter(Boolean));
-        if (vals.length && timeLeft() && !(await blocked())) await el.selectOption(vals[Math.min(1, vals.length - 1)], { timeout: timeout(1500) });
+        const options = await el.locator('option').evaluateAll(os => os.filter(o => o.value && !o.matches(':disabled')).map(o => ({ value: o.value, selected: o.selected })));
+        const value = selectValue(options);
+        if (value != null && timeLeft() && !(await blocked())) await el.selectOption(value, { timeout: timeout(1500) });
       } else if (f.type === 'checkbox' || f.type === 'radio') {
         await el.check({ timeout: timeout(1500) });
       } else if (await el.isVisible()) {
-        if (['date', 'number', 'time', 'datetime-local'].includes(f.type)) {
+        if (f.type === 'date') {
+          const bounds = await el.evaluate(e => ({ value: e.value, min: e.min, max: e.max }));
+          if (timeLeft() && !(await blocked())) await el.fill(recentDate(bounds), { timeout: timeout(1500) });
+        } else if (['number', 'time', 'datetime-local'].includes(f.type)) {
           await el.fill(dummyValue(f), { timeout: timeout(1500) });
         } else {
           await el.fill('', { timeout: timeout(1500) });
@@ -155,10 +159,69 @@ async function fillAndSubmit(page, form, button, timeLeft, blocked) {
     } catch { /* field not interactable: skipped */ }
   }
   if (!(await pause(page, timeLeft)) || await blocked()) return false;
+  beforeSubmit();
   if (button.implicit) await control.press('Enter', { timeout: timeout(3000) });
   else await control.click({ timeout: timeout(3000) });
   await page.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
   return true;
+}
+
+function recentDate({ value, min, max }, now = new Date()) {
+  const prior = new Date(now);
+  prior.setUTCDate(prior.getUTCDate() - 1);
+  const day = prior.toISOString().slice(0, 10);
+  if (value && value <= day) return value;
+  return min && day < min ? min : max && day > max ? max : day;
+}
+
+function selectValue(options) {
+  return (options.find(o => !o.selected) || options[0])?.value;
+}
+
+async function selectCalendar(page, blocked, task, takeStep, timeLeft) {
+  const toggles = page.locator('button:visible,[role=button]:visible,a:visible').filter({ hasNotText: WRITE_LABEL });
+  const candidates = await toggles.evaluateAll(nodes => nodes.flatMap((e, index) => {
+    const href = e.getAttribute('href') || '';
+    const interactive = /^\s*(?:#|javascript:void\(0\);?)?\s*$/i.test(href);
+    const label = (e.getAttribute('aria-label') || e.innerText || '').trim();
+    const opensWidget = e.matches('[aria-haspopup],[aria-controls],[aria-expanded]') || e.querySelector('i,svg');
+    return label && interactive && opensWidget && !e.closest('form') ? [{ index, label }] : [];
+  }));
+  const candidate = candidates.filter(c => !DANGEROUS.test(c.label))
+    .map(c => ({ ...c, score: taskOverlap(tokens(c.label), task) }))
+    .sort((a, b) => b.score - a.score)[0];
+  if (!candidate?.score || timeLeft() <= PAUSE_MS || await blocked() || !takeStep()) return false;
+  const days = page.locator('table:visible td a:visible,[role=dialog]:visible button:visible:enabled');
+  await days.evaluateAll(nodes => { window.__dadiVisibleDays = new WeakSet(nodes); });
+  await toggles.nth(candidate.index).click({ timeout: Math.min(3000, timeLeft()) });
+  if (!(await pause(page, timeLeft)) || await blocked()) return false;
+  const today = new Date().toISOString().slice(0, 10);
+  const choices = await days.evaluateAll(nodes => nodes.map((e, index) => {
+    if (window.__dadiVisibleDays?.has(e)) return { index };
+    const data = e.closest('td')?.dataset;
+    const pad = n => String(n).padStart(2, '0');
+    return { index, date: e.dataset.date || (data && `${data.year}-${pad(Number(data.month) + 1)}-${pad(e.textContent.trim())}`) };
+  }));
+  const selected = choices.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date < today).sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (!selected || !timeLeft() || await blocked()) return false;
+  const source = new URL(page.url());
+  let observed = false;
+  const onRequest = req => {
+    const url = new URL(req.url());
+    if (observed || req.redirectedFrom() || !req.isNavigationRequest() || req.method() !== 'GET' ||
+        url.origin !== source.origin || !url.search || url.search === source.search) return;
+    try { if (req.frame() !== page.mainFrame()) return; } catch { return; }
+    observed = true;
+    intent(candidate.label, { effect: 'read', navigation_action: url.href, page: source.href });
+  };
+  page.on('request', onRequest);
+  try {
+    await days.nth(selected.index).click({ timeout: Math.min(3000, timeLeft()) });
+    await page.waitForLoadState('networkidle', { timeout: Math.max(1, Math.min(6000, timeLeft())) }).catch(() => {});
+  } finally {
+    page.off('request', onRequest);
+  }
+  return observed;
 }
 
 async function login(page, blocked) {
@@ -242,7 +305,7 @@ async function explore() {
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
   const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
   const queue = [], queued = new Map(), visited = new Set(), attempted = new Set(), sections = new Map();
-  let order = 0, pageCount = 0;
+  let order = 0, pageCount = 0, widgetSelected = false;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
   const push = (u, depth, source, link) => {
     if (!u || visited.has(u) || DANGEROUS.test(u) || FILE_EXT.test(u) || !sameSite(u, startUrl)) return;
@@ -328,6 +391,10 @@ async function explore() {
             && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, depth + 1, page.url(), l);
       }
 
+      if (!widgetSelected) {
+        widgetSelected = await selectCalendar(page, blocked, objective, takeStep, timeLeft);
+        if (widgetSelected || !timeLeft() || await blocked() || normUrl(page.url()) !== pageUrl) return;
+      }
       const candidates = [];
       for (const form of forms) {
         // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
@@ -362,11 +429,12 @@ async function explore() {
         const selected = selectSubmit(current, startUrl, !safe && allowWrites);
         if (JSON.stringify(selected) !== JSON.stringify(button)) continue;
         attempted.add(sig);
-        intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
-          safe ? { effect: 'read' } : {});
         try {
-          allowedFormAction = selected.method === 'POST' ? normUrl(selected.action) : null;
-          record.executed = await fillAndSubmit(page, current, selected, timeLeft, blocked);
+          record.executed = await fillAndSubmit(page, current, selected, timeLeft, blocked, () => {
+            intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
+              safe ? { effect: 'read', form_method: selected.method, form_action: selected.action } : {});
+            allowedFormAction = selected.method === 'POST' ? normUrl(selected.action) : null;
+          });
           if (record.executed) Object.assign(record, { action: selected.action, method: selected.method });
           else attempted.delete(sig);
         } finally {

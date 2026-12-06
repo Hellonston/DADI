@@ -241,6 +241,23 @@ def action_label(a):
     return f"{a['kind']} on {el.get('tag')} \"{txt}\""
 
 
+def observed_filter(event, url, method, resource_type, t, window):
+    if not event or event["kind"] != "intent" or event.get("effect") != "read" or not -150 <= t - event["t"] <= window:
+        return False
+    target = urlsplit(url)
+    if event.get("navigation_action"):
+        source = urlsplit(event.get("page", ""))
+        return (method == "GET" and resource_type == "document" and bool(target.query)
+                and (source.scheme, source.netloc) == (target.scheme, target.netloc)
+                and urlsplit(event["navigation_action"])._replace(fragment="") == target._replace(fragment=""))
+    if event.get("form_action"):
+        action = urlsplit(event["form_action"])
+        return (event.get("form_method") == method and (action.scheme, action.netloc, action.path) ==
+                (target.scheme, target.netloc, target.path) and (method == "GET" or action.query == target.query))
+    legacy = re.fullmatch(r'form ".*" (GET|POST) (/.*)', event.get("intent", ""))
+    return bool(legacy and legacy[1] == method and legacy[2] == target.path and resource_type == "document")
+
+
 # ---------------------------------------------------------------- dependencies (universal)
 TOKEN_HEADER = re.compile(r"token|csrf|xsrf|authorization|api-key|apikey", re.I)
 
@@ -330,9 +347,35 @@ def task_terms(text):
 def acronyms(text):
     return {w.lower() for w in re.findall(r"(?<!\w)[A-Z]{2,3}(?!\w)", U._unescape(text))}
 
+def has_result_rows(html):
+    tables = []
+    pos = 0
+    for m in re.finditer(r"</?table\b[^>]*>", html, re.I):
+        if tables:
+            tables[-1].append(html[pos:m.start()])
+        pos = m.end()
+        if m[0].lower().startswith("<table"):
+            tables.append([])
+        elif tables:
+            headings, rows = False, Counter()
+            for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", "".join(tables.pop()), re.I | re.S):
+                if re.search(r"<(?:input|select|textarea|button)\b", row, re.I):
+                    continue
+                cells = re.findall(r"<(td|th)\b[^>]*>(.*?)</\1>", row, re.I | re.S)
+                if len(cells) < 2 or not all(U._unescape(re.sub(r"<[^>]+>", "", s)).strip() for _, s in cells):
+                    continue
+                if any(tag.lower() == "th" for tag, _ in cells):
+                    headings = True
+                else:
+                    rows[len(cells)] += 1
+            if any(n >= (1 if headings else 3) for n in rows.values()):
+                return True
+    return False
+
 
 def html_evidence(c, task, actions=()):
-    if c["method"] != "GET" or "html" not in c["res_mime"].lower() or not 200 <= (c["status"] or 0) < 300:
+    submitted = c.get("ui_filter", False)
+    if (c["method"] != "GET" and not submitted) or "html" not in c["res_mime"].lower() or not 200 <= (c["status"] or 0) < 300:
         return {}
     html = re.sub(r"<(script|style|nav|footer|header)\b[^>]*>.*?</\1>", " ", c["res_text"], flags=re.I | re.S)
     title = title_of(c["res_text"])
@@ -353,7 +396,7 @@ def html_evidence(c, task, actions=()):
             if query:
                 linked[(path, tuple(k for k, _ in parse_qsl(query)))].add(query)
         descriptive = sum(bool(re.sub(r"<[^>]+>", "", re.sub(r"<a\b[^>]*>.*?</a>", "", item, flags=re.I | re.S)).strip()) for item in items)
-        prose = descriptive >= 2 and (m[1].lower() == "ol" or (not has_form and (not hrefs or len(hrefs) >= len(items))))
+        prose = descriptive >= 2 and (m[1].lower() == "ol" or submitted)
         if len(items) >= 2 and (prose or len(documents) >= 2 or any(len(values) >= 2 for values in linked.values())):
             lists.append(m[0])
     sp = urlsplit(c["url"])
@@ -378,13 +421,17 @@ def html_evidence(c, task, actions=()):
                for x in re.findall(r"<th\b[^>]*>(.*?)</th>", html, re.I | re.S)]
     document_index = bool(tables and any(re.fullmatch(r"(?:file|archivo|attachment|adjunto|download|descarga)", x) for x in columns)
                           and any(re.fullmatch(r"(?:date|fecha)", x) for x in columns))
+    filter_result = bool(submitted and (has_result_rows(html) or lists or len(set(re.findall(
+        r"""\bhref\s*=\s*["']([^"']+\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)(?:[?#][^"']*)?)["']""", html, re.I))) >= 2))
+    if c["method"] != "GET" and not filter_result:
+        return {}
     # A standalone document with records (or an explicitly targeted relevant page) can carry the business result.
-    result = bool((structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
+    result = bool(filter_result or (structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
                   (targeted and matched and not (has_form and not structured)) or
                   (not task.strip() and not actions and document and ((structured and title) or record_selector)) or document_index)
     return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
             "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
-            "document_index": document_index, "task_result": result}
+            "document_index": document_index, "task_result": result, **({"filter_result": True} if filter_result else {})}
 
 
 def guess_action(text, business_actions):
@@ -861,6 +908,7 @@ def main():
             "capture_pass": pass_, "resource_type": e.get("_resourceType"), "targeted_ui": targeted,
             # "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator)
             "ui_effect": "read" if ev and ev["kind"] == "intent" and ev.get("effect") == "read" else None,
+            "ui_filter": observed_filter(ev, req["url"], req["method"].upper(), e.get("_resourceType"), t, a.window_ms),
         })
     templates = U.observed_path_templates(((c["method"], c["host"]), c["request_path"], title_of(c["res_text"])) for c in calls)
     for c in calls:
