@@ -1,0 +1,289 @@
+{
+  "schema": "dadi.mapping-handoff/1",
+  "identity": {
+    "portalRef": "draft-submit-portal",
+    "actionId": "act_1",
+    "revision": 1,
+    "previousRevision": null,
+    "contentHash": "sha256:15dcb1b9fb459e4a5412f0a88ac1fbe2f63e9ee54eb173bfe1b2ef6945c6769d",
+    "createdAt": "2026-12-06T12:00:01.000Z",
+    "submittedVia": "direct"
+  },
+  "meaning": {
+    "businessAction": "submit form",
+    "verb": "submit",
+    "intent": "send the record for processing (not just save it)",
+    "effect": {
+      "claim": "completed",
+      "description": "the record is submitted: a submission receipt exists for it and its status is submitted"
+    }
+  },
+  "binding": {
+    "steps": [
+      {
+        "index": 0,
+        "template": {
+          "id": "tpl_9faedbdd9849e9d3",
+          "version": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e"
+        },
+        "purpose": "open the record's edit form (fresh csrf)"
+      },
+      {
+        "index": 1,
+        "template": {
+          "id": "tpl_c0ea996274d98310",
+          "version": "sha256:c0ea996274d98310cef24db2b86361159b8781397e79bc7fa6aea9d982166a0c"
+        },
+        "purpose": "post the edit form"
+      }
+    ],
+    "variables": [
+      {
+        "name": "recordId",
+        "required": true,
+        "destination": "step[0].url.recordId",
+        "source": {
+          "kind": "caller_input",
+          "input": "recordId"
+        }
+      },
+      {
+        "name": "tenant",
+        "required": true,
+        "destination": "step[0].header.x-tenant",
+        "source": {
+          "kind": "authenticated_context",
+          "key": "tenant"
+        }
+      },
+      {
+        "name": "recordId",
+        "required": true,
+        "destination": "step[1].body.recordId",
+        "source": {
+          "kind": "caller_input",
+          "input": "recordId"
+        }
+      },
+      {
+        "name": "tenant",
+        "required": true,
+        "destination": "step[1].header.x-tenant",
+        "source": {
+          "kind": "authenticated_context",
+          "key": "tenant"
+        }
+      },
+      {
+        "name": "csrf",
+        "required": true,
+        "destination": "step[1].body.csrf",
+        "source": {
+          "kind": "previous_step",
+          "step": 0,
+          "extract": {
+            "from": "html_input",
+            "path": "csrf"
+          }
+        }
+      }
+    ]
+  },
+  "authority": {
+    "accountContext": "a clerk account acting in the record's company (tenant)",
+    "role": "clerk",
+    "tenantScope": "actor_tenant",
+    "dependencies": {
+      "browser": null,
+      "device": null,
+      "network": null
+    }
+  },
+  "outcome": {
+    "observable": "a submission receipt for the record and status=submitted on readback",
+    "targetRecord": {
+      "type": "record",
+      "keyInput": "recordId"
+    },
+    "lookAlikes": [
+      {
+        "name": "save draft",
+        "actionId": null,
+        "template": {
+          "id": "tpl_170826ec679b96b6",
+          "version": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+        },
+        "difference": "same URL, same page and echo, but no receipt and status stays draft"
+      }
+    ],
+    "afterLostResponse": {
+      "verifiable": true,
+      "how": "read back the record: a submission receipt exists only if Submit went through"
+    }
+  },
+  "evidence": {
+    "refs": [
+      {
+        "id": "ev_d251a6e45a0ec91a",
+        "version": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+      }
+    ],
+    "acceptanceCase": {
+      "id": "ac_submit_A",
+      "initialState": {
+        "fixture": {
+          "id": "draft-submit",
+          "version": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace"
+        },
+        "seed": "default",
+        "description": "records A and B of t1 and A of t2 in draft, no receipts"
+      },
+      "actorAndTarget": {
+        "actor": {
+          "account": "clerk",
+          "role": "clerk",
+          "tenant": "t1"
+        },
+        "target": {
+          "recordType": "record",
+          "recordInput": "recordId",
+          "tenant": "t1"
+        }
+      },
+      "input": {
+        "recordId": "A"
+      },
+      "expectedObservation": {
+        "assertions": [
+          {
+            "kind": "response_status",
+            "equals": 200
+          },
+          {
+            "kind": "response_echo",
+            "input": "recordId"
+          },
+          {
+            "kind": "receipt_exists",
+            "input": "recordId",
+            "receiptType": "submission",
+            "stage": "completed"
+          },
+          {
+            "kind": "record_state",
+            "input": "recordId",
+            "field": "status",
+            "equals": "submitted"
+          },
+          {
+            "kind": "record_unchanged",
+            "recordId": "B"
+          }
+        ]
+      },
+      "observationSource": {
+        "kind": "fixture_provenance",
+        "evidence": [
+          {
+            "id": "ev_d251a6e45a0ec91a",
+            "version": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+          }
+        ],
+        "note": "expected before the candidate runs, from the fixture spec"
+      },
+      "contrastCase": {
+        "name": "save draft",
+        "actionId": null,
+        "binding": {
+          "steps": [
+            {
+              "index": 0,
+              "template": {
+                "id": "tpl_9faedbdd9849e9d3",
+                "version": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e"
+              },
+              "purpose": "open the record's edit form (fresh csrf)"
+            },
+            {
+              "index": 1,
+              "template": {
+                "id": "tpl_170826ec679b96b6",
+                "version": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+              },
+              "purpose": "post the edit form"
+            }
+          ],
+          "variables": [
+            {
+              "name": "recordId",
+              "required": true,
+              "destination": "step[0].url.recordId",
+              "source": {
+                "kind": "caller_input",
+                "input": "recordId"
+              }
+            },
+            {
+              "name": "tenant",
+              "required": true,
+              "destination": "step[0].header.x-tenant",
+              "source": {
+                "kind": "authenticated_context",
+                "key": "tenant"
+              }
+            },
+            {
+              "name": "recordId",
+              "required": true,
+              "destination": "step[1].body.recordId",
+              "source": {
+                "kind": "caller_input",
+                "input": "recordId"
+              }
+            },
+            {
+              "name": "tenant",
+              "required": true,
+              "destination": "step[1].header.x-tenant",
+              "source": {
+                "kind": "authenticated_context",
+                "key": "tenant"
+              }
+            },
+            {
+              "name": "csrf",
+              "required": true,
+              "destination": "step[1].body.csrf",
+              "source": {
+                "kind": "previous_step",
+                "step": 0,
+                "extract": {
+                  "from": "html_input",
+                  "path": "csrf"
+                }
+              }
+            }
+          ]
+        },
+        "why": "same URL, same HTTP 200 page, same echo: a plausible mistake for submit"
+      },
+      "resetOrIsolationMethod": {
+        "kind": "fixture_reset",
+        "detail": "POST /__fixture/reset seed=default before the candidate and before each contrast"
+      }
+    }
+  },
+  "proposedBy": {
+    "kind": "person",
+    "model": null,
+    "confidence": null,
+    "note": "fixture mapping"
+  },
+  "assessment": {
+    "status": "complete",
+    "reasons": [],
+    "gaps": [],
+    "verificationRecord": "ver_e71ee218dc4c2f1b",
+    "readyForBuilderTest": true
+  }
+}

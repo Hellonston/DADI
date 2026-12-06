@@ -18,10 +18,17 @@
     "dev": "mastra dev",
     "test": "tsx test/parity.ts",
     "test:agent": "tsx test/agent-smoke.ts",
-    "evaluate": "tsx src/cli/evaluate.ts"
+    "evaluate": "tsx src/cli/evaluate.ts",
+    "test:handoff": "tsx --test test/handoff.test.ts test/handoff-agent.test.ts",
+    "test:ambiguity": "tsx test/ambiguity-eval.ts",
+    "schemas": "tsx src/cli/schemas.ts",
+    "handoff": "tsx src/cli/handoff.ts",
+    "demo:enforcement": "tsx scripts/enforcement-demo.ts",
+    "examples:handoff": "tsx scripts/handoff-examples.ts"
   },
   "dependencies": {
     "@mastra/core": "^1.87.0",
+    "ajv": "^8.20.0",
     "entities": "^9.0.0",
     "htmlparser2": "^12.0.0",
     "playwright": "^1.63.0",

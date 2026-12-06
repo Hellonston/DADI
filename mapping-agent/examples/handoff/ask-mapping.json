@@ -1,0 +1,25 @@
+{
+  "schema": "dadi.ask-mapping/1",
+  "gapId": "builder-gap-17",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "sourceRevision": 1,
+  "kind": "disputed_fact",
+  "evidenceRefs": [
+    {
+      "id": "ev_cf29d0c989ef9051",
+      "version": "sha256:cf29d0c989ef905183c50e2fe103d44182012d252a73905626d79cac934d2d63"
+    }
+  ],
+  "observed": "Save Draft also returns HTTP 200 and names A",
+  "question": "What tells Submit apart from Save Draft for record A?",
+  "neededToClose": {
+    "description": "a submission receipt for A after Submit",
+    "assertion": {
+      "kind": "receipt_exists",
+      "input": "recordId",
+      "receiptType": "submission",
+      "stage": "completed"
+    }
+  }
+}

@@ -6,3 +6,4 @@ sites/
 .mastra/
 .env
 *.log
+store/

@@ -1,0 +1,22 @@
+{
+  "schema": "dadi.request-template/1",
+  "portalRef": "draft-submit-portal",
+  "method": "POST",
+  "url": "http://127.0.0.1:47801/forms/edit",
+  "headers": {
+    "x-tenant": "{{tenant}}"
+  },
+  "bodyKind": "form",
+  "body": {
+    "recordId": "{{recordId}}",
+    "csrf": "{{csrf}}",
+    "notes": "",
+    "action": "submit"
+  },
+  "source": {
+    "artifact": "test/fixtures/draft-submit/templates.json",
+    "version": null,
+    "pointer": "/submit"
+  },
+  "redacted": true
+}

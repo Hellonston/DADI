@@ -1,0 +1,221 @@
+{
+  "id": "ver_38399aa2f2832c09",
+  "schema": "dadi.verification-record/1",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "revision": 2,
+  "boundTo": {
+    "contentHash": "sha256:f2e3e4fba5cbe975666000df6d8d0d4fd3f5c44fb2569f485ad75368b84c2288",
+    "evidenceVersions": {
+      "ev_d251a6e45a0ec91a": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+    },
+    "templateVersions": {
+      "tpl_9faedbdd9849e9d3": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e",
+      "tpl_170826ec679b96b6": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+    },
+    "acceptanceCaseVersion": "sha256:979f51709af6f9e79247f997efdbf74d8de2e04bae6af6864e6a8656d2052f45",
+    "fixture": {
+      "id": "draft-submit",
+      "version": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace"
+    },
+    "checkVersion": "dadi-acceptance-check/1.0.0"
+  },
+  "environment": {
+    "id": "draft-submit-local",
+    "fixtureVersion": "sha256:8f9d0669bab04bd77ce815a9507e7b9792141a71c44931c6e28603dd3c5abace",
+    "authorizedForWrites": true
+  },
+  "startedAt": "2026-12-06T12:00:05.000Z",
+  "status": "decided",
+  "decision": "contradicted",
+  "reasons": [
+    {
+      "code": "observation_conflicts",
+      "detail": "expected A.status = \"submitted\" on readback; the portal did otherwise",
+      "expected": "submitted",
+      "observed": "draft",
+      "refs": [
+        {
+          "id": "tpl_9faedbdd9849e9d3",
+          "version": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e"
+        },
+        {
+          "id": "tpl_170826ec679b96b6",
+          "version": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+        },
+        {
+          "id": "ev_d251a6e45a0ec91a",
+          "version": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+        }
+      ]
+    },
+    {
+      "code": "observation_conflicts",
+      "detail": "expected a new submission receipt (completed) for A; the portal did otherwise",
+      "expected": {
+        "recordId": "A",
+        "receiptType": "submission",
+        "stage": "completed"
+      },
+      "observed": {
+        "newReceiptsForTarget": [],
+        "newReceiptsForOtherRecordsOfThisTenant": []
+      },
+      "refs": [
+        {
+          "id": "tpl_9faedbdd9849e9d3",
+          "version": "sha256:9faedbdd9849e9d321d011f75f7d9747560fd7e44c76ce3831433bedf76d636e"
+        },
+        {
+          "id": "tpl_170826ec679b96b6",
+          "version": "sha256:170826ec679b96b6c22f74a1a68dc5ed01ec36771843f882887b5c88d73eeca7"
+        },
+        {
+          "id": "ev_d251a6e45a0ec91a",
+          "version": "sha256:d251a6e45a0ec91a26d6dcb1aadced82e27f7e33bba5ddb7bad24fe05dbd3d75"
+        }
+      ]
+    }
+  ],
+  "candidate": {
+    "executed": true,
+    "observations": [
+      {
+        "assertion": {
+          "kind": "response_status",
+          "equals": 200
+        },
+        "grounded": true,
+        "passed": true,
+        "expected": 200,
+        "observed": 200
+      },
+      {
+        "assertion": {
+          "kind": "response_echo",
+          "input": "recordId"
+        },
+        "grounded": true,
+        "passed": true,
+        "expected": "A",
+        "observed": "Record A Record A Your changes were stored."
+      },
+      {
+        "assertion": {
+          "kind": "receipt_exists",
+          "input": "recordId",
+          "receiptType": "submission",
+          "stage": "completed"
+        },
+        "grounded": true,
+        "passed": false,
+        "expected": {
+          "recordId": "A",
+          "receiptType": "submission",
+          "stage": "completed"
+        },
+        "observed": {
+          "newReceiptsForTarget": [],
+          "newReceiptsForOtherRecordsOfThisTenant": []
+        }
+      },
+      {
+        "assertion": {
+          "kind": "record_state",
+          "input": "recordId",
+          "field": "status",
+          "equals": "submitted"
+        },
+        "grounded": true,
+        "passed": false,
+        "expected": "submitted",
+        "observed": "draft"
+      },
+      {
+        "assertion": {
+          "kind": "record_unchanged",
+          "recordId": "B"
+        },
+        "grounded": true,
+        "passed": true,
+        "expected": "unchanged",
+        "observed": "unchanged"
+      }
+    ]
+  },
+  "contrast": [
+    {
+      "name": "save draft",
+      "actionId": null,
+      "executed": true,
+      "passedSameCheck": false,
+      "observations": [
+        {
+          "assertion": {
+            "kind": "response_status",
+            "equals": 200
+          },
+          "grounded": true,
+          "passed": true,
+          "expected": 200,
+          "observed": 200
+        },
+        {
+          "assertion": {
+            "kind": "response_echo",
+            "input": "recordId"
+          },
+          "grounded": true,
+          "passed": true,
+          "expected": "A",
+          "observed": "Record A Record A Your changes were stored."
+        },
+        {
+          "assertion": {
+            "kind": "receipt_exists",
+            "input": "recordId",
+            "receiptType": "submission",
+            "stage": "completed"
+          },
+          "grounded": true,
+          "passed": false,
+          "expected": {
+            "recordId": "A",
+            "receiptType": "submission",
+            "stage": "completed"
+          },
+          "observed": {
+            "newReceiptsForTarget": [],
+            "newReceiptsForOtherRecordsOfThisTenant": []
+          }
+        },
+        {
+          "assertion": {
+            "kind": "record_state",
+            "input": "recordId",
+            "field": "status",
+            "equals": "submitted"
+          },
+          "grounded": true,
+          "passed": false,
+          "expected": "submitted",
+          "observed": "draft"
+        },
+        {
+          "assertion": {
+            "kind": "record_unchanged",
+            "recordId": "B"
+          },
+          "grounded": true,
+          "passed": true,
+          "expected": "unchanged",
+          "observed": "unchanged"
+        }
+      ]
+    }
+  ],
+  "gaps": [],
+  "routedTo": null,
+  "infraFault": null,
+  "finishedAt": "2026-12-06T12:00:06.000Z"
+}

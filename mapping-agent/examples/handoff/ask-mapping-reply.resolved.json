@@ -1,0 +1,29 @@
+{
+  "schema": "dadi.ask-mapping-reply/1",
+  "gapId": "builder-gap-17",
+  "portalRef": "draft-submit-portal",
+  "actionId": "act_1",
+  "sourceRevision": 1,
+  "disposition": "resolved",
+  "gapStatus": "awaiting_builder_retest",
+  "resolved": {
+    "decisiveEvidence": [
+      {
+        "id": "ev_78e7f99378afd649",
+        "version": "sha256:78e7f99378afd64963d6e06f88298ffb2cc699cee00d164fbcb235c410011f42"
+      }
+    ],
+    "changedFields": [
+      "evidence.refs",
+      "evidence.acceptanceCase"
+    ],
+    "newRevision": 2,
+    "checkToRerun": {
+      "acceptanceCaseId": "ac_submit_A",
+      "acceptanceCaseVersion": "sha256:29881e49629c1eaca263d2eee07cc0b4cbcb81dd9cc8a5cd0a7098a0ef575811",
+      "verificationRecord": "ver_a1f81b87cb0c55d8"
+    }
+  },
+  "mappingConfirmed": null,
+  "unresolved": null
+}

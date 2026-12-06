@@ -61,6 +61,21 @@ meaning, requests, bindings, connection, outcome evidence, `complete|partial` wi
 Action ids (`act_N` + revision) come from the same registry as the Python mapper, `../mapping/action_registry.json`
 (`DADI_REGISTRY` or `--registry` to use another), so ids stay stable whichever version maps a site.
 
+## Builder handoff (test-enforced)
+
+Each business action reaches the catalog builder as an immutable, versioned revision (`dadi.mapping-handoff/1`) that only
+becomes `complete` when an executable acceptance case passes in an authorized test environment and every look-alike fails
+the same check. Submissions, imports, edits, agent output and pipeline runs all go through that gate; a model's confidence or a
+caller-supplied status is ignored. Interfaces, test command and record format for the builder: [HANDOFF.md](HANDOFF.md).
+
+```bash
+npm run handoff -- publish <run_dir>                     # a mapping run -> revisions (partial until an acceptance case passes)
+npm run handoff -- get <portal> <act_N> [revision]       # lookup
+npm run handoff -- ask ask.json                          # ask_mapping clarification
+npm run handoff -- verify <portal> <act_N> <rev> --env env.json
+npm run test:handoff && npm run demo:enforcement         # mandatory suite + Save Draft/Submit enforcement demo
+```
+
 ## Evaluate a decider against the labels
 
 ```bash
@@ -77,7 +92,10 @@ Baseline with `--decider rules`: precision 0.68 / recall 1.00 (dataset), 0.55 / 
 - `npm test`: parity with the Python mapper on the captures in the repo (operator workday, admissions workday, PHP portal).
 - `npm run test:agent -- <url> <run_dir>`: the agent loop with a scripted model (no OpenAI call) on a local portal:
   explore-site -> map-capture -> read-run-file -> verify-run.
-- `npm run typecheck`.
+- `npm run test:handoff`: the mandatory, deterministic handoff suite (12 required tests, secrets scan, agent output path).
+- `npm run demo:enforcement`: swaps Save Draft in for Submit, shows the failing check, restores, shows the suite green.
+- `npm run test:ambiguity [-- --model]`: held-out ambiguity detection, separate from the gate.
+- `npm run typecheck`. CI runs all of the above: `.github/workflows/mapping-agent.yml`.
 
 Checked in the sandbox: parity OK on 5 captures; `dadi-run verify` on the WebForms portal 7/7 over HTTP and 7/7 with
 the fallback browser; `dadi map` on the WebForms portal gives the same report as `./dadi map`.
@@ -91,4 +109,7 @@ the fallback browser; `dadi map` on the WebForms portal gives the same report as
 - `src/runner/`: `http.ts` (session, cookies, redirects, charsets), `runner.ts` (dadi-run: login, fresh page state, ids from
   earlier responses, verify), `browser.ts` (Playwright fallback).
 - `src/mastra/`: `tools.ts`, `workflow.ts`, `agent.ts`, `index.ts` (Mastra instance for `mastra dev`).
-- `src/cli/`: `dadi.ts`, `dadi-run.ts`, `agent.ts`, `map.ts`, `evaluate.ts`.
+- `src/handoff/`: `types.ts` + `schema-defs.ts` (versioned contract, `schemas/`), `store.ts` (revisions, getMapping, ask_mapping),
+  `gate.ts` (the completion gate), `env.ts` (test environments), `from-run.ts` (pipeline -> gate), `ambiguity.ts` (held-out eval).
+- `src/cli/`: `dadi.ts`, `dadi-run.ts`, `agent.ts`, `map.ts`, `evaluate.ts`, `handoff.ts`, `schemas.ts`.
+- `test/fixtures/draft-submit/`: the Save Draft vs Submit fixture portal, templates, evidence and stubbed agent proposals.

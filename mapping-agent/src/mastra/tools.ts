@@ -11,6 +11,8 @@ import { runPipeline } from "../core/pipeline.js";
 import { runDirFor } from "../core/runs.js";
 import { validateDefinition } from "../core/validate.js";
 import { explore } from "../explore/explore.js";
+import { publishRun } from "../handoff/from-run.js";
+import { MappingStore } from "../handoff/store.js";
 import { credentials, findReplay, install, runOp, stateDir, verify } from "../runner/runner.js";
 
 type Ctx = { requestContext?: { get: (k: string) => unknown } } | undefined;
@@ -131,6 +133,57 @@ export const runOperation = createTool({
   },
 });
 
+// ---------------------------------------------------------------- the builder handoff (the gate decides, never the agent)
+const storeOf = (ctx: Ctx) => new MappingStore(ctxValue(ctx, "store") || process.env.DADI_STORE || undefined, ctxValue(ctx, "registry"));
+const brief = (h: any) => ({ actionId: h.identity.actionId, revision: h.identity.revision, businessAction: h.meaning.businessAction,
+  status: h.assessment.status, reasons: h.assessment.reasons.map((r: any) => r.code), questions: h.assessment.gaps.map((g: any) => ({ gapId: g.gapId, question: g.question })) });
+
+export const publishHandoff = createTool({
+  id: "publish-handoff",
+  description: "Publish every action of a mapped run folder into the versioned builder handoff. Each action goes through the completion gate " +
+    "as a new immutable revision; the gate returns its status (complete only after an acceptance check passed in a test environment, so a fresh " +
+    "run is partial or unverified) and the exact questions that stand between it and complete.",
+  inputSchema: z.object({ runDir: z.string() }),
+  outputSchema: z.object({ portalRef: z.string(), actions: z.array(z.any()) }),
+  execute: async ({ runDir }, ctx) => {
+    const store = storeOf(ctx);
+    const r = publishRun(store, runDir);
+    return { portalRef: r.portalRef, actions: r.actions.map((a) => a.result.status === "accepted"
+      ? { ...brief(store.getMapping(r.portalRef, a.result.actionId, a.result.revision)), notes: a.notes }
+      : { actionId: a.actionId, businessAction: a.name, rejected: a.result.errors }) };
+  },
+});
+
+export const submitMapping = createTool({
+  id: "submit-mapping",
+  description: "Propose a mapping revision for one business action (dadi.mapping-handoff/1 content: meaning, binding, authority, outcome, " +
+    "evidence refs and acceptance case). It is stored as submitted by the agent and assessed by the gate: any status or confidence you include is ignored.",
+  inputSchema: z.object({ proposal: z.record(z.string(), z.any()) }),
+  outputSchema: z.object({ result: z.any(), handoff: z.any().nullable() }),
+  execute: async ({ proposal }, ctx) => {
+    const store = storeOf(ctx);
+    const result = store.submit(proposal as any, "agent");
+    return { result, handoff: result.status === "accepted" ? brief(store.getMapping(result.portalRef, result.actionId, result.revision)) : null };
+  },
+});
+
+export const getMapping = createTool({
+  id: "get-mapping",
+  description: "Read one exact revision of a mapped action with its current gate assessment (complete | partial | contradicted | unverified).",
+  inputSchema: z.object({ portalRef: z.string(), actionId: z.string(), revision: z.number().int().min(1) }),
+  outputSchema: z.object({ handoff: z.any() }),
+  execute: async ({ portalRef, actionId, revision }, ctx) => ({ handoff: storeOf(ctx).getMapping(portalRef, actionId, revision) }),
+});
+
+export const askMapping = createTool({
+  id: "ask-mapping",
+  description: "Ask about one missing or disputed portal fact of a revision (gapId, kind, question, what is needed to close it). " +
+    "The reply is resolved (a later revision has the evidence), mapping_confirmed (the evidence was already there) or unresolved (with the smallest observation needed).",
+  inputSchema: z.object({ ask: z.record(z.string(), z.any()) }),
+  outputSchema: z.object({ reply: z.any() }),
+  execute: async ({ ask }, ctx) => ({ reply: storeOf(ctx).askMapping(ask as any) }),
+});
+
 /** Keyed by tool id: the names the model sees are the ones the instructions use. */
 export const tools = { "explore-site": exploreSite, "map-capture": mapCaptureTool, "read-run-file": readRunFile, "verify-run": verifyRun,
-  "run-operation": runOperation };
+  "run-operation": runOperation, "publish-handoff": publishHandoff, "submit-mapping": submitMapping, "get-mapping": getMapping, "ask-mapping": askMapping };
