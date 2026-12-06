@@ -69,7 +69,66 @@ The verifier supplies `loadReference(key) → { ...key, effect, cases, open }` a
 
 For a parameterized read, the reference owner must provide two cases per public input (cases may be reused): only that input changes, both results match the declared projection, and their content differs. The builder then replays both through HTTP and MCP in fresh loopback sandboxes. A binding without this evidence holds the entire revision as insufficient evidence; it is not silently fixed to the captured value. This adds no write probes and does not replay against public sites. Capture samples can help select scenarios but do not replace independent expectations.
 
-For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators. HTML responses and unsupported sessions still require a compatible projection and recipe.
+For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators.
+
+Standalone public reads can use the stateless GET runtime. The
+builder must find a successful same-origin request without cookies, credentials,
+or session headers in the HAR for every exposed value. For a query parameter,
+the recipe admits two observed values for one caller-bound key; all other query
+keys must have fixed captured values, and both full URLs must match the HAR.
+The runtime only accepts the observed values, sends no credentials, follows no redirects, spaces
+requests by at least a second, and stops on 401, 403, 429, or a detected challenge.
+An optional supplemental HAR can provide additional cookie-free observations:
+
+```sh
+node build-handoff.mjs <run-dir> - review <supplemental-har>
+```
+
+HTML results are projected into `rows`, with the table's headers as string
+fields. Explicit headers take precedence over using the first row; column spans
+are expanded, and task text and populated table size distinguish candidate
+tables. Ties or a changed column schema block the result. A capture can ground
+the projection but does not replace the independently reviewed snapshot and
+reference cases required to publish through HTTP or MCP.
+
+For one explicitly approved public table action with two observed values,
+the verifier can issue two fresh paced GETs and use the original HAR (not the
+supplement) as the reference for the projected rows. Give the exact HTTPS
+origin. The shared Decisions API decider selects the tool and input names
+from bounded evidence-derived choices. Missing, low-confidence and invalid
+choices use deterministic names; the review records why, per field.
+
+```sh
+node build-handoff.mjs <run-dir> - serve <supplemental-har|-> --verify-public <action-id> <https-origin>
+```
+
+Add `--probe-public` when an exact observed GET was captured with cookies or
+other browser context. This option uses the original archive to select and
+validate the two URLs before sending any requests. The verifier sends at most
+one paced, cookieless GET to each exact URL, follows no redirects, and stops
+on HTTP 401/403/429 or a challenge. Both results must match their archived
+column names and observed cell types and differ in content between inputs.
+At least one must match its archived rows exactly. The snapshot pins that input
+as the archive anchor; its expected rows still come from the archive. If the
+other result has changed, its cookieless observation supplies the pinned
+expectation for the loopback HTTP/MCP checks, without additional portal requests.
+Cells remain strings in the contract; the type check distinguishes numeric,
+boolean and text values among nonempty cells. Ordinary reviews and verification
+without this option retain the original gate, including exact matching for both
+inputs.
+
+Missing, conflicting or otherwise unverified archive results hold the revision. The
+local receipt ties the request mapping to each successful public response's
+URL, status, request time, safe response headers, decoded-body byte hash and
+projected rows. The HTTP/MCP verification uses fresh loopback fixtures serving
+the live responses and compares them with the pinned expectations; it does
+not issue extra public requests or claim a public state readback. Keep the
+receipt and captures local. Use `review` instead of `serve` to omit the catalog.
+Use `--name-decider rules` for deterministic naming and `--task-file path`
+to supply task context beyond the captured action name. With
+`--reuse-receipt path`, pass a trusted, already verified local receipt for the
+same action, revision and archive. It rechecks the stored projected responses
+through HTTP and MCP with the new input name, without new public requests.
 
 | Decision | Outcome |
 | --- | --- |

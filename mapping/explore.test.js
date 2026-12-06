@@ -7,7 +7,7 @@ const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
-const { linkScore, selectSubmit, tokens } = require('./explore');
+const { linkScore, selectSubmit, tokens, otherSearchValue } = require('./explore');
 const { taskObjectives, relevance, runObjectives, formSignature } = require('./explore-planning');
 
 test('uses a visible calendar to navigate to the most recent past day', { timeout: 30000 }, async t => {
@@ -22,7 +22,7 @@ test('uses a visible calendar to navigate to the most recent past day', { timeou
       <dialog role="dialog">
         <button data-date="2099-01-01">Future</button>
         <button data-date="2024-01-01" onclick="location.href='/result?when=2024-01-01'">January 1</button>
-        <table><tr><td data-year="2024" data-month="0"><a href="/result?when=archive_entry_2">2</a></td></tr></table>
+        <table><tr><td><a href="/result?when=archive_entry_2"><time datetime="2024-01-02">2</time></a></td></tr></table>
       </dialog>` : '<h1>Result</h1>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -95,8 +95,8 @@ test('dadi map reaches both objectives, executes searches and records one shared
     const url = new URL(req.url, 'http://localhost');
     const pages = {
       '/': '<a href="/search-customers">Search customers</a> <a href="/search-customers-archive">Search customers archive</a> <a href="/stock">Stock inventory</a>',
-      '/search-customers': shared + '<form action="/customer-results"><input name="q"><button>Search customers</button></form>',
-      '/stock': shared + '<form action="/inventory-results"><input type="search" name="q"></form>',
+      '/search-customers': shared + '<form action="/customer-results"><input name="q" value="test"><button>Search customers</button></form>',
+      '/stock': shared + '<form action="/inventory-results"><input type="search" name="q" value="test"></form>',
       '/customer-results': '<p>Customer results</p>',
       '/inventory-results': '<p>Stock results</p>',
     };
@@ -137,7 +137,7 @@ test('exploration stops and records a block reached while submitting a search', 
       res.statusCode = 429;
       return res.end('Too many requests');
     }
-    res.end('<a href="/more">More pages</a><form action="/results"><input name="q"><button>Search</button></form>');
+    res.end('<a href="/more">More pages</a><form action="/results"><input name="q" value="test" list="samples"><datalist id="samples"><option value="another"></datalist><button>Search</button></form>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -184,6 +184,268 @@ test('implicit search stays available without accepting an implicit POST or hidd
   assert.equal(selectSubmit({ ...implicit, method: 'POST' }, start), null);
   assert.equal(selectSubmit({ ...implicit, submitCount: 1 }, start), null);
   assert.equal(selectSubmit({ ...implicit, action: new URL('/save.php', start).href }, start), null);
+});
+
+test('a same-origin frame submits two paced read-only postbacks using current hidden form state', {timeout:35000}, async t => {
+  const bodies = [];
+  let state = 0;
+  const server = createServer(async (req,res) => {
+    res.setHeader('Content-Type','text/html');
+    if (req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      bodies.push([req.url,new URLSearchParams(body),Date.now()]);
+      return res.end('<table><tr><th>Catalog object</th></tr><tr><td>A-123</td></tr><tr><td>B-456</td></tr></table>');
+    }
+    if (req.url === '/frame') return res.end(`
+      <form method="post" action="/frame">
+        <input name="__VIEWSTATE" type="hidden" value="${++state}">
+        <input name="__EVENTTARGET" type="hidden">
+        <input name="__EVENTARGUMENT" type="hidden">
+        <label>Catalog object <input type="search" name="q" value="A-123"></label>
+        <a href="javascript:__doPostBack('lookup','')">Search catalog</a>
+        <a href="javascript:__doPostBack('save','')">Save catalog</a>
+      </form>
+      <script>function __doPostBack(target,arg) {
+        const f = document.forms[0];
+        f.elements.namedItem('__EVENTTARGET').value = target;
+        f.elements.namedItem('__EVENTARGUMENT').value = arg;
+        f.submit();
+      }</script>`);
+    res.end('<iframe src="/frame"></iframe><iframe style="display:none" src="/frame"></iframe>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-frame-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search the catalog for an object','--max-pages=1','--max-steps=4'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.deepEqual(bodies.map(([url,body]) => [url,body.get('__EVENTTARGET'),body.get('q')]),
+    [['/frame','lookup','A-123'],['/frame','lookup','B-456']],
+    stdout + await readFile(join(dir,'actions.jsonl'),'utf8'));
+  assert.notEqual(bodies[0][1].get('__VIEWSTATE'),bodies[1][1].get('__VIEWSTATE'));
+  assert.ok(bodies[1][2] - bodies[0][2] >= 1000);
+  const har = JSON.parse(await readFile(join(dir,'network.har'),'utf8'));
+  assert.equal(har.log.entries.filter(e => e.request.method === 'POST' && e.response.status === 200).length,2);
+});
+
+test('second values prefer enabled options, typed results, datalist suggestions, then a bounded adjacent date', () => {
+  const target = button('Search');
+  const fields = [
+    {name:'scope',editable:true,type:'select-one',options:[{value:'one'},{value:'two'}],suggestions:[]},
+    {name:'catalog_id',label:'Catalog identifier',editable:true,type:'text',options:[],suggestions:['C-789']},
+    {name:'date',editable:true,type:'date',options:[],suggestions:[],min:'2024-02-28',max:'2024-02-29'},
+  ];
+  const first = {scope:'one',catalog_id:'A-123',date:'2024-02-29'};
+  const evidence = {cells:[
+    {heading:'Total',value:'Z-999'},{heading:'Catalog identifier',value:'B-too-long'},
+    {heading:'Catalog identifier',value:'B-456'},
+  ]};
+  assert.deepEqual(otherSearchValue({fields},target,first,evidence),{...first,scope:'two'});
+  assert.deepEqual(otherSearchValue({fields:fields.slice(1)},target,first,evidence),{...first,catalog_id:'B-456'});
+  assert.deepEqual(otherSearchValue({fields:fields.slice(1)},target,first),{...first,catalog_id:'C-789'});
+  assert.deepEqual(otherSearchValue({fields:fields.slice(2)},target,first),{...first,date:'2024-02-28'});
+  assert.equal(otherSearchValue({fields:[{...fields[1],suggestions:[]}]},target,first,{
+    links:[{href:'https://other.test/rates?catalog_id=B-456'},{href:'https://example.com/wrong?catalog_id=B-456'}],
+    cells:evidence.cells.slice(0,2),
+  }),undefined);
+});
+
+test('repeats one safe GET using matching query links discovered on a later page', {timeout:35000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    seen.push(req.url);
+    res.setHeader('Content-Type','text/html');
+    res.end(req.url === '/directory' ? '<a href="/results?item=12346">Nearby catalog item</a>' :
+      req.url === '/' ? '<a href="/directory">Catalog directory</a><form action="/results"><label>Catalog item <input type="search" name="item" value="12345"></label><button>Search catalog</button></form>' :
+      '<p>Catalog results</p>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-catalog-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search catalog item','--max-pages=2','--max-steps=5'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.deepEqual(seen.filter(url => !url.startsWith('/favicon.ico')),
+    ['/','/results?item=12345','/directory','/','/results?item=12346']);
+});
+
+test('captures a JS-only click search and an iframe Enter search using distinct page values', {timeout:45000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    res.setHeader('Content-Type','text/html');
+    if (url.pathname.endsWith('/results')) {
+      seen.push([url.pathname,url.searchParams.get('term'),Date.now()]);
+      return res.end('<p>Matching results</p>');
+    }
+    const search = (heading,endpoint,control) => `
+      <form role="search" aria-label="${heading}">
+        <label for="term">${heading}</label>
+        <input id="term" name="term" type="search" value="A123" list="samples" ${control === 'enter' ?
+          'onkeydown="if(event.key===\'Enter\'){event.preventDefault();run()}"' : ''}>
+        <datalist id="samples"><option value="B456"></datalist>
+        ${control === 'click' ? '<button type="button" onclick="run()">Search the directory</button>' : ''}
+        <output></output>
+      </form>
+      <script>async function run() {
+        document.querySelector('output').innerHTML = await (await fetch('${endpoint}?term='+encodeURIComponent(document.querySelector('#term').value))).text();
+      }</script>`;
+    res.end(url.pathname === '/frame' ? search('Artifact lookup','/artifact/results','enter') :
+      search('Directory lookup','/directory/results','click') + '<iframe src="/frame"></iframe>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-js-search-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search directory artifact lookup','--max-pages=1','--max-steps=5'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:43000});
+  for (const endpoint of ['/directory/results','/artifact/results']) {
+    const hits = seen.filter(([path]) => path === endpoint);
+    assert.deepEqual(hits.map(([,value]) => value),['A123','B456'],stdout);
+    assert.ok(hits[1][2] - hits[0][2] >= 1000);
+  }
+  const har = JSON.parse(await readFile(join(dir,'network.har'),'utf8'));
+  assert.equal(har.log.entries.filter(e => e.request.url.includes('/results?term=') && e.response.status === 200).length,4);
+  const forms = JSON.parse(await readFile(join(dir,'forms.json'),'utf8'));
+  assert.equal(forms.filter(f => f.executed).length,2);
+});
+
+test('skips ambiguous JS controls and stops before a JS search can send a write', {timeout:35000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    seen.push([req.method,req.url]);
+    res.setHeader('Content-Type','text/html');
+    res.end(`
+      <form role="search"><input type="search" name="q" value="cat">
+        <button type="button" onclick="fetch('/ambiguous?q=cat')">Search A</button>
+        <button type="button" onclick="fetch('/ambiguous?q=cat')">Search B</button>
+      </form>
+      <form role="search">
+        <label>Catalog item <input type="search" name="item" value="cat"></label>
+        <button type="button" onclick="fetch('/api?q=cat',{method:'POST',body:'update'}).catch(()=>{});fetch('/update?q=cat').catch(()=>{})">Search catalog</button>
+      </form>
+      <a href="/later">Later page</a>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-js-block-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search ambiguous catalog','--max-pages=2'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.match(stdout,/Stopped exploration: blocked potential write during JavaScript search/);
+  assert.deepEqual(seen.filter(([,path]) => path !== '/favicon.ico'),[['GET','/']]);
+  const actions = (await readFile(join(dir,'actions.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  assert.match(actions.find(a => a.kind === 'blocked')?.reason,/potential write/);
+});
+
+test('fills empty searches only with explicit nearby or field-associated examples', {timeout:35000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    res.setHeader('Content-Type','text/html');
+    if (url.pathname !== '/') {
+      seen.push([url.pathname,url.searchParams.get('term')]);
+      return res.end('<p>Matching results</p>');
+    }
+    res.end(`
+      <form role="search">
+        <input type="search" name="phrase" placeholder="Example: Maple A" aria-describedby="example">
+        <p id="example">For example: <code>Cedar B</code>.</p>
+        <button type="button" onclick="run(this,'/explicit')">Search trees</button>
+      </form>
+      <form role="search">
+        <input type="search" name="park" placeholder="Enter a park name">
+        <button type="button" onclick="run(this,'/adjacent')">Search parks</button>
+      </form>
+      <p>Try <strong>North Hill</strong> or <strong>South Hill</strong>.</p>
+      <form role="search">
+        <input type="search" name="leaf" placeholder="Search leaves by name">
+        <button type="button" onclick="run(this,'/hint')">Search leaves</button>
+      </form>
+      <p>See the <code>map legend</code> for details.</p>
+      <script>function run(button,path) {
+        fetch(path + '?term=' + encodeURIComponent(button.form.querySelector('input').value)).catch(()=>{});
+      }</script>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-page-examples-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Find trees parks leaves','--max-pages=1'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.deepEqual(seen.filter(([p]) => p !== '/favicon.ico'),[
+    ['/explicit','Maple A'],['/explicit','Cedar B'],['/adjacent','North Hill'],['/adjacent','South Hill'],
+  ],stdout);
+});
+
+test('chooses the form with stronger associated task evidence and skips equally supported alternatives', {timeout:30000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    res.setHeader('Content-Type','text/html');
+    if (url.pathname !== '/') {
+      if (url.pathname !== '/favicon.ico') seen.push(req.url);
+      return res.end('<p>Matching results</p>');
+    }
+    res.end(`
+      <form action="/summary"><label>Manuscript <input name="q" value="123"></label><button>Search</button></form>
+      <form action="/details">
+        <input name="q" value="123" aria-labelledby="search-label" aria-describedby="search-help">
+        <button>Search</button>
+      </form>
+      <span id="search-label">Manuscript</span><p id="search-help">Includes digitized records.</p>
+      <form action="/index-a"><label>Photograph <input name="q" value="123"></label><button>Search</button></form>
+      <form action="/index-b"><label>Photograph <input name="q" value="456"></label><button>Search</button></form>
+      <form method="post" action="/save"><label>Digitized manuscript <input name="q" value="123"></label><button>Save</button></form>
+      <form action="/directory"><label>Contacts <input name="q" value="123"></label><button>Search</button></form>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-form-selection-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Find digitized manuscript and photograph records','--max-pages=1'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:27000});
+  assert.deepEqual(seen,['/details?q=123']);
+  const forms = JSON.parse(await readFile(join(dir,'forms.json'),'utf8'));
+  assert.equal(forms.length,6);
+  assert.equal(forms.filter(form => form.executed).length,1);
+});
+
+test('stops a JS search on mutation-like JSON or a challenge response', {timeout:45000}, async t => {
+  const server = createServer((req,res) => {
+    if (req.url === '/result?q=challenge')
+      return res.setHeader('Content-Type','text/html').end('<h1>Verify you are human</h1>');
+    if (req.url === '/result?q=mutation')
+      return res.setHeader('Content-Type','application/json').end('{"status":"created"}');
+    const mode = req.url === '/lookup/challenge-sample' ? 'challenge' : 'mutation';
+    res.setHeader('Content-Type','text/html').end(`<form role="search">
+      <input id="sample" type="search" value="${mode}">
+      <button type="button" onclick="fetch('/result?q='+document.querySelector('#sample').value).catch(()=>{})">Search catalog</button>
+      </form>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-js-response-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  for (const [mode,reason] of [['result','mutation-like response'],['challenge','challenge']]) {
+    const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base+'/lookup/'+mode+'-sample',join(dir,mode),
+      '--task=Search catalog','--max-pages=1'],{env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:17000});
+    assert.ok(stdout.includes(`Stopped exploration: ${reason} during JavaScript search`),stdout);
+  }
 });
 
 test('a block during page load stops before submitting or visiting another page', { timeout: 30000 }, async t => {

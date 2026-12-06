@@ -1,7 +1,7 @@
 #!/usr/bin/env -S npx tsx
 // DADI: from the link of a legacy site to its map of business actions.
 //   dadi map <url> [--task "text" | --task-file f] [--actions "a,b,c"] [--decider auto|openai|jev|rules] [--registry f]
-//                  [--max-pages 20] [--login-url URL] [--allow-writes] [--headed] [--out dir]
+//                  [--max-pages 20] [--max-steps N] [--max-seconds N] [--login-url URL] [--allow-writes] [--headed] [--out dir]
 //   dadi remap <capture_dir> [same mapping flags]       map a capture again (no browser)
 //   dadi capture <url> [--out dir] [--flow flow.js] [--repeat 2] [--headless]   record a person (or a flow) using the site
 // Keys and login go in .env (see .env.example) or the shell: OPENAI_API_KEY, OPENROUTER_API_KEY, DADI_USER, DADI_PASS.
@@ -28,7 +28,7 @@ const mapping = {
 
 if (cmd === "map" && pos[0]) {
   const r = await mapSite({ url: pos[0], outDir: str(opts.out), maxPages: num(opts.maxPages), loginUrl: str(opts.loginUrl),
-    allowWrites: !!opts.allowWrites, headed: !!opts.headed, task, ...mapping });
+    maxSteps: num(opts.maxSteps), maxSeconds: num(opts.maxSeconds), allowWrites: !!opts.allowWrites, headed: !!opts.headed, task, ...mapping });
   console.log(`Results in ${r.outDir}: handoff.json, integration_definition.json, replay.json, mapping.json, report.md, forms.json, network.har`);
 } else if (cmd === "remap" && pos[0]) {
   const r = await runPipeline({ captureDir: pos[0], task, ...mapping });

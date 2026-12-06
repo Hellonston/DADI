@@ -8,6 +8,28 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_evidence_names_fall_back_per_field_and_reuse_cache(self):
+        evidence = {"action": "Read annual rates", "path": "/reports/rate{route_value}.html",
+                    "observed": ["2025", "2026"], "used_tools": ["read_rate"]}
+        answers = [{"name": "tool", "type": "choice", "choice": "get_rate", "confidence": 0.92},
+                   {"name": "parameter", "type": "choice", "choice": "abstain"}]
+        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {"OPENAI_API_KEY": "fixture"}), \
+                patch.object(deciders, "post", return_value={"answers": answers}) as post:
+            result = deciders.ask_names(evidence, cache_dir=cache)
+            self.assertEqual(result["tool"], {"name": "get_rate", "source": "openai", "reason": None, "confidence": 0.92})
+            self.assertEqual(result["parameter"], {"name": "year", "source": "fallback", "reason": "abstained"})
+            self.assertTrue(deciders.ask_names(evidence, cache_dir=cache)["cache_hit"])
+            post.assert_called_once()
+
+        choices = deciders.naming_candidates(evidence)
+        for answer, reason in [({"choice": "year", "confidence": 0.2}, "low_confidence"),
+                               ({"choice": "year", "confidence": True}, "invalid_confidence"),
+                               ({"choice": "constructor", "confidence": 1}, "invalid_choice")]:
+            result = deciders.resolve_names(choices, [{"name": "parameter", "type": "choice", **answer}])
+            self.assertEqual(result["parameter"]["reason"], reason)
+            self.assertNotEqual(result["tool"]["name"], "read_rate")
+            self.assertEqual(result["parameter"]["name"], "year")
+
     def test_trigger_prefers_the_submit_control_and_excludes_parser_traffic(self):
         t = 1767225600000
         page = "https://example.com/options"
