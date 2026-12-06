@@ -8,6 +8,70 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_trace_questions_validate_by_request_and_retain_only_supported_answers(self):
+        trace = [{"index": 2}, {"index": 7}]
+        body = deciders.openai_trace_body(trace, [(2, ["role", "verb", "critical"]), (7, ["role", "critical"])],
+                                           "Inspect items", [], mapper.ROLES, mapper.VERBS)
+        self.assertEqual(body["input"][1]["content"][1]["data"], {"trace": trace})
+        self.assertEqual([q["name"] for q in body["questions"]],
+                         ["r2_role", "r2_critical", "r2_verb", "r2_evidence", "r7_role", "r7_critical", "r7_evidence"])
+        def choice(name, value, confidence=0.93):
+            return dict(name=name, type="choice", choice=value, confidence=confidence)
+
+        payload = {"answers": [
+            choice("r99_role", "business_write"), choice("r7_role", "business_write", 0.2),
+            choice("r2_role", "business_read"), choice("r2_verb", "not-a-verb"),
+            choice("r2_evidence", "sequence"), dict(name="r2_critical", type="predicate", probability=0.8),
+            dict(name="r7_critical", type="predicate", probability=0.2),
+            dict(name="r7_critical", type="predicate", probability=0.9),
+        ], "usage": {"input_tokens": 1000}}
+        out = deciders.read_openai_trace(payload, body, [], mapper.ROLES, mapper.VERBS)
+        self.assertEqual(set(out), {2, 7})
+        self.assertEqual((out[2]["role"], out[2]["critical"]), ("business_read", 0.8))
+        self.assertEqual(out[2]["decision_evidence"], {"kind": "sequence", "confidence": 0.93})
+        self.assertEqual(out[2]["fields"]["verb"]["reason"], "invalid_choice")
+        self.assertEqual(out[7]["fields"]["role"]["reason"], "low_confidence")
+        self.assertEqual(out[7]["fields"]["critical"]["reason"], "missing_or_refused")
+        self.assertNotIn("cost", out[7])
+        with self.assertRaises(ValueError):
+            deciders.read_openai_trace({}, body, [], mapper.ROLES, mapper.VERBS)
+
+    def test_trace_preserves_followed_record_reads_and_falls_back_on_batch_error(self):
+        import io
+        import json
+
+        origin = "https://example.test"
+        def call(index, path, html):
+            c = dict(idx=index, run=0, method="GET", url=origin + path, path=path.split("?")[0], status=200, referer=None,
+                     resource_type="document", res_mime="text/html", res_text=html, res_json=None, req_body=None,
+                     req_headers={}, res_hdr={}, polling=False, ui_action=None, prev=None, next=None, depends_on=[], sends_secret=False)
+            c["html_evidence"] = mapper.html_evidence(c, "")
+            return c
+
+        calls = [
+            call(2, "/catalog", '<title>Records</title><ul><li><a href="/item?id=1">First</a></li><li><a href="/item?id=2">Second</a></li></ul>'),
+            call(4, "/item?id=1", "<h2>First</h2><form><input name='note'></form>"),
+            call(7, "/item?id=2", "<h2>Second</h2><form><input name='note'></form>"),
+            call(8, "/other", "<p>A captured answer.</p><table><tr><th>Name</th><th>Date</th></tr></table>"),
+        ]
+        mapper.mark_linked_records(calls)
+        mapper.response_context(calls)
+        dump = io.StringIO()
+        with patch.object(deciders, "ask_openai_trace", side_effect=RuntimeError("offline")) as ask:
+            out, failures = mapper.trace_decisions(calls, "", [], origin, dump=dump)
+        ask.assert_called_once()
+        self.assertEqual(failures, 1)
+        doc = json.loads(dump.getvalue())
+        self.assertEqual(doc["har_indices"], [8])
+        trace = doc["body"]["input"][1]["content"][1]["data"]["trace"]
+        self.assertEqual([row["index"] for row in trace], [2, 4, 7, 8])
+        self.assertEqual(trace[0]["linked_records_followed"], 2)
+        self.assertEqual(trace[1]["record_links_from"], [2])
+        self.assertEqual(trace[3]["evidence"]["response"]["tables"], [{"columns": ["Name", "Date"], "data_rows": 0}])
+        self.assertEqual(mapper.response_evidence(dict(calls[3], res_size=0), {}, True)["tables"], [["Name", "Date"]])
+        self.assertEqual([d["role"] for d in out], ["business_read", "business_read", "business_read", "form_page"])
+        self.assertEqual(out[3]["field_sources"]["role"]["reason"], "transport_error")
+
     def test_openai_payload_contains_bounded_changed_content_and_capture_evidence(self):
         def table(value):
             return f"<table><tr><th>Item</th><th>Value</th></tr><tr><td>Sample</td><td>{value}</td></tr></table>"

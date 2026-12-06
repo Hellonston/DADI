@@ -304,9 +304,12 @@ export type Call = {
   selection_query?: boolean; selection_default?: boolean; selection_preparation?: boolean;
   response_context?: { content_type: string; redirect_lineage?: RedirectEvidence[];
     result_excerpt?: string; excerpt_basis?: string;
+    tables?: { columns: string[]; data_rows: number }[];
     result_diff?: { rows_added: number; rows_removed: number; fields_changed: string[] } };
   decider_trigger?: Omit<Trigger, "run">;
   decider_query?: Record<string, string>;
+  record_links_from?: number[];
+  linked_records_followed?: number;
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
@@ -503,16 +506,24 @@ function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
 }
 
 function markLinkedRecords(calls: Call[]) {
-  const selected = new Map<string, Set<string>>();
+  const selected = new Map<string, [number, Set<string>][]>();
+  const visited = new Map<number, Set<string>>();
   const text = (value: string) => decodeHTML(value.replace(/<[^>]+>/g, " ")).toLowerCase().trim().replace(/\s+/g, " ");
-  for (const c of calls) {
+  for (const [i, c] of calls.entries()) {
     const url = captureUrl(c.url), scope = JSON.stringify([c.run, c.capture_pass]);
     const evidence = c.html_evidence;
-    const labels = url && selected.get(scope + url.key);
-    if (evidence && evidence.title !== undefined && labels) {
+    const sources = url && selected.get(scope + url.key);
+    if (evidence && evidence.title !== undefined && url && sources) {
       const content = c.res_text.replace(/<(head|script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
-      if ([...content.matchAll(/<(h[1-6]|span)\b[^>]*>(.*?)<\/\1>/gis)].some(([, , value]) => labels.has(text(value)))) {
+      const titles = [...content.matchAll(/<(h[1-6]|span)\b[^>]*>(.*?)<\/\1>/gis)].map(([, , value]) => text(value));
+      const matching = sources.filter(([, labels]) => titles.some(title => labels.has(title))).map(([src]) => src);
+      if (matching.length) {
         evidence.task_result = true;
+        c.record_links_from = matching.map(src => calls[src].idx);
+        for (const src of matching) {
+          if (!visited.has(src)) visited.set(src, new Set());
+          visited.get(src)!.add(url.key);
+        }
       }
     }
     if (!successful(c) || !c.res_mime.includes("html")) continue;
@@ -528,11 +539,12 @@ function markLinkedRecords(calls: Call[]) {
     for (const targets of links.values()) if (targets.size > 1) {
       for (const [target, names] of targets) {
         const key = scope + target;
-        if (!selected.has(key)) selected.set(key, new Set());
-        for (const name of names) selected.get(key)!.add(name);
+        if (!selected.has(key)) selected.set(key, []);
+        selected.get(key)!.push([i, names]);
       }
     }
   }
+  for (const [i, targets] of visited) if (targets.size >= 2) calls[i].linked_records_followed = targets.size;
 }
 
 function incidentalForm(f: any, task: string) {
@@ -877,6 +889,25 @@ function resultBlocks(html: string): [string, string][] {
   });
 }
 
+function tableShapes(html: string, clip: (value: string, limit: number) => string) {
+  const shapes: { columns: string[]; data_rows: number }[] = [];
+  for (const [, table] of html.matchAll(/<table\b[^>]*>(.*?)<\/table\s*>/gis)) {
+    let columns: string[] = [], data_rows = 0;
+    for (const [, row] of table.matchAll(/<tr\b[^>]*>(.*?)<\/tr\s*>/gis)) {
+      if (/<(?:input|select|textarea|button)\b/i.test(row)) continue;
+      const cells = [...row.matchAll(/<(td|th)\b[^>]*>(.*?)<\/\1>/gis)];
+      if (cells.length && cells.every(([, tag]) => tag.toLowerCase() === "th") && !columns.length) {
+        columns = cells.slice(0, 12).map(([, , value]) => clip(decodeHTML(value.replace(/<[^>]*>/g, " ")).trim().replace(/\s+/g, " "), 80));
+      } else if (cells.some(([, tag]) => tag.toLowerCase() === "td")) data_rows++;
+    }
+    if (columns.some(Boolean)) {
+      shapes.push({ columns, data_rows });
+      if (shapes.length === 3) break;
+    }
+  }
+  return shapes;
+}
+
 function responseContext(calls: Call[], credentials: string[]) {
   const clip = (value: string, limit: number) => {
     for (const credential of credentials) if (credential) value = value.split(credential).join("[redacted]");
@@ -931,6 +962,8 @@ function responseContext(calls: Call[], credentials: string[]) {
     }
     context.result_excerpt = clip([...new Set(changed.length ? changed : content)].join("\n"), 800);
     context.excerpt_basis = changed.length ? "changed_blocks" : "visible_content";
+    const tables = tableShapes(c.res_text, clip);
+    if (tables.length) context.tables = tables;
     if (c.method === "GET") {
       pages.set(key(c, url.key), { blocks, rows, fields });
       pages.set(key(c, url.route), { blocks, rows, fields });
@@ -945,7 +978,8 @@ function responseContext(calls: Call[], credentials: string[]) {
 
 function uncertainResult(c: Call, role?: string) {
   const evidence = c.html_evidence;
-  return !!(c.response_context?.result_excerpt && !(c.selection_query || c.selection_default ||
+  return !!(c.response_context?.result_excerpt && !(c.selection_query || c.selection_default || c.record_links_from ||
+    c.linked_records_followed ||
     evidence?.filter_result || evidence?.document_index || c.form_state_only || c.command_effect) &&
     (role === "form_page" || c.method === "GET" && role === "business_read" && evidence?.has_form));
 }
@@ -985,16 +1019,24 @@ function fallback(c: Call, actions: string[], reason: string) {
   return out;
 }
 
-export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
-  const reason = c.polling ? "polling" : readRedirect(c) ? "read_redirect" : c.form_state_only ? "form_state_only" :
+function decisionSkip(c: Call) {
+  return c.polling ? "polling" : readRedirect(c) ? "read_redirect" : c.form_state_only ? "form_state_only" :
     ["GET", "HEAD"].includes(c.method) && c.res_mime.includes("html") && !successful(c) ? "unsuccessful_html" : null;
+}
+
+export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
+  const reason = decisionSkip(c);
   const out = fallback(c, businessActions, reason || "rules_requested");
   if (decider === "rules" || reason) return out;
   const state = requestState(c, decider, out.role);
-  const uncertain = state.result_assessment === "uncertain";
   const ans = await D.ask(decider, state, task, businessActions, ROLES, VERBS, site, cacheDir);
+  return mergeDecision(decider, c, out, state.result_assessment === "uncertain", ans);
+}
+
+function mergeDecision(decider: D.Decider, c: Call, out: Record<string, any>, uncertain: boolean, ans: Record<string, any>) {
   const evidence = c.html_evidence || {};
-  const settledRead = !uncertain && (evidence.task_result || decider === "openai" && (c.selection_query || c.selection_default));
+  const settledRead = !uncertain && (evidence.task_result || decider === "openai" && (c.selection_query || c.selection_default ||
+    c.record_links_from || c.linked_records_followed));
   const ungroundedNavigation = !!(evidence.title !== undefined && !evidence.task_result && !urlsplit(c.url).query &&
     out.role === "form_page" && (evidence.has_form || (c.resource_type && !evidence.targeted_ui)));
   for (const [name, meta] of Object.entries(ans.fields as Record<string, any>)) {
@@ -1010,10 +1052,79 @@ export async function decideWith(decider: D.Decider, c: Call, task: string, busi
       out.field_sources[name] = { ...meta, source: decider };
     } else out.field_sources[name] = { ...meta, source: "baseline" };
   }
-  for (const k of ["cost", "usage", "cache_hit"]) if (k in ans) out[k] = ans[k];
+  for (const k of ["cost", "usage", "cache_hit", "decision_evidence"]) if (k in ans) out[k] = ans[k];
   const sources = new Set(Object.values(out.field_sources).map((m: any) => m.source));
   out.source = sources.size > 1 ? "mixed" : sources.values().next().value;
   return out;
+}
+
+async function traceDecisions(calls: Call[], task: string, actions: string[], site: string, log: (message: string) => void,
+    cacheDir?: string, dump?: (entry: any) => void, execute = true) {
+  const decisions: Record<string, any>[] = [];
+  let failures = 0, answered = false;
+  for (let start = 0; start < calls.length; start += D.TRACE_WINDOW) {
+    const window = calls.slice(start, start + D.TRACE_WINDOW);
+    const trace: Record<string, any>[] = [], targets: [number, string[]][] = [];
+    const states = new Map<number, [Call, Record<string, any>, boolean]>();
+    for (const c of window) {
+      const index = c.idx, reason = decisionSkip(c), out = fallback(c, actions, reason || "rules_requested");
+      decisions.push(out);
+      const role = out.role;
+      const proved = role === "business_read" && (c.record_links_from || c.linked_records_followed ||
+        c.selection_query || c.selection_default || c.html_evidence?.filter_result || c.html_evidence?.document_index);
+      const fields = D.fieldNames(actions).filter(f => !reason && (!proved || f === "business_action"));
+      const summary: Record<string, any> = { index, run: c.run, method: c.method, route: c.path.slice(0, 160), status: c.status ?? null };
+      if (c.record_links_from) summary.record_links_from = c.record_links_from.slice(-8);
+      if (c.linked_records_followed) summary.linked_records_followed = c.linked_records_followed;
+      if (c.depends_on?.length) summary.depends_on = [...new Set(c.depends_on.map(d => calls[d.from_call].idx))].sort((a, b) => a - b).slice(0, 8);
+      if (fields.length || proved) {
+        const state = requestState(c, "openai", role);
+        const pos = start + trace.length;
+        const prep = c.method !== "GET" || Object.keys(state.request.query || {}).length ? pageFor(calls, pos) : null;
+        const controls = prep != null && calls[prep].run === c.run ? {
+          submitted_controls: U.parseControls(calls[prep].res_text)
+            .filter(f => Object.hasOwn(state.request.query || {}, f.name) ||
+              isDict(state.request.body) && Object.hasOwn(state.request.body, f.name))
+            .slice(0, 12).map(f => ({ field: Array.from(f.name).slice(0, 80).join(""), type: f.type })),
+        } : {};
+        summary.evidence = { ...state, ...controls };
+      }
+      if (fields.length) {
+        targets.push([index, fields]);
+        states.set(index, [c, out, summary.evidence.result_assessment === "uncertain"]);
+      }
+      if (proved) for (const field of ["role", "verb", "critical"]) out.field_sources[field].reason = "observed_result";
+      trace.push(summary);
+    }
+    if (!targets.length) continue;
+    const body = D.openaiTraceBody(trace, targets, task, actions, ROLES, VERBS, site);
+    dump?.({ har_indices: targets.map(([index]) => index), body });
+    if (!execute) continue;
+    if (failures >= 5 && !answered) {
+      for (const [, out] of states.values()) for (const meta of Object.values<any>(out.field_sources)) {
+        if (meta.reason === "rules_requested") meta.reason = "circuit_open";
+      }
+      continue;
+    }
+    let answers: Awaited<ReturnType<typeof D.askOpenaiTrace>>;
+    try {
+      answers = await D.askOpenaiTrace(body, actions, ROLES, VERBS, cacheDir);
+    } catch (ex) {
+      failures++;
+      log(`openai trace failed at #${window[0].idx}, using the baseline: ${ex}`);
+      for (const [, out] of states.values()) for (const meta of Object.values<any>(out.field_sources)) {
+        if (meta.reason === "rules_requested") meta.reason = "transport_error";
+      }
+      continue;
+    }
+    for (const [index, answer] of answers) {
+      if (!answer.cache_hit) answered = true;
+      const [c, out, uncertain] = states.get(index)!;
+      mergeDecision("openai", c, out, uncertain, answer);
+    }
+  }
+  if (failures) log(`openai: ${failures} trace batches fell back to the baseline`);
+  return decisions;
 }
 
 // ---------------------------------------------------------------- fields: parameter, page_state, etc.
@@ -1174,7 +1285,7 @@ export function pageFor(calls: Call[], i: number): number | null {
 const notEmpty = (v: any) => !(v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length));
 
 /** What the recorded response shows, for the outcome evidence of the handoff (values are templated there). */
-export function responseEvidence(c: Call, fields: Record<string, any>) {
+export function responseEvidence(c: Call, fields: Record<string, any>, includeTraceShape = false) {
   const txt = c.res_text || "", mime = c.res_mime || "";
   const tm = /<title>([\s\S]*?)<\/title>/i.exec(txt);
   const out: Record<string, any> = { status: c.status, mime, bytes: c.res_size, title: (tm ? tm[1] : "").trim() || null };
@@ -1186,6 +1297,10 @@ export function responseEvidence(c: Call, fields: Record<string, any>) {
   if (mime.includes("html") || mime.includes("xml")) {
     out.messages = U.htmlMessages(txt).map((m) => m.slice(0, 160)).slice(0, 3);
     out.tables = U.htmlTables(txt).filter((t) => t.length).map((t) => Object.keys(t[0]).slice(0, 12)).slice(0, 3);
+    if (includeTraceShape) {
+      const columns = (c.response_context?.tables || []).filter(shape => !shape.data_rows).map(shape => shape.columns);
+      if (columns.length && out.tables.every((table: string[]) => table.every(k => /^col\d+$/.test(k)))) out.tables = columns;
+    }
   }
   if (c.res_json !== null && c.res_json !== undefined) {
     let j = c.res_json;
@@ -1410,7 +1525,7 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
         decided_by: c.decision.source, critical_reason: c.critical_reason ?? null,
         body: redact(c.req_body), ui_trigger: c.ui_action,
         ...(c.trigger ? { trigger: c.trigger } : {}),
-        status: c.status, response: responseEvidence(calls[c.download_redirect_to ?? i], fields),
+        status: c.status, response: responseEvidence(calls[c.download_redirect_to ?? i], fields, decider === "openai"),
         fields,
         depends_on: (c.depends_on || []).map((d) => ({ field: d.field, from_har_index: calls[d.from_call].idx, response_path: d.from_response_path,
           in_operation: opIds.has(d.from_call) })),
@@ -1636,16 +1751,21 @@ export async function mapCapture(o: MapOptions) {
   const decider = D.pick(o.decider);
   if (decider === "openai" || (o.dump && decider !== "jev")) responseContext(calls, [...secretVals, ...userVals]);
   if (o.dump) {
-    const backend = decider === "jev" ? "jev" : "openai";
-    const lines = calls.map((c) => JSON.stringify({ har_index: c.idx,
-      body: D.bodyFor(backend, requestState(c, backend, baseline(c, biz).role), task, biz, ROLES, VERBS, site) }));
+    const lines: string[] = [];
+    if (decider === "jev") {
+      for (const c of calls) lines.push(JSON.stringify({ har_index: c.idx,
+        body: D.bodyFor("jev", requestState(c), task, biz, ROLES, VERBS, site) }));
+    } else {
+      await traceDecisions(calls, task, biz, site, log, undefined, entry => lines.push(JSON.stringify(entry)), false);
+    }
     writeFileSync(o.dump, lines.join("\n") + "\n");
   }
   log(`decider: ${decider}` + (decider !== "rules" ? ` (${D.modelFor(decider)})` : " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"));
   const failures: string[] = [];
   let answered = 0;
   const cacheDir = o.noDecisionCache ? undefined : o.decisionCacheDir || join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "dadi", "decisions");
-  const decisions = await pool(calls, o.workers ?? 8, async (c) => {
+  const decisions = decider === "openai" ? await traceDecisions(calls, task, biz, site, log, cacheDir) :
+    await pool(calls, o.workers ?? 8, async (c) => {
     if (decider === "rules" || c.polling) return fallback(c, biz, c.polling ? "polling" : "rules_requested");
     if (failures.length >= 5 && !answered) return fallback(c, biz, "circuit_open");
     try {
@@ -1690,6 +1810,7 @@ export async function mapCapture(o: MapOptions) {
       path_template: c.path, reason: c.critical_reason || (c.polling ? "polling" : c.critical ? "above_threshold"
         : c.decision.role === "noise" ? "noise" : "below_threshold"),
       field_sources: c.decision.field_sources || {}, cache_hit: !!c.decision.cache_hit,
+      ...(c.decision.decision_evidence ? { decision_evidence: c.decision.decision_evidence } : {}),
       ...(c.trigger ? { trigger: c.trigger } : {}) })),
     ...entries.filter((e) => e._filter_reason).map((e) => ({ index: e._idx, critical: false, role: "filtered", verb: "none",
       decided_by: "filter", reason: e._filter_reason })),

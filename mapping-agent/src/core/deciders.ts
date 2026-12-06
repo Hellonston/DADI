@@ -117,6 +117,107 @@ export function readOpenai(resp: any): Record<string, any> {
   return out;
 }
 
+const TRACE_EVIDENCE = {
+  response: "The target response shows what the operation returns.",
+  sequence: "Links, redirects or dependencies between requests show the target's role in the operation.",
+  interaction: "A captured interaction or supplied input ties the target to the operation.",
+  insufficient: "The captured evidence does not settle the decision.",
+};
+export const TRACE_WINDOW = 80; // at most five questions per request; the Decisions API allows 400
+
+export function openaiTraceBody(trace: any[], targets: [number, string[]][], task: string, actions: string[],
+    roles: Labels, verbs: Labels, site = "") {
+  const body = bodyFor("openai", { trace }, task, actions, roles, verbs, site);
+  body.input[0].content += " The trace orders captured requests chronologically. Each question names exactly one trace item; " +
+    "use other items only as context. Decisions feed callable MCP tools or API operations. " +
+    "Distinguish the request that delivers the operation's output from incidental setup, and distinguish " +
+    "caller-supplied inputs from state passed between steps. Never infer a write from HTTP method alone.";
+  const questions = body.questions;
+  body.questions = [];
+  for (const [index, fields] of targets) {
+    body.questions.push(...questions.filter((q: any) => fields.includes(q.name)).map((q: any) => ({
+      ...q, name: `r${index}_${q.name}`, instructions: `For trace item ${index} only: ${q.instructions}`,
+    })));
+    if (fields.includes("role")) body.questions.push({ type: "choice", name: `r${index}_evidence`,
+      instructions: `For trace item ${index} only: which observed evidence best supports your decision?`,
+      choices: Object.entries(TRACE_EVIDENCE).map(([value, description]) => ({ value, description })) });
+  }
+  return body;
+}
+
+export function readOpenaiTrace(response: any, body: any, actions: string[], roles: Labels, verbs: Labels) {
+  if (!Array.isArray(response?.answers)) throw new Error("Decisions API returned an invalid answers envelope");
+  const grouped = new Map<number, Record<string, any>>();
+  const byName = new Map<string, any>();
+  for (const answer of response.answers) if (typeof answer?.name === "string") {
+    byName.set(answer.name, byName.has(answer.name) ? null : answer);
+  }
+  for (const question of body.questions) {
+    const split = question.name.indexOf("_"), index = Number(question.name.slice(1, split));
+    const field = question.name.slice(split + 1);
+    if (!grouped.has(index)) grouped.set(index, {});
+    const answer = byName.get(question.name);
+    grouped.get(index)![field] = answer?.type === question.type ? { ...answer, name: field } : null;
+  }
+  const out = new Map<number, Record<string, any>>();
+  for (const [index, { evidence, ...group }] of grouped) {
+    const parsed = validate(readOpenai({ answers: Object.values(group).filter(Boolean) }), actions, roles, verbs);
+    parsed.fields = Object.fromEntries(Object.entries(parsed.fields).filter(([field]) => Object.hasOwn(group, field)));
+    delete parsed.usage;
+    delete parsed.cost;
+    if (typeof evidence?.choice === "string" && Object.hasOwn(TRACE_EVIDENCE, evidence.choice) &&
+        probability(evidence.confidence) && evidence.confidence >= MIN_CHOICE_CONFIDENCE) {
+      parsed.decision_evidence = { kind: evidence.choice, confidence: evidence.confidence };
+    }
+    out.set(index, parsed);
+  }
+  if (out.size) {
+    const { cost, usage } = readOpenai({ usage: response.usage });
+    Object.assign(out.values().next().value!, { cost, usage });
+  }
+  return out;
+}
+
+function traceCacheAnswers(body: any, parsed: ReturnType<typeof readOpenaiTrace>) {
+  return body.questions.flatMap((q: any) => {
+    const split = q.name.indexOf("_"), out = parsed.get(Number(q.name.slice(1, split)))!;
+    const field = q.name.slice(split + 1);
+    const item = { name: q.name, type: q.type };
+    if (field === "evidence") return out.decision_evidence ? [
+      { ...item, choice: out.decision_evidence.kind, confidence: out.decision_evidence.confidence },
+    ] : [];
+    if (field === "critical") return [{ ...item, probability: out[field] }];
+    return [{ ...item, choice: out[field] ?? "none", confidence: out.fields[field].confidence }];
+  });
+}
+
+export async function askOpenaiTrace(body: any, actions: string[], roles: Labels, verbs: Labels, cacheDir?: string) {
+  const base = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const url = process.env.DADI_OPENAI_URL || `${base}/decisions`;
+  const path = cacheDir && join(cacheDir, createHash("sha256").update(pyDumps([CACHE_VERSION, url, "openai-trace", body],
+    { sortKeys: true, ensureAscii: false })).digest("hex") + ".json");
+  if (path) {
+    try {
+      const cached = JSON.parse(await readFile(path, "utf8"));
+      const parsed = readOpenaiTrace(cached, body, actions, roles, verbs);
+      for (const answer of parsed.values()) answer.cache_hit = true;
+      return parsed;
+    } catch { /* cache is optional */ }
+  }
+  const response = await post(url, process.env.OPENAI_API_KEY!, body);
+  const parsed = readOpenaiTrace(response, body, actions, roles, verbs);
+  if (path && [...parsed.values()].every(answer => Object.keys(answer.fields).every(field => Object.hasOwn(answer, field)))) {
+    const temp = path + "." + randomUUID();
+    try {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      const answers = traceCacheAnswers(body, parsed);
+      await writeFile(temp, JSON.stringify({ answers }), { mode: 0o600, flag: "wx" });
+      await rename(temp, path);
+    } catch { await rm(temp, { force: true }).catch(() => {}); }
+  }
+  return parsed;
+}
+
 // ---------------------------------------------------------------- Jev (OpenRouter Decisions API, alpha)
 export function jevBody(state: any, task: string, businessActions: string[], roles: Labels, verbs: Labels, model: string) {
   const q: Record<string, any> = {

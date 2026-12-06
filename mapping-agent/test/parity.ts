@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../src/core/envfile.js";
 import { runPipeline } from "../src/core/pipeline.js";
+import { readOpenaiTrace } from "../src/core/deciders.js";
+import { ROLES, VERBS } from "../src/core/mapper.js";
 
 const REPO = join(ROOT, "..");
 const M = join(REPO, "mapping");
@@ -258,17 +260,30 @@ for (const c of CASES) {
     }
   }
   if (c.name === "generalist-results") {
-    const bodies = ["py", "ts"].map(impl => new Map<number, any>(readFileSync(join(base, impl, c.name, "openai-payloads.jsonl"), "utf8")
-      .trim().split("\n").map(line => JSON.parse(line)).map(({ har_index, body }) => [har_index, body])));
-    for (const i of [3, 6, 7, 9, 11]) assert.deepEqual(bodies[0].get(i), bodies[1].get(i));
-    const state = (i: number) => bodies[1].get(i).input[1].content[1].data;
+    const [py, ts] = ["py", "ts"].map(impl => JSON.parse(readFileSync(join(base, impl, c.name, "openai-payloads.jsonl"), "utf8")));
+    assert.deepEqual(ts, py);
+    const { body } = ts, trace = body.input[1].content[1].data.trace;
+    const state = (i: number) => trace.find((row: any) => row.index === i).evidence;
     assert.deepEqual(state(6).response.result_diff, { rows_added: 1, rows_removed: 1, fields_changed: ["period"] });
     assert.match(state(6).response.result_excerpt, /Sample 17/);
     assert.equal(state(6).request.body.period, "blue");
     assert.equal(state(6).trigger.source, "submit_control");
+    assert.deepEqual(state(6).response.tables, [{ columns: ["Name", "Count"], data_rows: 1 }]);
+    assert.ok(state(6).submitted_controls.some((field: any) => field.field === "period" && field.type === "select"));
     assert.equal(state(3).result_assessment, "uncertain");
     assert.deepEqual(state(9).response.redirect_lineage, [{ method: "GET", status: 302, direction: "from" }]);
     assert.equal(state(11).response.result_excerpt, "Record 217 Copy");
+    assert.ok(!body.questions.some((q: any) => q.name === "r6_critical"));
+    const parsed = readOpenaiTrace({ answers: [
+      { name: "r3_role", type: "choice", choice: "business_read", confidence: 0.9 },
+      { name: "r3_critical", type: "predicate", probability: false },
+      { name: "r3_evidence", type: "choice", choice: "response", confidence: 0.8 },
+      { name: "r6_critical", type: "predicate", probability: 0.1 },
+    ] }, body, [], ROLES, VERBS);
+    assert.equal(parsed.get(3)?.role, "business_read");
+    assert.equal(parsed.get(3)?.fields.critical.reason, "invalid_probability");
+    assert.deepEqual(parsed.get(3)?.decision_evidence, { kind: "response", confidence: 0.8 });
+    assert.ok(!parsed.has(6));
   }
   for (const f of FILES) {
     const a = JSON.parse(readFileSync(join(base, "py", c.name, f), "utf8"));

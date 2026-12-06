@@ -520,21 +520,27 @@ def html_evidence(c, task, actions=()):
 
 
 def mark_linked_records(calls):
-    selected = defaultdict(set)
+    selected = defaultdict(list)
+    visited = defaultdict(set)
 
     def text(value):
         return " ".join(U._unescape(re.sub(r"<[^>]+>", " ", value)).lower().split())
 
-    for c in calls:
+    for i, c in enumerate(calls):
         url = capture_url(c["url"])
         scope = (c["run"], c.get("capture_pass"))
         html = c["res_text"]
         evidence = c["html_evidence"]
-        if evidence and (labels := selected.get((*scope, url))):
+        if evidence and (sources := selected.get((*scope, url))):
             content = re.sub(r"<(head|script|style|nav|footer|header)\b[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
             headings = re.findall(r"<(h[1-6]|span)\b[^>]*>(.*?)</\1>", content, re.I | re.S)
-            if any(text(value) in labels for _, value in headings):
+            titles = {text(value) for _, value in headings}
+            matching_sources = [src for src, labels in sources if labels & titles]
+            if matching_sources:
                 evidence["task_result"] = True
+                c["record_links_from"] = [calls[src]["idx"] for src in matching_sources]
+                for src in matching_sources:
+                    visited[src].add(url)
         if not successful(c) or "html" not in c["res_mime"]:
             continue
         links = defaultdict(lambda: defaultdict(set))
@@ -545,7 +551,10 @@ def mark_linked_records(calls):
         for targets in links.values():
             if len(targets) > 1:
                 for target, labels in targets.items():
-                    selected[(*scope, target)].update(labels)
+                    selected[(*scope, target)].append((i, labels))
+    for i, targets in visited.items():
+        if len(targets) >= 2:
+            calls[i]["linked_records_followed"] = len(targets)
 
 
 def guess_action(text, business_actions):
@@ -935,6 +944,26 @@ def result_blocks(html):
             if (plain := " ".join(U._unescape(re.sub(r"<[^>]*>", " ", block)).split()))]
 
 
+def table_shapes(html, clip):
+    shapes = []
+    for table in re.findall(r"<table\b[^>]*>(.*?)</table\s*>", html, re.I | re.S):
+        headers, rows = [], 0
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr\s*>", table, re.I | re.S):
+            if re.search(r"<(?:input|select|textarea|button)\b", row, re.I):
+                continue
+            cells = re.findall(r"<(td|th)\b[^>]*>(.*?)</\1>", row, re.I | re.S)
+            if cells and all(tag.lower() == "th" for tag, _ in cells) and not headers:
+                headers = [clip(" ".join(U._unescape(re.sub(r"<[^>]*>", " ", value)).split()), 80)
+                           for _, value in cells[:12]]
+            elif any(tag.lower() == "td" for tag, _ in cells):
+                rows += 1
+        if any(headers):
+            shapes.append({"columns": headers, "data_rows": rows})
+            if len(shapes) == 3:
+                break
+    return shapes
+
+
 def response_context(calls, credentials=()):
     def clip(value, limit):
         for credential in credentials:
@@ -985,6 +1014,8 @@ def response_context(calls, credentials=()):
                                                          if fields.get(k) != old_fields.get(k)][:12]}
         context["result_excerpt"] = clip("\n".join(dict.fromkeys(changed or content)), 800)
         context["excerpt_basis"] = "changed_blocks" if changed else "visible_content"
+        if shapes := table_shapes(c["res_text"], clip):
+            context["tables"] = shapes
         if c["method"] == "GET":
             pages[c["run"], url] = pages[c["run"], url[:-1]] = (blocks, rows, fields)
         if trigger:
@@ -996,7 +1027,8 @@ def response_context(calls, credentials=()):
 def uncertain_result(c, role):
     evidence = c.get("html_evidence", {})
     return bool(c.get("response_context", {}).get("result_excerpt") and not (
-        c.get("selection_query") or c.get("selection_default") or evidence.get("filter_result") or
+        c.get("selection_query") or c.get("selection_default") or c.get("record_links_from") or
+        c.get("linked_records_followed") or evidence.get("filter_result") or
         evidence.get("document_index") or c.get("form_state_only") or c.get("command_effect")
     ) and (role == "form_page" or c["method"] == "GET" and role == "business_read" and evidence.get("has_form")))
 
@@ -1044,20 +1076,27 @@ def fallback(c, business_actions, reason):
     return out
 
 
+def decision_skip(c):
+    return ("polling" if c["polling"] else "read_redirect" if read_redirect(c) else
+            "form_state_only" if c.get("form_state_only") else
+            "unsuccessful_html" if c["method"] in ("GET", "HEAD") and "html" in c["res_mime"] and not successful(c) else None)
+
+
 def decide_with(decider, c, task, business_actions, site, cache_dir=None):
     """The decider answers; any question it declines (or answers out of range) keeps the baseline answer."""
-    reason = ("polling" if c["polling"] else "read_redirect" if read_redirect(c) else
-              "form_state_only" if c.get("form_state_only") else
-              "unsuccessful_html" if c["method"] in ("GET", "HEAD") and "html" in c["res_mime"] and not successful(c) else None)
+    reason = decision_skip(c)
     out = fallback(c, business_actions, reason or "rules_requested")
     if decider == "rules" or reason:
         return out
     state = request_state(c, decider, out["role"])
-    uncertain = state.get("result_assessment") == "uncertain"
     ans = D.ask(decider, state, task, business_actions, ROLES, VERBS, site, cache_dir)
+    return merge_decision(decider, c, out, state.get("result_assessment") == "uncertain", ans)
+
+
+def merge_decision(decider, c, out, uncertain, ans):
     evidence = c["html_evidence"]
     settled_read = not uncertain and (evidence.get("task_result") or decider == "openai" and (
-        c.get("selection_query") or c.get("selection_default")))
+        c.get("selection_query") or c.get("selection_default") or c.get("record_links_from") or c.get("linked_records_followed")))
     ungrounded_navigation = (evidence and not evidence["task_result"] and not urlsplit(c["url"]).query and
                              out["role"] == "form_page" and
                              (evidence["has_form"] or (c["resource_type"] and not evidence["targeted_ui"])))
@@ -1078,10 +1117,78 @@ def decide_with(decider, c, task, business_actions, site, cache_dir=None):
             out["field_sources"][name] = {**meta, "source": decider}
         else:
             out["field_sources"][name] = {**meta, "source": "baseline"}
-    out.update({k: ans[k] for k in ("cost", "usage", "cache_hit") if k in ans})
+    out.update({k: ans[k] for k in ("cost", "usage", "cache_hit", "decision_evidence") if k in ans})
     sources = {m["source"] for m in out["field_sources"].values()}
     out["source"] = "mixed" if len(sources) > 1 else next(iter(sources))
     return out
+
+
+def trace_decisions(calls, task, actions, site, cache_dir=None, dump=None, execute=True):
+    decisions = []
+    failures = 0
+    answered = False
+    for start in range(0, len(calls), D.TRACE_WINDOW):
+        window = calls[start:start + D.TRACE_WINDOW]
+        trace, targets, states = [], [], {}
+        for c in window:
+            index = c["idx"]
+            reason = decision_skip(c)
+            out = fallback(c, actions, reason or "rules_requested")
+            decisions.append(out)
+            role = out["role"]
+            proven_read = role == "business_read" and (c.get("record_links_from") or c.get("linked_records_followed") or
+                c.get("selection_query") or c.get("selection_default") or c["html_evidence"].get("filter_result") or
+                c["html_evidence"].get("document_index"))
+            fields = [f for f in D.field_names(actions) if not reason and (not proven_read or f == "business_action")]
+            summary = {"index": index, "run": c["run"], "method": c["method"], "route": c["path"][:160], "status": c["status"]}
+            if c.get("record_links_from"):
+                summary["record_links_from"] = c["record_links_from"][-8:]
+            if c.get("linked_records_followed"):
+                summary["linked_records_followed"] = c["linked_records_followed"]
+            if c["depends_on"]:
+                summary["depends_on"] = sorted({calls[d["from_call"]]["idx"] for d in c["depends_on"]})[:8]
+            if fields or proven_read:
+                state = request_state(c, "openai", role)
+                pos = start + len(trace)
+                prep = page_for(calls, pos) if c["method"] != "GET" or state["request"]["query"] else None
+                if prep is not None and calls[prep]["run"] == c["run"]:
+                    submitted = set(state["request"]["query"]) | (set(state["request"]["body"]) if isinstance(state["request"]["body"], dict) else set())
+                    state["submitted_controls"] = [{"field": f["name"][:80], "type": f["type"]}
+                        for f in U.parse_controls(calls[prep]["res_text"]) if f["name"] in submitted][:12]
+                summary["evidence"] = state
+            if fields:
+                targets.append((index, fields))
+                states[index] = (c, out, state)
+            if proven_read:
+                for field in ("role", "verb", "critical"):
+                    out["field_sources"][field]["reason"] = "observed_result"
+            trace.append(summary)
+        if not targets:
+            continue
+        body = D.openai_trace_body(trace, targets, task, actions, ROLES, VERBS, site)
+        if dump:
+            dump.write(json.dumps({"har_indices": [index for index, _ in targets], "body": body}, ensure_ascii=False) + "\n")
+        if execute and failures >= 5 and not answered:
+            for _, out, _ in states.values():
+                for meta in out["field_sources"].values():
+                    if meta["reason"] == "rules_requested":
+                        meta["reason"] = "circuit_open"
+        elif execute:
+            try:
+                answers = D.ask_openai_trace(body, actions, ROLES, VERBS, cache_dir)
+            except Exception as ex:
+                failures += 1
+                print(f"openai trace failed at #{window[0]['idx']}, using the baseline: {ex}", file=sys.stderr)
+                for _, out, _ in states.values():
+                    for meta in out["field_sources"].values():
+                        if meta["reason"] == "rules_requested":
+                            meta["reason"] = "transport_error"
+                continue
+            answered |= any(not answer.get("cache_hit") for answer in answers.values())
+            for index, answer in answers.items():
+                c, out, state = states[index]
+                merge_decision("openai", c, out, state.get("result_assessment") == "uncertain", answer)
+    return decisions, failures
 
 
 # ---------------------------------------------------------------- fields: parameter, page_state, etc.
@@ -1364,10 +1471,12 @@ def main():
         response_context(calls, (*secret_vals, *user_vals))
     if a.dump:
         with open(a.dump, "w", encoding="utf-8") as f:
-            for c in calls:
-                backend = "jev" if decider == "jev" else "openai"
-                body = D.body_for(backend, request_state(c, backend, baseline(c, biz)["role"]), task, biz, ROLES, VERBS, site)
-                f.write(json.dumps({"har_index": c["idx"], "body": body}, ensure_ascii=False) + "\n")
+            if decider != "jev":
+                trace_decisions(calls, task, biz, site, dump=f, execute=False)
+            else:
+                for c in calls:
+                    body = D.body_for("jev", request_state(c), task, biz, ROLES, VERBS, site)
+                    f.write(json.dumps({"har_index": c["idx"], "body": body}, ensure_ascii=False) + "\n")
     print(f"decider: {decider}" + (f" ({D.model_for(decider)})" if decider != "rules" else
                                    " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"), file=sys.stderr)
     failures, answered = [], []
@@ -1387,10 +1496,16 @@ def main():
             if len(failures) <= 3:
                 print(f"{decider} failed on #{c['idx']}, using the baseline: {ex}", file=sys.stderr)
             return fallback(c, biz, "transport_error")
-    with ThreadPoolExecutor(a.workers) as pool:
-        for c, d in zip(calls, pool.map(decide, calls)):
-            c["decision"] = d
-            c["critical"] = d["critical"] >= a.min_critical and d["role"] != "noise"
+    if decider == "openai":
+        decisions, batch_failures = trace_decisions(calls, task, biz, site, None if a.no_decision_cache else a.decision_cache_dir)
+        if batch_failures:
+            print(f"openai: {batch_failures} trace batches fell back to the baseline", file=sys.stderr)
+    else:
+        with ThreadPoolExecutor(a.workers) as pool:
+            decisions = list(pool.map(decide, calls))
+    for c, d in zip(calls, decisions):
+        c["decision"] = d
+        c["critical"] = d["critical"] >= a.min_critical and d["role"] != "noise"
 
     # dependency closure: whatever feeds a critical request is critical too
     changed = True
@@ -1417,6 +1532,7 @@ def main():
                 "reason": c.get("critical_reason") or ("polling" if c["polling"] else
                           "above_threshold" if c["critical"] else "noise" if c["decision"]["role"] == "noise" else "below_threshold"),
                 "field_sources": c["decision"].get("field_sources", {}), "cache_hit": c["decision"].get("cache_hit", False),
+                **({"decision_evidence": c["decision"]["decision_evidence"]} if c["decision"].get("decision_evidence") else {}),
                 **({"trigger": c["trigger"]} if c["trigger"] else {})}
                for c in calls]
     per_req.extend({"index": e["_idx"], "critical": False, "role": "filtered", "verb": "none",
@@ -1501,7 +1617,7 @@ def page_for(calls, i):
     return last_html
 
 
-def response_evidence(c, fields_):
+def response_evidence(c, fields_, include_trace_shape=False):
     """What the recorded response shows, for the outcome evidence of the handoff (values are templated there)."""
     txt, mime = c["res_text"] or "", c["res_mime"] or ""
     out = {"status": c["status"], "mime": mime, "bytes": c["res_size"],
@@ -1516,6 +1632,11 @@ def response_evidence(c, fields_):
     if "html" in mime or "xml" in mime:
         out["messages"] = [m[:160] for m in U.html_messages(txt)][:3]
         out["tables"] = [list(t[0].keys())[:12] for t in U.html_tables(txt) if t][:3]
+        if include_trace_shape:
+            columns = [shape["columns"] for shape in c.get("response_context", {}).get("tables", [])
+                       if not shape["data_rows"]]
+            if columns and all(all(re.fullmatch(r"col\d+", k) for k in table) for table in out["tables"]):
+                out["tables"] = columns
     if c["res_json"] is not None:
         j = c["res_json"]
         j = j.get("d", j) if isinstance(j, dict) and set(j) == {"d"} else j   # ASP.NET page methods wrap in {"d": ...}
@@ -1723,7 +1844,7 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
                 "decided_by": c["decision"]["source"], "critical_reason": c.get("critical_reason"),
                 "body": redact(c["req_body"]), "ui_trigger": c["ui_action"],
                 **({"trigger": c["trigger"]} if c.get("trigger") else {}),
-                "status": c["status"], "response": response_evidence(calls[c.get("download_redirect_to", i)], fields_),
+                "status": c["status"], "response": response_evidence(calls[c.get("download_redirect_to", i)], fields_, decider == "openai"),
                 "fields": fields_,
                 "depends_on": [{"field": d["field"], "from_har_index": calls[d["from_call"]]["idx"], "response_path": d["from_response_path"],
                                 "in_operation": d["from_call"] in op_ids} for d in c["depends_on"]],
