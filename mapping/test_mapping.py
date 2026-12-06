@@ -8,6 +8,28 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_partial_ui_events_are_not_business_actions(self):
+        src = "page:field"
+        base = {"jakarta.faces.partial.ajax": "true", "jakarta.faces.source": src,
+                "jakarta.faces.partial.render": src}
+        call = dict(method="POST", url="https://example.com/search", polling=False, sends_secret=False,
+                    ui_action=None, res_text="", req_body={**base, src + "_query": "pear"})
+        call["partial_interaction"] = mapper.partial_interaction(call)
+        self.assertEqual(call["partial_interaction"], "autocomplete")
+        self.assertEqual(mapper.baseline(call, [])["role"], "ui_support")
+
+        call.update(req_body={**base, "jakarta.faces.behavior.event": "change"},
+                    res_text="<update><![CDATA[<span>Saved</span>]]></update>")
+        self.assertIsNone(mapper.partial_interaction(call))
+        call["res_text"] = "<update><![CDATA[<select><option>Available</option></select>]]></update>"
+        self.assertEqual(mapper.partial_interaction(call), "dependent_select")
+
+        call.update(req_body={"__ASYNCPOST": "true", "__EVENTTARGET": "page$selector", "page$selector": "1"},
+                    res_text="|updatePanel|panel|<select><option>Available</option></select>|")
+        self.assertEqual(mapper.partial_interaction(call), "dependent_select")
+        call["req_body"]["__ASYNCPOST"] = "false"
+        self.assertIsNone(mapper.partial_interaction(call))
+
     def test_dependencies_require_same_run_and_a_consumed_value(self):
         url = "https://portal.example.com"
 
