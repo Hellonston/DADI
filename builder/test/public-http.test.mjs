@@ -7,6 +7,7 @@ import { buildHandoff, handoffPacket } from '../src/build/handoff-build.mjs';
 import { projectHtmlTable } from '../src/build/html-table.mjs';
 import { readPublic } from '../src/build/public-http.mjs';
 import { evidenceSnapshot } from '../src/verification/evidence.mjs';
+import { verifyPublicTable } from '../src/verification/public-table-evidence.mjs';
 
 const html = value => `<table><tr><th colspan="2">Report</th></tr>
   <tr><th>Item</th><th>Value</th></tr><tr><th>A</th><td>${value}</td></tr></table>`;
@@ -44,6 +45,44 @@ test('requires each sibling to be recorded without a Cookie or Authorization hea
   const modified = capture('2026',20);
   modified.response.content.text = html(20).replace('Value','Sum');
   assert.match(handoffPacket(handoff,replay,action,null,[capture('2025',10),modified]).question,/consistent schema/);
+});
+
+test('pins fresh public receipts and publishes only when both match independent archived tables', async t => {
+  const oldFetch = globalThis.fetch;
+  const sent = [];
+  let mismatch = false;
+  t.mock.method(globalThis,'fetch',(target,init) => {
+    const request = new URL(target?.url ?? target);
+    if (request.origin !== origin) return oldFetch(target,init);
+    sent.push([request.href,init.method,init.credentials,init.redirect]);
+    const value = request.href === url('2025') ? mismatch ? 11 : 10 : 20;
+    return Promise.resolve(new Response(html(value),{headers:{
+      'content-type':'text/html','etag':'v1','set-cookie':'unused=test'}}));
+  });
+  const archive = [capture('2025',10),capture('2026',20,[{name:'Cookie'}])];
+  const captureEntries = [archive[0],capture('2026',20)];
+  const run = (override = {}) => verifyPublicTable({handoff,replay,action,archive,captureEntries,
+    origin,name:'annual_reports',inputName:'year',...override});
+  assert.match((await run({origin:'https://other.example'})).result.question,/approved HTTPS/);
+  assert.match((await run({archive:[archive[0]]})).result.question,/archived successful GET/);
+  assert.deepEqual(sent,[]);
+  const {result,receipt} = await run();
+  assert.equal(result.decision,'verified',JSON.stringify(result));
+  assert.deepEqual(result.checks.map(({surface}) => surface),['http','mcp','http','mcp']);
+  assert.equal(receipt.snapshot.mappingDigest,result.evidence.mappingDigest);
+  assert.equal(receipt.snapshot.actionId,action.action_id);
+  assert.deepEqual(receipt.live.map(({headers}) => headers),[
+    {'content-type':'text/html',etag:'v1'},{'content-type':'text/html',etag:'v1'}]);
+  assert.ok(receipt.live.every(item => /^\d{4}-\d{2}-\d{2}T/.test(item.startedAt) && /^[0-9a-f]{64}$/.test(item.sha256)));
+  assert.deepEqual(receipt.live.map(({projection}) => projection),receipt.archive.map(({projection}) => projection));
+  assert.deepEqual(result.entry.operation.inputSchema.parse({year:'2026'}),{year:'2026'});
+  assert.equal(result.entry.operation.inputSchema.safeParse({year:'2027'}).success,false);
+  assert.deepEqual(sent,[[url('2025'),'GET','omit','manual'],[url('2026'),'GET','omit','manual']]);
+  mismatch = true;
+  const refused = await run();
+  assert.match(refused.result.question,/agrees with the live projected rows/);
+  assert.equal(refused.receipt,undefined);
+  assert.equal(sent.length,3);
 });
 
 test('verifies and exposes two observed public HTML reads through HTTP and MCP', async () => {

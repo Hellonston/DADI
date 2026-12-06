@@ -89,6 +89,23 @@ tables. Ties or a changed column schema block the result. A capture can ground
 the projection but does not replace the independently reviewed snapshot and
 reference cases required to publish through HTTP or MCP.
 
+For one explicitly approved public table action with two observed values,
+the verifier can issue two fresh paced GETs and use the original HAR (not the
+supplement) as the reference for the projected rows. Give the exact HTTPS
+origin and the reviewed tool and input names:
+
+```sh
+node build-handoff.mjs <run-dir> - serve <supplemental-har|-> --verify-public <action-id> <https-origin> <tool-name> <input-name>
+```
+
+Missing, conflicting or mismatched archive results hold the revision. The
+local receipt ties the request mapping to each successful public response's
+URL, status, request time, safe response headers, decoded-body byte hash and
+projected rows. The HTTP/MCP verification uses fresh loopback fixtures serving
+the live responses and compares them with the archived expectations; it does
+not issue extra public requests or claim a public state readback. Keep the
+receipt and captures local. Use `review` instead of `serve` to omit the catalog.
+
 | Decision | Outcome |
 | --- | --- |
 | `verified` | The catalog can serve the entry. |
