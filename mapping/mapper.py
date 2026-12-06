@@ -418,6 +418,37 @@ def body_keys(c):
     return list(c["req_body"].keys()) if isinstance(c["req_body"], dict) else []
 
 
+def partial_interaction(c):
+    """Recognize UI mechanics from structured postback events, not the page URL."""
+    body = c["req_body"]
+    if c["method"] != "POST" or not isinstance(body, dict):
+        return None
+    for prefix in ("javax.faces.", "jakarta.faces."):
+        source = body.get(prefix + "source")
+        if body.get(prefix + "partial.ajax") != "true" or not isinstance(source, str) or not source:
+            continue
+        event = body.get(prefix + "behavior.event")
+        if source + "_query" in body and body.get(prefix + "partial.render") == source:
+            return "autocomplete"
+        if source + "_pagination" in body and body.get(prefix + "partial.render") == source:
+            return "pagination"
+        if event == "rowSelect" and source + "_instantSelection" in body:
+            return "row_selection"
+        if event in ("change", "valueChange") and re.fullmatch(
+                r"\s*<select\b[^>]*>.*?</select>\s*[^<>]*", U.partial_fragments(c["res_text"]), re.I | re.S):
+            return "dependent_select"
+        if re.match(r"poll(?:[A-Z_]|$)", source.rsplit(":", 1)[-1]):
+            return "timer"
+    target = body.get("__EVENTTARGET")
+    if body.get("__ASYNCPOST") == "true" and isinstance(target, str):
+        if re.match(r"tmr(?:[A-Z_]|$)", target.rsplit("$", 1)[-1]):
+            return "timer"
+        panel = re.search(r"\|updatePanel\|[^|]+\|([^|]*)\|", c["res_text"])
+        if target in body and panel and re.fullmatch(r"\s*<select\b[^>]*>.*?</select>\s*", panel[1], re.I | re.S):
+            return "dependent_select"
+    return None
+
+
 def image_postback(c):
     """A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that
     page again with data and no message: paging, a year or a filter picked on the page, not a write. Universal."""
@@ -442,7 +473,7 @@ def baseline(c, business_actions):
         role, verb = "business_write", "delete"
     elif m in ("PUT", "PATCH"):
         role, verb = "business_write", "update"
-    elif m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c))):
+    elif c.get("partial_interaction") or (m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c)))):
         role, verb = "ui_support", "none"   # suggestions / autocomplete while typing
     elif m == "POST" and (query_path(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
                           or any(QUERY_KEY.search(k) for k in body_keys(c))):
@@ -484,6 +515,7 @@ def request_state(c):
         "triggering_ui_action": c["ui_action"],
         "capture": {"resource_type": c.get("resource_type"), "pass": c.get("capture_pass"), "targeted_ui": c.get("targeted_ui", False)},
         "html_evidence": c.get("html_evidence", {}),
+        **({"partial_interaction": c["partial_interaction"]} if c.get("partial_interaction") else {}),
         "consumed_fields": [d["field"] for d in c["depends_on"]],
         **({"explorer_verdict": "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed"}
            if c.get("ui_effect") else {}),
@@ -760,6 +792,7 @@ def main():
     for c in calls:
         c["path"] = templates[((c["method"], c["host"]), c["request_path"])]
         c["html_evidence"] = html_evidence(c, " ".join([task, *biz]))
+        c["partial_interaction"] = partial_interaction(c)
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
     for c in calls:
