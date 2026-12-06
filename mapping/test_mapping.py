@@ -8,6 +8,44 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_title_alone_does_not_ground_results_but_document_index_does(self):
+        call = dict(method="GET", url="https://example.com/info", res_mime="text/html", status=200,
+                    resource_type="document", targeted_ui=True)
+        title = "<title>Daily publications</title><h1>Daily publications</h1>"
+        tables = "<table><tr><th>Contact</th><th>Building</th></tr><tr><td>Office</td><td>Main</td></tr></table>"
+        for body, result in ((tables, False),
+                             ('<ul><li>Go to daily publications</li><li>Choose a publication date</li></ul>'
+                              '<form><input name="date"></form>', False),
+                             ('<h2>Recent publications</h2><ul><li><a href="a.pdf">One</a></li>'
+                              '<li><a href="b.pdf">Two</a></li></ul>', True),
+                             ('<ul><li><a href="/contact">Contact</a></li><li><a href="/about">About</a></li></ul>', False)):
+            with self.subTest(body=body):
+                call["res_text"] = title + body
+                self.assertEqual(mapper.html_evidence(call, "find daily publications")["task_result"], result)
+
+    def test_targeted_form_does_not_become_an_independent_result(self):
+        call = dict(method="GET", url="https://example.com/records/filter", path="/records/filter",
+                    res_text='<form><input name="term"></form>', res_mime="text/html", status=200,
+                    resource_type="document", targeted_ui=True, req_body=None, req_headers={}, res_json=None,
+                    res_hdr={}, polling=False, ui_action=None, prev=None, next=None, depends_on=[], sends_secret=False)
+        call["html_evidence"] = mapper.html_evidence(call, "find records")
+        fields = dict(role={}, critical={})
+        with patch.object(deciders, "ask", return_value=dict(role="business_read", critical=0.99, fields=fields)):
+            out = mapper.decide_with("openai", call, "find records", ["find records"], "example.com")
+        self.assertEqual(out["role"], "form_page")
+        self.assertLess(out["critical"], 0.5)
+        self.assertEqual(out["field_sources"]["critical"]["reason"], "navigation_without_result")
+
+    def test_action_subject_matters_more_than_format_or_task_constraints(self):
+        call = dict(method="GET", url="https://example.com/values/summary", res_mime="text/html", status=200,
+                    resource_type="document")
+        table = "<table><tr><th>Month</th><th>Value</th></tr><tr><td>June</td><td>42</td></tr></table>"
+        task = "Read daily values in a table without entering personal data"
+        for heading, result in (("Personal data", False), ("XY 2026", True)):
+            call["res_text"] = "<h1>" + heading + "</h1>" + table
+            with self.subTest(heading=heading):
+                self.assertEqual(mapper.html_evidence(call, task, ["Consult an annual XY table"])["task_result"], result)
+
     def test_dialog_only_response_prepares_a_command(self):
         start = "<partial-response><changes>"
         end = '<update id="javax.faces.ViewState"><![CDATA[state]]></update></changes></partial-response>'

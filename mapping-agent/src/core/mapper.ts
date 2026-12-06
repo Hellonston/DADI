@@ -305,17 +305,24 @@ const words = (t: string | null | undefined) => new Set((t || "").toLowerCase().
 const titleOf = (html: string) => Array.from(decodeHTML(/<title\b[^>]*>(.*?)<\/title>/is.exec(html)?.[1] || "").trim()).slice(0, 200).join("");
 const NON_TASK = new Set("https porta pagin page para from with busca consu searc list mostr resul cargo datos using sobre duran".split(" "));
 const taskTerms = (text: string) => new Set([...words(decodeHTML(text))].map((w) => w.slice(0, 5)).filter((w) => !NON_TASK.has(w)));
+const acronyms = (text: string) => [...decodeHTML(text).matchAll(/(?<![\p{L}\p{N}_])[A-Z]{2,3}(?![\p{L}\p{N}_])/gu)]
+  .map((m) => m[0].toLowerCase());
 
-function htmlEvidence(c: Call, task: string) {
+function htmlEvidence(c: Call, task: string, actions: string[]) {
   if (c.method !== "GET" || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
   const html = c.res_text.replace(/<(script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
   const title = titleOf(c.res_text), heading = /<h1\b[^>]*>(.*?)<\/h1>/is.exec(html)?.[1] || "";
   const tables = U.htmlTables(html, 2);
-  const lists = [...html.matchAll(/<(?:ul|ol)\b[^>]*>(.*?)<\/(?:ul|ol)>/gis)].filter((m) => {
-    const items = [...m[1].matchAll(/<li\b[^>]*>(.*?)<\/li>/gis)];
+  const has_form = /<form\b/i.test(html);
+  const lists = [...html.matchAll(/<(ul|ol)\b[^>]*>(.*?)<\/\1>/gis)].filter((m) => {
+    const items = [...m[2].matchAll(/<li\b[^>]*>(.*?)<\/li>/gis)];
     const linked = new Map<string, Set<string>>();
-    for (const h of m[1].matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi)) {
-      const href = decodeHTML(h[1]), i = href.indexOf("?");
+    const documents = new Set<string>();
+    const hrefs = [...m[2].matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi)];
+    for (const h of hrefs) {
+      const href = decodeHTML(h[1]).split("#")[0], i = href.indexOf("?");
+      const path = href.split("?")[0];
+      if (/\.(?:pdf|docx?|xlsx?|odt|ods|csv|rtf)$/i.test(path)) documents.add(path);
       if (i < 0) continue;
       const query = href.slice(i + 1);
       const key = JSON.stringify([href.slice(0, i), parseQsl(query).map(([k]) => k)]);
@@ -323,13 +330,21 @@ function htmlEvidence(c: Call, task: string) {
       linked.get(key)!.add(query);
     }
     const descriptive = items.filter((item) => item[1].replace(/<a\b[^>]*>.*?<\/a>/gis, "").replace(/<[^>]+>/g, "").trim()).length;
-    return items.length >= 2 && (descriptive >= 2 || [...linked.values()].some((vs) => vs.size >= 2));
+    const prose = descriptive >= 2 && (m[1].toLowerCase() === "ol" || (!has_form && (!hrefs.length || hrefs.length >= items.length)));
+    return items.length >= 2 && (prose || documents.size >= 2 || [...linked.values()].some((vs) => vs.size >= 2));
   }).map((m) => m[0]);
-  const sp = urlsplit(c.url), terms = taskTerms(task);
-  const matching = (text: string) => [...taskTerms(text.replace(/<[^>]+>/g, " "))].filter((x) => terms.has(x)).sort();
-  const context = [title, heading, sp.path, parseQsl(sp.query).map(([k]) => k).join(" ")].join(" ");
+  const sp = urlsplit(c.url), subjects = actions.map(acronyms);
+  const focus = subjects.length > 0 && subjects.every((s) => s.length);
+  const terms = focus ? new Set(subjects.flat()) : taskTerms([task, ...actions].join(" "));
+  const matching = (text: string) => {
+    const plain = text.replace(/<[^>]+>/g, " ");
+    return [...new Set(focus ? acronyms(plain) : taskTerms(plain))].filter((x) => terms.has(x)).sort();
+  };
+  const headings = [...html.matchAll(/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/gis)].map((m) => m[1])
+    .filter((h) => decodeHTML(h.replace(/<[^>]+>/g, "")).trim().toLowerCase() !== title.toLowerCase());
+  const context = [...headings, sp.path, parseQsl(sp.query).map(([k]) => k).join(" ")].join(" ");
   const matched = matching([context, ...tables.map((t) => Object.keys(t[0]).join(" ")), ...lists.slice(0, 3).map((x) => x.slice(0, 1000))].join(" "));
-  const has_form = /<form\b/i.test(html), targeted = !!c.targeted_ui, structured = !!(tables.length || lists.length);
+  const targeted = !!c.targeted_ui, structured = !!(tables.length || lists.length);
   const query = Object.fromEntries(parseQsl(sp.query));
   const record_selector = !!(Object.keys(query).length && has_form && (title || heading) &&
     U.parseControls(html).some((control) => control?.type === "hidden" && control.value && query[control.name] === control.value));
@@ -337,8 +352,8 @@ function htmlEvidence(c: Call, task: string) {
   const document_index = !!(tables.length && columns.some((x) => /^(?:file|archivo|attachment|adjunto|download|descarga)$/.test(x)) &&
     columns.some((x) => /^(?:date|fecha)$/.test(x)));
   const task_result = !!((structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
-    (targeted && (structured || matched.length) && !(has_form && !structured)) ||
-    (!task.trim() && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
+    (targeted && matched.length && !(has_form && !structured)) ||
+    (!task.trim() && !actions.length && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
   return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result };
 }
 
@@ -520,8 +535,8 @@ export async function decideWith(decider: D.Decider, c: Call, task: string, busi
   if (decider === "rules" || c.polling) return out;
   const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site, cacheDir);
   const evidence = c.html_evidence || {};
-  const ungroundedNavigation = !!(evidence.title !== undefined && c.resource_type && !evidence.task_result &&
-    !evidence.targeted_ui && !urlsplit(c.url).query && out.role === "form_page");
+  const ungroundedNavigation = !!(evidence.title !== undefined && !evidence.task_result && !urlsplit(c.url).query &&
+    out.role === "form_page" && (evidence.has_form || (c.resource_type && !evidence.targeted_ui)));
   for (const [name, meta] of Object.entries(ans.fields as Record<string, any>)) {
     let guarded = evidence.task_result && ["role", "verb", "critical"].includes(name) && out.role === "business_read" &&
       (name === "critical" ? (ans[name] ?? out[name]) < 0.5 : (ans[name] ?? out[name]) !== out[name]);
@@ -772,6 +787,7 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
   }
 
   // instances: consecutive critical steps with the same action (no login or logout)
+  const preparation = (x: Call) => x.decision.role === "form_page" && !!x.html_evidence?.has_form;
   const instances: { action: string; ids: number[]; named_by: string }[] = [];
   calls.forEach((c, i) => {
     if (!c.critical || loginIds.has(i) || c.decision.role === "auth") return;
@@ -781,7 +797,11 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
     // the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
     // another) is a new occurrence of the action, not one more step of it
     const repeat = !!first && c.ui_event !== null && c.ui_event !== first.ui_event && sigOf(c) === sigOf(first);
-    if (!instances.length || instances[instances.length - 1].action !== name || repeat) instances.push({ action: name, ids: [], named_by: namedBy });
+    const previousIds = instances.at(-1)?.ids || [];
+    const previous = previousIds.length ? calls[previousIds[previousIds.length - 1]] : null;
+    const separate = previous && preparation(previous) !== preparation(c) &&
+      !c.depends_on?.some((d) => previousIds.includes(d.from_call));
+    if (!instances.length || instances[instances.length - 1].action !== name || repeat || separate) instances.push({ action: name, ids: [], named_by: namedBy });
     instances[instances.length - 1].ids.push(i);
   });
   const total = instances.length || 1;
@@ -1030,7 +1050,7 @@ export async function mapCapture(o: MapOptions) {
   const templates = U.observedPathTemplates(calls.map((c) => [scope(c), c.path, titleOf(c.res_text)]));
   for (const c of calls) {
     c.path = templates.get(U.pathKey(scope(c), c.path))!;
-    c.html_evidence = htmlEvidence(c, [task, ...biz].join(" "));
+    c.html_evidence = htmlEvidence(c, task, biz);
     c.partial_interaction = partialInteraction(c);
     c.command_effect = commandEffect(c);
     c.opens_dialog = opensDialog(c);

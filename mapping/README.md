@@ -22,10 +22,11 @@ Options: `--decider auto|openai|jev|rules` (default `auto`: OpenAI if `OPENAI_AP
 
 What `explore.js` does (generic, it knows nothing about the site):
 - With `DADI_USER`/`DADI_PASS`, it finds the form with a password field and logs in.
-- It walks the site's links with a priority queue, up to `--max-pages`: data and form links go first; institutional links go last. It skips logout and destructive links, language switches and files, and stops exploration on a detected CAPTCHA or a first-party HTTP 403/429 on a page or data request.
+- It walks the site's links in one tab, up to `--max-pages`, prioritizing contextual links that match the current objective and are close to the entry page over institutional or global navigation. It skips destructive links, language switches and downloads, and stops on a detected CAPTCHA or a site HTTP 403/429.
 - To explore multiple objectives, use a bulleted or comma-separated `Objectives`/`Objetivos` or `Business actions`/`Acciones de negocio` list in `--task-file`, or pass comma-separated `--actions` explicitly. The landing page is shared; then objectives take turns selecting links and safe forms by keyword. Each gets a share of the remaining pages, steps and time, and unused budget is pooled. Without a list, the task remains a single objective.
 - `--max-steps=N` counts page loads, return navigations and form attempts; `--max-seconds=N` budgets browsing time (not browser setup, optional login or artifact processing). Multi-objective runs default to four steps and 30 seconds per allowed page; single-objective runs retain the previous page-only default. A very small budget may not reach every objective.
-- On each page it records forms with fields a user can fill, even when it cannot submit them. It prioritizes safe search/filter forms and does not submit writes by default. In `forms.json`, forms with the same action URL (including query), HTTP method and field signature have one record. `page` remains the first page seen, and `pages` lists every observed page.
+- In default mode, it submits only an unambiguous, visible search or filter control whose effective method and destination are allowed. GET alone does not make a form safe. Forms that need personal data, have ambiguous submit controls or write data stay unsubmitted. Use `--allow-writes` only on test sites.
+- In `forms.json`, forms with the same action URL (including query), HTTP method and field signature have one record. `page` remains the first page seen, and `pages` lists every observed page.
 - It records `network.har` and `actions.jsonl` (which page or form it was exploring at each moment) and hands them to `mapper.py`.
 
 Results in `runs/<site>_<time>/`:
