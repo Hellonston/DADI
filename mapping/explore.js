@@ -1,25 +1,33 @@
 // DADI explorer: takes the link of a legacy site, walks it on its own and records a HAR + an action log.
 // Generic: knows nothing about the site. Safe by default: it does not submit forms that write data.
 //
-// Usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed] [--task="text"]
+// Usage: node explore.js <url> [outDir] [--max-pages=20] [--max-steps=N] [--max-seconds=N] [--task="text"] [--actions="a,b"]
 // Optional login: DADI_USER and DADI_PASS as environment variables (never on the command line).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const { INIT } = require('./instrument');
+const { taskObjectives, relevance, runObjectives, formSignature } = require('./explore-planning');
 
 const args = process.argv.slice(2);
 const pos = args.filter(a => !a.startsWith('--'));
 const opt = (k, d) => { const a = args.find(x => x.startsWith(`--${k}=`)); return a ? a.split('=').slice(1).join('=') : d; };
 const startUrl = pos[0];
 const outDir = pos[1] || 'capture';
-const maxPages = parseInt(opt('max-pages', '20'), 10);
+const objectives = taskObjectives(opt('task', ''), opt('actions', ''));
+const limit = (key, fallback) => {
+  const n = Number(opt(key, fallback));
+  if (n === Infinity && fallback === Infinity) return n;
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`--${key} must be a positive integer`);
+  return n;
+};
+const maxPages = limit('max-pages', 20);
+const maxSteps = limit('max-steps', objectives.length > 1 ? 4 * maxPages : Infinity);
+const maxMs = 1000 * limit('max-seconds', objectives.length > 1 ? 30 * maxPages : Infinity);
 const loginUrl = opt('login-url', null);
 const allowWrites = args.includes('--allow-writes');
 const headless = !args.includes('--headed');
-const taskWords = new Set((opt('task', '') || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  .split(/[^a-z0-9]+/).filter(w => w.length >= 4));
-if (!startUrl) { console.error('usage: node explore.js <url> [outDir] [--max-pages=20] [--login-url=URL] [--allow-writes] [--headed]'); process.exit(1); }
+if (!startUrl) { console.error('usage: node explore.js <url> [outDir] [--max-pages=20] [--max-steps=N] [--max-seconds=N] [--task="text"] [--actions="a,b"]'); process.exit(1); }
 
 // Universal safety rules
 const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eliminar|borrar|anular|remove|destroy|unsubscribe|desuscrib/i;
@@ -42,13 +50,19 @@ const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corp
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
+const PAUSE_MS = 1000;
+async function pause(page, timeLeft) {
+  if (timeLeft() <= PAUSE_MS) return false;
+  await page.waitForTimeout(Math.min(timeLeft() - 1, PAUSE_MS + Math.random() * 2000));
+  return Boolean(timeLeft());
+}
 
 fs.mkdirSync(outDir, { recursive: true });
 const actionsFile = path.join(outDir, 'actions.jsonl');
 fs.writeFileSync(actionsFile, '');
 const log = a => fs.appendFileSync(actionsFile, JSON.stringify(a) + '\n');
 const intent = (text, extra = {}) => log({ kind: 'intent', t: Date.now(), intent: String(text).replace(/\s+/g, ' ').trim(), ...extra });
-const formsSeen = [];
+const formsSeen = new Map();
 
 function sameSite(u, base) {
   try { const a = new URL(u), b = new URL(base); return a.hostname.split('.').slice(-2).join('.') === b.hostname.split('.').slice(-2).join('.'); }
@@ -69,7 +83,7 @@ function dummyValue(f) {
 async function describeForms(page) {
   return page.$$eval('form', forms => forms.map((f, i) => {
     const fields = [...f.querySelectorAll('input,select,textarea')].map(e => {
-      const lbl = e.id && document.querySelector(`label[for="${e.id}"]`);
+      const lbl = e.labels?.[0];
       return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
                placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : '', hidden: e.type === 'hidden' };
     });
@@ -79,34 +93,41 @@ async function describeForms(page) {
   }));
 }
 
-async function fillAndSubmit(page, form) {
+async function fillAndSubmit(page, form, timeLeft, blocked) {
+  const timeout = ms => Math.max(1, Math.min(ms, timeLeft()));
   const loc = page.locator('form').nth(form.index);
   for (const f of form.fields) {
+    if (!timeLeft() || blocked()) return false;
     if (f.hidden || !f.name || ['submit', 'button', 'image', 'reset', 'file', 'password'].includes(f.type)) continue;
     const el = loc.locator(`[name="${f.name.replace(/"/g, '\\"')}"]`).first();
     try {
       if (f.tag === 'select') {
         const vals = await el.locator('option').evaluateAll(os => os.map(o => o.value).filter(v => v !== ''));
-        if (vals.length) await el.selectOption(vals[Math.min(1, vals.length - 1)], { timeout: 1500 });
+        if (vals.length && timeLeft() && !blocked()) await el.selectOption(vals[Math.min(1, vals.length - 1)], { timeout: timeout(1500) });
       } else if (f.type === 'checkbox' || f.type === 'radio') {
-        await el.check({ timeout: 1500 });
+        await el.check({ timeout: timeout(1500) });
       } else if (await el.isVisible()) {
-        await el.fill(dummyValue(f), { timeout: 1500 });
+        await el.fill(dummyValue(f), { timeout: timeout(1500) });
       }
     } catch { /* field not interactable: skipped */ }
   }
   const btn = loc.locator('button[type=submit],input[type=submit],button:not([type]),input[type=image]').first();
+  const search = loc.locator('input[type=search],input[name=q],input[name=query],input[name=search]').first();
+  const click = await btn.count();
+  if (!click && !(await search.isVisible())) return false;
+  if (blocked() || !(await pause(page, timeLeft)) || blocked()) return false;
   await Promise.all([
-    page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}),
-    (await btn.count()) ? btn.click({ timeout: 3000 }).catch(() => loc.evaluate(f => f.submit())) : loc.evaluate(f => f.submit()),
+    page.waitForLoadState('networkidle', { timeout: timeout(8000) }).catch(() => {}),
+    click ? btn.click({ timeout: timeout(3000) }) : search.press('Enter', { timeout: timeout(3000) }),
   ]);
-  await page.waitForTimeout(800);
+  return true;
 }
 
-async function login(page) {
+async function login(page, blocked) {
   const user = process.env.DADI_USER, pass = process.env.DADI_PASS;
   if (!user || !pass) return false;
   await page.goto(loginUrl || startUrl, { waitUntil: 'domcontentloaded' });
+  if (await blocked()) return false;
   const pwd = page.locator('input[type=password]').first();
   if (!(await pwd.count())) { console.log('No password field found; continuing without login.'); return false; }
   intent('log in');
@@ -130,36 +151,59 @@ async function login(page) {
   await context.exposeBinding('__dadiLog', (_s, a) => log(a));
   await context.addInitScript(INIT);
   const page = await context.newPage();
+  let navigation = 0;
+  page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigation++; });
   page.on('dialog', d => d.dismiss().catch(() => {}));
+  let stopReason;
+  const stop = (reason, url) => {
+    if (stopReason) return;
+    stopReason = reason;
+    log({ kind: 'blocked', t: Date.now(), page: url, reason });
+  };
+  page.on('response', response => {
+    const request = response.request();
+    const type = request.resourceType();
+    if ([403, 429].includes(response.status()) && (
+      (type === 'document' && request.frame() === page.mainFrame()) ||
+      (['xhr', 'fetch'].includes(type) && sameSite(response.url(), startUrl))
+    )) stop(`HTTP ${response.status()}`, response.url());
+  });
+  const blocked = async () => {
+    if (stopReason) return true;
+    if (await page.$(CAPTCHA_SELECTOR).catch(() => null)) stop('captcha', page.url());
+    return Boolean(stopReason);
+  };
   log({ kind: 'start', t: Date.now(), page: startUrl });
 
-  await login(page);
+  await login(page, blocked);
   // Priority instead of plain breadth-first: pages with data or forms first, institutional pages last,
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
   const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
-  const queue = [], queued = new Set(), visited = new Set(), formsDone = new Set(), sections = new Map();
-  let order = 0;
+  const queue = [], queued = new Set(), visited = new Set(), attempted = new Set(), sections = new Map();
+  let order = 0, pageCount = 0;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
   const score = (u, text, richPage) => {
-    const hay = (decodeURIComponent(new URL(u).pathname + ' ' + new URL(u).search) + ' ' + text).toLowerCase();
-    const plain = hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const raw = new URL(u).pathname + ' ' + new URL(u).search;
+    let hay = raw;
+    try { hay = decodeURIComponent(raw); } catch { /* malformed URL escapes */ }
+    hay += ' ' + text;
     let sc = 0;
     if (DATA_HINT.test(hay)) sc += 3;
     if (INSTITUTIONAL.test(hay)) sc -= 2;
     if (new URL(u).search) sc += 1;
-    sc += Math.min(6, 2 * [...taskWords].filter(w => plain.includes(w)).length);
     if (richPage) sc += 1;
-    return sc;
+    return { sc, hay };
   };
   const push = (u, text = '', richPage = false) => {
-    if (!u || queued.has(u) || visited.has(u)) return;
+    if (!u || queued.has(u) || visited.has(u) || DANGEROUS.test(u) || FILE_EXT.test(u) || !sameSite(u, startUrl)) return;
     queued.add(u);
-    queue.push({ url: u, sc: score(u, text, richPage), i: order++ });
+    queue.push({ url: u, ...score(u, text, richPage), i: order++ });
   };
-  const pop = () => {
+  const pop = objective => {
     let best = -1, bestSc = -Infinity;
     queue.forEach((q, k) => {
-      const sc = q.sc - Math.max(0, (sections.get(section(q.url)) || 0) - 1);   // spread across sections
+      const match = relevance(q.hay, objective);
+      const sc = q.sc + (objectives.length > 1 ? 3 * match : match) - Math.max(0, (sections.get(section(q.url)) || 0) - 1);
       if (sc > bestSc || (sc === bestSc && q.i < queue[best].i)) { best = k; bestSc = sc; }
     });
     return queue.splice(best, 1)[0].url;
@@ -174,29 +218,30 @@ async function login(page) {
   };
   if (page.url() !== 'about:blank') push(normUrl(page.url()), '', true);
   push(normUrl(startUrl), '', true);
-  while (queue.length && visited.size < maxPages) {
-    const url = normUrl(pop());
-    if (!url || visited.has(url) || DANGEROUS.test(url) || FILE_EXT.test(url) || !sameSite(url, startUrl)) continue;
+  const hasWork = () => {
+    for (let i = queue.length - 1; i >= 0; i--) if (visited.has(queue[i].url)) queue.splice(i, 1);
+    return queue.length && !stopReason;
+  };
+  await runObjectives({ pages: maxPages, steps: maxSteps, ms: maxMs }, objectives, hasWork, async (objective, takeStep, timeLeft) => {
+    const url = pop(objective);
+    const timeout = ms => Math.max(1, Math.min(ms, timeLeft()));
+    if (!(await pause(page, timeLeft)) || stopReason) return;
     visited.add(url);
+    pageCount++;
     sections.set(section(url), (sections.get(section(url)) || 0) + 1);
     const u0 = new URL(url);
     const qk = [...u0.searchParams.keys()];
     intent(`view ${u0.pathname}${qk.length ? '?' + qk.map(k => k + '={…}').join('&') : ''}`);
     try {
-      const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
-      await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+      const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeout(20000) });
+      if (await blocked() || !sameSite(page.url(), startUrl)) return;
+      await page.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
+      if (!timeLeft() || await blocked()) return;
       const title = (await page.title()).trim() || new URL(url).pathname;
-      console.log(`[${visited.size}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
-      // blocked or challenged: stop here, never retry or work around it
-      const status = resp ? resp.status() : 0;
-      const captcha = await page.$(CAPTCHA_SELECTOR).catch(() => null);
-      if (status === 403 || status === 429 || captcha) {
-        const why = captcha ? 'captcha' : `HTTP ${status}`;
-        log({ kind: 'blocked', t: Date.now(), page: url, reason: why });
-        console.log(`Blocked (${why}) on ${url}: stopping the exploration.`);
-        break;
-      }
+      console.log(`[${pageCount}/${maxPages}] ${resp ? resp.status() : '?'} ${url}`);
 
+      const pageUrl = normUrl(page.url());
+      visited.add(pageUrl);
       const forms = await describeForms(page);
       const editable = f => f.fields.filter(x => x.name && !x.hidden && !['submit', 'button', 'image', 'reset'].includes(x.type));
       const rich = forms.some(f => editable(f).length) || (await page.$$eval('table', ts => ts.filter(t => t.rows.length > 2).length)) > 0;
@@ -209,11 +254,11 @@ async function login(page) {
             && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, l.text, rich);
       }
 
+      const candidates = [];
       for (const form of forms) {
-        const sig = `${form.method} ${form.action.split('?')[0]} ${form.fields.map(f => f.name).sort().join(',')}`;
         // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
-        if (formsDone.has(sig) || form.hasPassword || !editable(form).length) continue;
-        formsDone.add(sig);
+        if (form.hasPassword || !editable(form).length) continue;
+        const sig = formSignature(form);
         const text = `${form.id} ${form.action} ${form.submits.join(' ')} ${form.fields.map(f => f.name + ' ' + f.label + ' ' + f.placeholder).join(' ')}`;
         const label = `${form.id} ${form.submits.join(' ')}`;
         // GET is not proof of a read (surveys and votes often use GET): a GET form whose button says it sends or saves
@@ -222,27 +267,46 @@ async function login(page) {
         const safe = READ_ONLY_ACTION.test(form.action) || (looksSearch && !WRITE_LABEL.test(label)) ||
           (form.method === 'GET' && !WRITE_LABEL.test(label));
         const risky = DANGEROUS.test(text);
-        const record = { page: url, page_title: title, method: form.method, action: form.action, id: form.id,
+        const record = formsSeen.get(sig) || { page: pageUrl, pages: [], page_title: title, method: form.method, action: form.action, id: form.id,
                          submits: form.submits, fields: form.fields.filter(f => !f.hidden).map(f => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),
                          hidden_fields: form.fields.filter(f => f.hidden).map(f => f.name), executed: false };
-        if ((safe && !risky) || (allowWrites && !risky)) {
-          // effect "read": submitted because it looks read-only (search, filter, calculator), not because writes are allowed
-          intent(`form "${form.submits[0] || form.id || 'unnamed'}" ${form.method} ${new URL(form.action).pathname}`, safe && !risky ? { effect: 'read' } : {});
-          await fillAndSubmit(page, form);
-          record.executed = true;
-          if (page.url() !== url) { intent(`view ${u0.pathname}`); await page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => {}); }
+        if (!record.pages.includes(pageUrl)) record.pages.push(pageUrl);
+        formsSeen.set(sig, record);
+        if (!risky && (safe || allowWrites) && /^https?:/.test(form.action) && sameSite(form.action, startUrl))
+          candidates.push({ form, sig, record, safe, search: safe && looksSearch, text });
+      }
+      candidates.sort((a, b) => Number(b.safe) - Number(a.safe) || Number(b.search) - Number(a.search) ||
+        relevance(b.text, objective) - relevance(a.text, objective));
+      const loadedUrl = page.url();
+      let loadedNavigation = navigation;
+      for (const { form, sig, record, safe } of candidates) {
+        if (attempted.has(sig)) continue;
+        if (await blocked() || timeLeft() <= PAUSE_MS || !takeStep()) break;
+        if (navigation !== loadedNavigation) {
+          if (!takeStep() || !(await pause(page, timeLeft)) || stopReason) break;
+          intent(`view ${u0.pathname}`);
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeout(20000) });
+          if (await blocked() || page.url() !== loadedUrl) break;
+          loadedNavigation = navigation;
         }
-        formsSeen.push(record);
+        const current = (await describeForms(page))[form.index];
+        if (!current || formSignature(current) !== sig || current.submits.join(' ') !== form.submits.join(' ')) continue;
+        attempted.add(sig);
+        intent(`form "${form.submits[0] || form.id || 'unnamed'}" ${form.method} ${new URL(form.action).pathname}`, safe ? { effect: 'read' } : {});
+        record.executed = await fillAndSubmit(page, form, timeLeft, () => Boolean(stopReason));
+        if (!record.executed) attempted.delete(sig);
+        if (await blocked()) break;
       }
     } catch (e) {
       console.log(`  error on ${url}: ${e.message.split('\n')[0]}`);
     }
-    await page.waitForTimeout(1000 + Math.random() * 2000);   // a person's pace between pages, never a burst
-  }
-  fs.writeFileSync(path.join(outDir, 'forms.json'), JSON.stringify(formsSeen, null, 1));
+  }, { minMs: PAUSE_MS });
+  if (stopReason) console.log(`Stopped exploration: ${stopReason}`);
+  const records = [...formsSeen.values()];
+  fs.writeFileSync(path.join(outDir, 'forms.json'), JSON.stringify(records, null, 1));
   await context.close();
   await browser.close();
   require('./scrub').scrubRun(outDir);
-  const writes = formsSeen.filter(f => !f.executed).length;
-  console.log(`Done: ${visited.size} pages, ${formsSeen.length} forms (${writes} write forms not submitted, see forms.json) -> ${outDir}`);
+  const unsubmitted = records.filter(f => !f.executed).length;
+  console.log(`Done: ${pageCount} pages, ${records.length} forms (${unsubmitted} forms not submitted, see forms.json) -> ${outDir}`);
 })();

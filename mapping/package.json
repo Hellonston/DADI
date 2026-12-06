@@ -2,6 +2,6 @@
   "name": "dadi-mapping",
   "private": true,
   "description": "DADI: del link de un sitio legacy al mapa de acciones de negocio",
-  "scripts": { "setup": "npx playwright install chromium" },
+  "scripts": { "setup": "npx playwright install chromium", "test": "node --test explore.test.js" },
   "dependencies": { "playwright": "^1.49.0" }
 }
