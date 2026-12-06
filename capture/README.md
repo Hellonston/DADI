@@ -55,6 +55,15 @@ Add what the portal shows without a label (your name, RUT, e-mail, phone, addres
 - Confirm and prompt dialogs are always dismissed. A final "¿Emitir?" never gets accepted by the tool.
 - Search fields (buscar, query, keyword...) are kept, so the twin knows what was searched.
 
+## Agent control
+
+While recording, an agent (or a script) can drive the browser through files in `capture/out/.control/`, and it only ever reads anonymized data:
+
+- write `cmd.json`: `{"id": 1, "op": "view"}`, then `click {ref|text}`, `fill {ref, value}`, `select {ref, value}`, `check {ref}`, `press {key}`, `goto {url}`, `back`, `scroll {dy}`, `tab {index}`, `pass {kind: next|error}`, `mark`, `wait {ms}`, `finish`; add `"shot": true` for a screenshot;
+- read `result.json` (same `id`), `view.txt` (anonymized outline: numbered elements like `[0.12] input:text label="RUT receptor" value="11.111.111-1"`, plus the page text) and `view.png` (screenshot with sensitive boxes blacked out).
+
+It never fills a password field, and it refuses to click anything that looks final (emitir, firmar, enviar, pagar, confirmar...) unless the command carries `"force": true`, which the agent sends only after the person says yes. `--no-control` turns it off.
+
 ## Options
 
 `--portal name`, `--out dir`, `--task "..."` or `--task-file f`, `--redact-file f`, `--channel chrome` (use the installed Chrome instead of Playwright's Chromium), `--no-screenshots`, `--headless`.
@@ -63,7 +72,7 @@ Add what the portal shows without a label (your name, RUT, e-mail, phone, addres
 
 ```bash
 npm install && npx playwright install chromium
-npm test            # anonymizer unit tests + end-to-end capture against a local portal
+npm test            # anonymizer unit tests + end-to-end capture and agent control against a local portal
 npm run typecheck
 ```
 

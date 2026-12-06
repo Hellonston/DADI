@@ -17,6 +17,12 @@ export interface CaptureHandle {
   finished: Promise<string>;              // resolves when the person finishes (toolbar, all windows closed, Ctrl+C)
   finish(reason: string): void;
   setPass(kind: 'next-pass' | 'error-pass'): string;
+  mark(): void;
+  pass(): string;
+  actions(): UiAction[];
+  pages(): Page[];
+  currentPage(): Page | null;
+  setCurrent(p: Page): void;
   stop(): Promise<RawCapture>;
 }
 
@@ -56,11 +62,12 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
   });
   await context.exposeBinding('__dadiControl', (src, cmd: string) => {
     if (cmd === 'next-pass' || cmd === 'error-pass') { setPass(cmd); schedule(src.page, 'pass', 300); }
-    else if (cmd === 'mark') { pushAction({ kind: 'intent', t: Date.now(), page: src.page.url(), intent: 'step' }); schedule(src.page, 'mark', 100); }
+    else if (cmd === 'mark') mark(src.page);
     else if (cmd === 'finish') { setTimeout(() => finish('toolbar'), 50); return 'finishing'; }
     return pass;
   });
   await context.addInitScript(INIT_SCRIPT);
+  const mark = (p: Page | null) => { if (!p) return; pushAction({ kind: 'intent', t: Date.now(), page: p.url(), intent: 'step' }); schedule(p, 'mark', 100); };
 
   // ---------------- network ----------------
   context.on('request', r => started.set(r, { at: new Date(), pass, action: actions.length - 1 }));
@@ -140,10 +147,12 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
   };
 
   // ---------------- pages ----------------
+  let current: Page | null = null;
   const wire = (page: Page) => {
+    current = page;
     const id = `page_${pages.length + 1}`; pageIds.set(page, id);
     pages.push({ id, startedDateTime: new Date().toISOString(), title: '', pageTimings: {} });
-    page.on('framenavigated', f => { if (f === page.mainFrame()) pushAction({ kind: 'navigate', t: Date.now(), page: f.url() }); });
+    page.on('framenavigated', f => { if (f === page.mainFrame()) { current = page; pushAction({ kind: 'navigate', t: Date.now(), page: f.url() }); } });
     page.on('load', async () => {
       const p = pages.find(x => x.id === id); if (p) p.title = await page.title().catch(() => p.title);
       schedule(page, 'load', 700);
@@ -154,7 +163,10 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
       pushAction({ kind: 'dialog', t: Date.now(), page: page.url(), dialog: d.type(), message: d.message().slice(0, 300) });
       if (d.type() === 'alert' || d.type() === 'beforeunload') await d.accept().catch(() => {}); else await d.dismiss().catch(() => {});
     });
-    page.on('close', () => { if (context.pages().length === 0) finish('all windows closed'); });
+    page.on('close', () => {
+      if (current === page) current = context.pages().at(-1) ?? null;
+      if (context.pages().length === 0) finish('all windows closed');
+    });
   };
   context.on('page', wire);
   browser.on('disconnected', () => finish('browser closed'));
@@ -174,5 +186,10 @@ export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle>
     return { har, actions, snapshots, passes, finishedBy };
   };
 
-  return { context, page, finished, finish, setPass, stop };
+  return {
+    context, page, finished, finish, setPass, stop,
+    mark: () => mark(current), pass: () => pass, actions: () => actions,
+    pages: () => context.pages(), currentPage: () => (current && !current.isClosed() ? current : context.pages().at(-1) ?? null),
+    setCurrent: (p: Page) => { current = p; },
+  };
 }

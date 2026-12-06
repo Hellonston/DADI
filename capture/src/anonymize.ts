@@ -412,7 +412,7 @@ export class Anonymizer {
 
   private snapshot(s: RawSnapshot): AnonymizedSnapshot {
     const url = this.url(s.url, 'snapshot url'), title = this.text(s.title, 'text', 'snapshot title');
-    const html = s.html ? this.html(s.html.replace(TOOLBAR_RE, ''), 'snapshot html') : undefined;
+    const html = s.html ? this.html(s.html.replace(TOOLBAR_RE, '').replace(/ data-dadi-ref="[\d.]+"/g, ''), 'snapshot html') : undefined;
     if (this.mode === 'collect') {
       for (const t of s.texts) this.text(t.t, 'text', 'snapshot text');
       for (const inp of s.inputs) {
@@ -496,6 +496,19 @@ export class Anonymizer {
       },
     };
   }
+
+  // Live views for the agent driving the browser: learn from what is known so far, then clean any text.
+  learn(input: AnonymizeInput): void {
+    this.mode = 'collect';
+    for (const t of input.terms || []) this.term(t);
+    input.har.log.entries.forEach((e, i) => this.entry(e, i));
+    input.actions.forEach(a => this.action(a));
+    input.snapshots.forEach(s => this.snapshot(s));
+    this.reg.freeze();
+    this.mode = 'rewrite';
+  }
+  clean(t: string): string { return this.text(t, 'text', 'view'); }
+  cleanUrl(u: string): string { return this.url(u, 'view'); }
 
   // A term the person asked to hide (~/.dadi/redact.txt): their name, RUT, e-mail, phone, address.
   private term(t: string) {

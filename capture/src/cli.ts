@@ -7,12 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { startCapture } from './recorder.ts';
 import { anonymize, type AnonymizeInput, type AnonymizeResult } from './anonymize.ts';
 import { writeCapture } from './output.ts';
+import { startControl } from './control.ts';
 import type { Har } from './har.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = `usage:
   dadi capture <url> [--task "..." | --task-file task.md] [--portal name] [--out dir]
                      [--redact-file file] [--channel chrome] [--no-screenshots] [--headless]
+                     [--control dir | --no-control]
   dadi anonymize <file.har> [--out dir] [--redact-file file] [--delete-input]
 
 Terms to hide everywhere (your name, RUT, e-mail, phone, address), one per line:
@@ -26,7 +28,7 @@ function parseArgs(argv: string[]) {
     const eq = a.indexOf('=');
     if (eq > 0) { o[a.slice(2, eq)] = a.slice(eq + 1); continue; }
     const k = a.slice(2);
-    if (['no-screenshots', 'headless', 'delete-input', 'help'].includes(k)) o[k] = true;
+    if (['no-screenshots', 'headless', 'delete-input', 'help', 'no-control'].includes(k)) o[k] = true;
     else o[k] = argv[++i] ?? '';
   }
   return { pos, o };
@@ -77,10 +79,12 @@ async function capture(url: string, o: Record<string, string | boolean>) {
   console.log('  Log in yourself. Use the DADI bar (bottom left): Next pass, Error pass, Mark step, Finish. Or close the window, or Ctrl+C.');
   const started = new Date().toISOString();
   const h = await startCapture({ url, headless: !!o.headless, channel: o.channel as string | undefined, screenshots: !o['no-screenshots'], log: m => console.log(`  ${m}`) });
+  const stopControl = o['no-control'] ? () => {} : startControl(path.resolve((o.control as string) || path.join(ROOT, 'out', '.control')), { ...h, terms, log: m => console.log(`  ${m}`) });
   let sigints = 0;
   process.on('SIGINT', () => { if (++sigints > 1) { console.error('\nAborted: nothing written.'); process.exit(130); } console.log('\nFinishing...'); h.finish('ctrl+c'); });
   const reason = await h.finished;
   console.log(`Finishing (${reason}): anonymizing...`);
+  stopControl();
   const raw = await h.stop();
   const res = safeAnonymize({ har: raw.har, actions: raw.actions, snapshots: raw.snapshots, terms, task });
   await writeCapture(dir, res, { url: res.actions[0]?.page || url, portal, passes: raw.passes, finishedBy: raw.finishedBy, started, ended: new Date().toISOString() });
