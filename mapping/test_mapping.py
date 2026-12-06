@@ -8,6 +8,21 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_dialog_only_response_prepares_a_command(self):
+        start = "<partial-response><changes>"
+        end = '<update id="javax.faces.ViewState"><![CDATA[state]]></update></changes></partial-response>'
+        dialog = '<update id="page:prompt"><![CDATA[<div role="alertdialog">Proceed?</div>]]></update>'
+        call = dict(method="POST", url="https://example.com/records", polling=False, sends_secret=False,
+                    ui_action=None, status=200, res_text=start + dialog + end, command_effect="delete",
+                    req_body={"javax.faces.partial.ajax": "true"})
+        call["opens_dialog"] = mapper.opens_dialog(call)
+        self.assertTrue(call["opens_dialog"])
+        self.assertEqual(mapper.baseline(call, [])["role"], "form_page")
+        call["res_text"] = start + dialog + '<update id="page:records">Updated records</update>' + end
+        call["opens_dialog"] = mapper.opens_dialog(call)
+        self.assertFalse(call["opens_dialog"])
+        self.assertEqual(mapper.baseline(call, [])["verb"], "delete")
+
     def test_postback_verb_uses_invoked_command_not_page_or_input_names(self):
         call = dict(method="POST", url="https://example.com/search", polling=False, sends_secret=False,
                     ui_action=None, status=200, res_text="",
@@ -20,7 +35,7 @@ class MappingTests(unittest.TestCase):
         call["command_effect"] = mapper.command_effect(call)
         self.assertEqual(mapper.baseline(call, [])["role"], "form_page")
 
-        call["req_body"] = {"jakarta.faces.source": "page:btnSearchRecords"}
+        call["req_body"] = {"jakarta.faces.source": "page:btnSearchCancellationRequests"}
         call["command_effect"] = mapper.command_effect(call)
         decision = mapper.baseline(call, [])
         self.assertEqual((decision["role"], decision["verb"]), ("business_read", "read"))

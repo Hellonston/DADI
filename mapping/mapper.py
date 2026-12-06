@@ -449,6 +449,27 @@ def partial_interaction(c):
     return None
 
 
+DIALOG = re.compile(r"""^\s*<[\w-]+\s+[^>]*\b(?:class=["'][^"']*\b(?:ui-dialog|modal)\b|role=["'](?:alertdialog|dialog)["'])""", re.I)
+
+
+def opens_dialog(c):
+    """Distinguish a dialog-only partial response from a command that returned a result."""
+    body, text = c["req_body"], c["res_text"]
+    if c["method"] != "POST" or not 200 <= (c["status"] or 0) < 300 or not isinstance(body, dict):
+        return False
+    if any(body.get(prefix + "partial.ajax") == "true" for prefix in ("javax.faces.", "jakarta.faces.")):
+        if not re.search(r"<partial-response\b", text) or re.search(r"<(?:redirect|error|insert|delete|attributes)\b", text):
+            return False
+        updates = re.findall(r"""<update\b[^>]*\bid=["']([^"']+)["'][^>]*>(.*?)</update>""", text, re.S)
+        content = [(key, value) for key, value in updates if not re.search(r"(?:javax|jakarta)\.faces\.ViewState", key)]
+        return len(content) == 1 and (bool(DIALOG.search(U.partial_fragments(content[0][1]))) or
+                                      bool(re.match(r"(?:dlg|dialog)(?:[A-Z_]|$)", content[0][0].rsplit(":", 1)[-1])))
+    if body.get("__ASYNCPOST") == "true":
+        panels = re.findall(r"\|updatePanel\|[^|]+\|([^|]*)", text)
+        return len(panels) == 1 and bool(DIALOG.search(panels[0]))
+    return False
+
+
 def image_postback(c):
     """A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that
     page again with data and no message: paging, a year or a filter picked on the page, not a write. Universal."""
@@ -477,17 +498,18 @@ def command_effect(c):
     if not control:
         control = urlsplit(c["url"]).path.rsplit("/", 1)[-1].split(".", 1)[0]
     tokens = U._snake(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", control)).split("_")
-    if any(re.fullmatch(r"delete|remove|void|cancel\w*|anula\w*|elimin\w*|borrar", t) for t in tokens):
+    verb = next((t for t in tokens if t not in ("confirm", "confirmar", "yes", "si")), "")
+    if re.fullmatch(r"delete|remove|void|cancel\w*|anula\w*|elimin\w*|borrar", verb):
         return "delete"
-    if any(re.fullmatch(r"update|change|edit|reschedule|actualiza\w*|modifica\w*|cambiar|reagend\w*", t) for t in tokens):
+    if re.fullmatch(r"update|change|edit|reschedule|actualiza\w*|modifica\w*|cambiar|reagend\w*", verb):
         return "update"
-    if any(t in ("save", "guardar") for t in tokens) and 200 <= (c.get("status") or 0) < 300:
+    if verb in ("save", "guardar") and 200 <= (c.get("status") or 0) < 300:
         fragments = U.partial_fragments(c["res_text"])
         if re.search(r">[^<>]*\b(?:updated|actualizad[oa]s?|modificad[oa]s?)\s*[.!]?\s*<", fragments, re.I):
             return "update"
-    if any(re.fullmatch(r"search|find|query|lookup|filter|buscar|consultar|download|print|export\w*|descargar|imprimir", t) for t in tokens):
+    if re.fullmatch(r"search|find|query|lookup|filter|buscar|consultar|download|print|export\w*|descargar|imprimir", verb):
         return "read"
-    if any(t in ("create", "add", "crear", "agregar", "register", "registrar", "upload", "subir") for t in tokens):
+    if verb in ("create", "add", "crear", "agregar", "register", "registrar", "upload", "subir"):
         return "create"
     return None
 
@@ -506,7 +528,7 @@ def baseline(c, business_actions):
         role, verb = "business_write", "update"
     elif c.get("partial_interaction") or (m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c)))):
         role, verb = "ui_support", "none"   # suggestions / autocomplete while typing
-    elif effect == "prepare":
+    elif c.get("opens_dialog") or effect == "prepare":
         role, verb = "form_page", "none"
     elif effect:
         role, verb = ("business_read" if effect == "read" else "business_write"), effect
@@ -552,6 +574,7 @@ def request_state(c):
         "html_evidence": c.get("html_evidence", {}),
         **({"partial_interaction": c["partial_interaction"]} if c.get("partial_interaction") else {}),
         **({"command_effect": c["command_effect"]} if c.get("command_effect") else {}),
+        **({"opens_dialog": True} if c.get("opens_dialog") else {}),
         "consumed_fields": [d["field"] for d in c["depends_on"]],
         **({"explorer_verdict": "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed"}
            if c.get("ui_effect") else {}),
@@ -830,6 +853,7 @@ def main():
         c["html_evidence"] = html_evidence(c, " ".join([task, *biz]))
         c["partial_interaction"] = partial_interaction(c)
         c["command_effect"] = command_effect(c)
+        c["opens_dialog"] = opens_dialog(c)
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
     for c in calls:
