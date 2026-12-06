@@ -56,6 +56,9 @@ const normUrl = u => { try { const x = new URL(u); x.hash = ''; return x.toStrin
 const SUBMIT = 'button[type=submit],input[type=submit],button:not([type]),input[type=image]';
 const POSTBACK = 'a[href^="javascript:__doPostBack(" i],a[onclick^="__doPostBack(" i],button[type=button][onclick^="__doPostBack(" i],input[type=button][onclick^="__doPostBack(" i]';
 const CONTROLS = SUBMIT + ',' + POSTBACK;
+const FORM_AREAS = 'form,search,[role=search]';
+const FIELDS = 'input,select,textarea';
+const JS_CONTROLS = 'button,input[type=button],[role=button],a[onclick]';
 
 function taskOverlap(words, task) {
   const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
@@ -73,10 +76,12 @@ function linkScore(url, link, source, depth, task) {
 }
 
 function selectSubmit(form, start, writes = false) {
+  if (form.virtual || form.scriptedSubmit) return null;
   const risky = form.fields.some(f => !f.hidden && PERSONAL.test(`${f.type} ${f.name} ${f.label} ${f.placeholder}`.replace(/[_-]+/g, ' ')));
   if (form.hasPassword || (!writes && risky)) return null;
   const editable = form.fields.filter(f => f.name && !f.hidden && !['submit', 'button', 'image', 'reset'].includes(f.type));
-  const implicit = !form.submitCount && !form.buttons.length && editable.length === 1 && editable[0].type === 'search' &&
+  const implicit = !form.submitCount && !form.buttons.length && !form.jsButtons?.length &&
+    editable.length === 1 && !editable[0].keyHandler && editable[0].type === 'search' &&
     SEARCH_FIELD.test(editable[0].name) && form.method === 'GET';
   const buttons = implicit ? [{ implicit: true, label: 'Search', action: form.action, method: form.method, target: form.target }] : form.buttons;
   const candidates = buttons.filter(b => {
@@ -102,33 +107,109 @@ function dummyValue(f) {
   return 'test';
 }
 
+function writableSignal(text) {
+  const words = text.replace(/([a-z\d])([A-Z])/g,'$1 $2').replace(/[_./-]+/g,' ');
+  return WRITE_LABEL.test(words) || DANGEROUS.test(words) || /\b(?:mutation|patch|put)\b/i.test(words);
+}
+
+function selectJsSearch(form, current, objective) {
+  const target = new URL(form.action), base = new URL(current);
+  if (target.origin !== base.origin || target.username || target.password ||
+      (form.target && form.target !== '_self') || writableSignal(target.pathname) ||
+      form.fields.some(f => ['password','file','textarea'].includes(f.type) ||
+        (!f.hidden && PERSONAL.test(`${f.type} ${f.name} ${f.label} ${f.placeholder}`.replace(/[_-]+/g,' '))))) return null;
+  const candidates = form.fields.filter(f => f.editable && ['search','text'].includes(f.type) && (f.name || f.id));
+  const fieldText = f => `${f.name} ${f.id} ${f.label} ${f.placeholder}`;
+  const intentText = `${form.id} ${form.submits.join(' ')} ${candidates.map(fieldText).join(' ')}`;
+  if (form.jsButtons.some(b => writableSignal(b.label)) || writableSignal(intentText)) return null;
+  const search = f => form.search || f.type === 'search' || SEARCH_FIELD.test(f.name) || SAFE_FORM.test(fieldText(f));
+  const click = form.jsButtons.filter(b => SAFE_FORM.test(b.label) && (!b.target || b.target === '_self') && !b.external &&
+    (!b.action || (new URL(b.action).origin === base.origin && jsDestination(new URL(b.action)))));
+  if (click.length > 1) return null;
+  const fields = candidates.filter(f => (search(f) || (click.length === 1 && taskOverlap(tokens(fieldText(f)),objective))) &&
+    (click.length === 1 || f.keyHandler || form.scriptedSubmit));
+  if (fields.length !== 1) return null;
+  const field = fields[0];
+  return { action:form.action, method:'GET', js:true, label:click[0]?.label || field.label || field.placeholder || field.name || field.id,
+    field:field.index, input:field.name || field.id, ...(click.length ? {index:click[0].index} : {enter:true}) };
+}
+
+function jsDestination(url) {
+  try {
+    const path = decodeURIComponent(url.pathname);
+    if (url.username || url.password || writableSignal(path)) return false;
+    return ![...url.searchParams].some(([key,value]) =>
+      /^(?:_?method|action|command|cmd|operation|op)$/i.test(key) && writableSignal(value) ||
+      /^(?:query|operationName)$/i.test(key) && /^\s*mutation\b/i.test(value));
+  } catch { return false; }
+}
+
+function matchingQuery(url, value) {
+  const matches = [...url.searchParams].filter(([,item]) => item === value);
+  return matches.length === 1 && url.searchParams.getAll(matches[0][0]).length === 1 ? matches[0][0] : null;
+}
+
+function mutationResponse(body, mime) {
+  if (/json/i.test(mime)) {
+    try {
+      const data = JSON.parse(body);
+      return data && typeof data === 'object' && Object.entries(data).some(([key,value]) =>
+        /^(?:created|updated|deleted|inserted|saved|modified|mutated)$/i.test(key) && (value === true || Number.isInteger(value) && value > 0) ||
+        /^(?:status|effect|operation)$/i.test(key) && typeof value === 'string' &&
+          /^(?:created|updated|deleted|inserted|saved|modified|mutation|write)$/i.test(value));
+    } catch { return false; }
+  }
+  return /html/i.test(mime) &&
+    /<(?:title|h1)[^>]*>[^<]{0,100}\b(?:successfully (?:created|updated|deleted|saved)|(?:created|updated|deleted|saved) successfully)\b/i.test(body);
+}
+
+function challengeResponse(html) {
+  return /<(?:title|h1)[^>]*>[^<]{0,120}\b(?:captcha|just a moment|verify (?:that )?you are human|access denied|too many requests)\b/i.test(html) ||
+    /<(?:form|div|iframe)\b[^>]*\b(?:g-recaptcha|h-captcha|cf-turnstile|challenge-form|recaptcha|hcaptcha)\b/i.test(html);
+}
+
 async function describeForms(page) {
-  return page.$$eval('form', (forms, selector) => forms.map((f, i) => {
-    const fields = [...f.querySelectorAll('input,select,textarea')].map(e => {
+  return page.$$eval(FORM_AREAS, (forms, selector) => forms.flatMap((f, i) => {
+    const virtual = f.tagName !== 'FORM';
+    if ((virtual && (f.closest('form') || f.querySelector('form')))) return [];
+    const visible = b => !!b.getClientRects().length && getComputedStyle(b).visibility === 'visible' &&
+      !b.matches(':disabled,[aria-disabled=true]');
+    const fields = [...f.querySelectorAll(selector.fields)].map((e,index) => {
       const lbl = e.labels?.[0];
-      return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
+      return { index, tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), name: e.name || '', id: e.id || '',
                placeholder: e.placeholder || '', label: lbl ? lbl.innerText.replace(/\s+/g, ' ').trim() : e.getAttribute('aria-label') || '', hidden: e.type === 'hidden',
                value: e.value, min: e.min, max: e.max,
                options: e.tagName === 'SELECT' ? [...e.options].filter(o => o.value && !o.matches(':disabled')).map(o => ({ value:o.value, selected:o.selected })) : [],
                suggestions: [...(e.list?.options || [])].filter(o => !o.disabled).map(o => o.value),
-               editable: !e.matches(':disabled,[readonly]') && !!e.getClientRects().length };
+               keyHandler: !!(e.onkeydown || e.onkeypress || e.onkeyup),
+               editable: !e.matches('[readonly]') && visible(e) };
     });
     const label = b => [b.innerText, b.value, b.getAttribute('aria-label'), b.alt, b.title, b.name].map(s => s?.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
-    const protocol = ['__VIEWSTATE','__EVENTTARGET','__EVENTARGUMENT'].every(name => f.elements.namedItem(name)?.type === 'hidden');
+    const protocol = ['__VIEWSTATE','__EVENTTARGET','__EVENTARGUMENT'].every(name => f.elements?.namedItem(name)?.type === 'hidden');
     const controls = [...f.querySelectorAll(selector.all)];
     const buttons = controls.map((b, index) => ({ index, label: label(b),
       action: b.hasAttribute('formaction') ? b.formAction : f.action,
       method: (b.getAttribute('formmethod') || f.method).toUpperCase(),
       target: b.getAttribute('formtarget') || f.target,
       postback: !b.matches(selector.native),
+      customClick: b.matches(selector.native) && !!b.onclick,
       usable: !!b.getClientRects().length && getComputedStyle(b).visibility === 'visible' && !b.matches(':disabled') }))
-      .filter(b => b.usable && (!b.postback || (protocol && b.method === 'POST')));
-    return { index: i, method: (f.getAttribute('method') || 'GET').toUpperCase(), action: new URL(f.getAttribute('action') || '', location.href).href,
+      .filter(b => b.usable && !b.customClick && (!b.postback || (protocol && b.method === 'POST')));
+    const scriptedSubmit = !!f.onsubmit && /^\s*(?:#|$)/.test(f.getAttribute('action') || '');
+    const jsButtons = [...f.querySelectorAll(selector.js)].map((b,index) => ({
+      index,label:label(b),target:b.getAttribute('formtarget') || b.target || '',
+      action:b.hasAttribute('formaction') ? b.formAction : '',
+      external:b.tagName === 'A' && !/^\s*(?:#|javascript:|$)/i.test(b.getAttribute('href') || ''),
+      visible:visible(b), native:b.matches(selector.native),
+      handler:!!b.onclick, postback:b.matches(selector.postback),
+    })).filter(b => b.visible && !b.postback && (b.handler || !b.native || scriptedSubmit));
+    return { index: i, virtual, scriptedSubmit, jsButtons,
+             method: (f.getAttribute('method') || 'GET').toUpperCase(), action: new URL(f.getAttribute('action') || '', location.href).href,
              target: f.target, submitCount: controls.length, id: f.getAttribute('id') || f.getAttribute('name') || '',
              search: f.matches('[role=search]') || !!f.closest('search,[role=search]'),
              fields, submits: [...new Set([...f.querySelectorAll(selector.all + ',button,input[type=button]')].map(label).filter(Boolean))],
              buttons, hasPassword: fields.some(x => x.type === 'password') };
-  }), {all:CONTROLS,native:SUBMIT});
+  }), {all:CONTROLS,native:SUBMIT,fields:FIELDS,js:JS_CONTROLS,postback:POSTBACK});
 }
 
 const searchValue = value => typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,79}$/u.test(value);
@@ -224,7 +305,7 @@ function observedValues(response, values) {
 
 async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, beforeSubmit, values) {
   const timeout = ms => Math.max(1, Math.min(ms, timeLeft()));
-  const loc = frame.locator('form').nth(form.index);
+  const loc = frame.locator(FORM_AREAS).nth(form.index);
   const control = button.implicit ? loc.locator('input[type=search]').first() : loc.locator(CONTROLS).nth(button.index);
   if (!(await control.isVisible()) || await blocked()) return false;
   for (const f of form.fields) {
@@ -275,6 +356,26 @@ async function fillAndSubmit(page, frame, form, button, timeLeft, blocked, befor
   if (!observed) return false;
   await frame.waitForLoadState('networkidle', { timeout: timeout(6000) }).catch(() => {});
   return observed;
+}
+
+async function triggerJsSearch(page, frame, form, button, timeLeft, blocked, active) {
+  const timeout = ms => Math.max(1,Math.min(ms,timeLeft()));
+  const loc = frame.locator(FORM_AREAS).nth(form.index);
+  const field = loc.locator(FIELDS).nth(button.field);
+  const control = button.enter ? field : loc.locator(JS_CONTROLS).nth(button.index);
+  if (!await control.isVisible() || !await field.isVisible() || await blocked()) return null;
+  if (await field.inputValue() !== active.value)
+    await field.fill(active.value,{timeout:timeout(1500)});
+  if (await field.inputValue() !== active.value || !(await pause(page,timeLeft)) || await blocked()) return null;
+  const response = page.waitForResponse(res => active.request === res.request(),
+    {timeout:timeout(5000)}).catch(() => null);
+  active.armed = true;
+  if (button.enter) await control.press('Enter',{timeout:timeout(3000)});
+  else await control.click({timeout:timeout(3000)});
+  const observed = await response;
+  if (!observed?.ok() || await blocked()) return null;
+  await frame.waitForLoadState('networkidle',{timeout:timeout(2000)}).catch(() => {});
+  return await blocked() ? null : observed;
 }
 
 function recentDate({ value, min, max }, now = new Date()) {
@@ -376,17 +477,19 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
   const browser = await chromium.launch({ headless: !headed });
   try {
   const context = await browser.newContext({ recordHar: { path: path.join(outDir, 'network.har'), content: 'embed' },
-                                             ignoreHTTPSErrors: true, locale: 'es-CL' });
+                                             ignoreHTTPSErrors: true, locale: 'es-CL', serviceWorkers:'block' });
+  await context.routeWebSocket('**/*', socket => socket.close());
   await context.exposeBinding('__dadiLog', (_s, a) => log(a));
   await context.addInitScript(INIT);
   const page = await context.newPage();
   const navigations = new WeakMap();
+  const scriptedFrames = new WeakSet();
   const origin = (url) => { try { return new URL(url).origin; } catch { return null; } };
   const sameOriginFrame = frame => !!frame && (frame === page.mainFrame() ||
     (origin(frame.url()) === origin(page.url()) && sameOriginFrame(frame.parentFrame())));
   page.on('framenavigated', frame => navigations.set(frame, (navigations.get(frame) || 0) + 1));
   page.on('dialog', d => d.dismiss().catch(() => {}));
-  let stopReason, allowedFormAction = null, authenticating = Boolean(process.env.DADI_USER && process.env.DADI_PASS);
+  let stopReason, allowedFormAction = null, jsSearch = null, authenticating = Boolean(process.env.DADI_USER && process.env.DADI_PASS);
   const stop = (reason, url) => {
     if (stopReason) return;
     stopReason = reason;
@@ -400,6 +503,50 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
   await context.route('**/*', async route => {
     const req = route.request();
     if (stopReason) return route.abort();
+    if (!jsSearch && !jsDestination(new URL(req.url()))) {
+      let frame;
+      try { frame = req.frame(); } catch {}
+      if (scriptedFrames.has(frame)) {
+        const url = new URL(req.url());
+        stop('blocked potential write after JavaScript search',url.origin + url.pathname);
+        return route.abort();
+      }
+    }
+    if (jsSearch) {
+      const active = jsSearch;
+      const url = new URL(req.url());
+      const stopJS = reason => {
+        stop(reason,url.origin + url.pathname);
+        return route.abort();
+      };
+      if (!['GET','HEAD','OPTIONS'].includes(req.method()) || !jsDestination(url) ||
+          ['x-http-method-override','x-method-override','x-http-method'].some(name =>
+            req.headers()[name] && !['GET','HEAD','OPTIONS'].includes(req.headers()[name].trim().toUpperCase())))
+        return stopJS('blocked potential write during JavaScript search');
+      if (['document','xhr','fetch','eventsource','websocket','ping','other'].includes(req.resourceType())) {
+        let frame;
+        try { frame = req.frame(); } catch { return route.abort(); }
+        if (!active.armed || frame !== active.frame || req.method() !== 'GET' || url.origin !== active.origin ||
+            !matchingQuery(url,active.value) || active.request) return route.abort();
+        active.request = req;
+        intent('form "' + active.label + '" GET ' + url.pathname,
+          {effect:'read',form_method:'GET',form_action:url.origin + url.pathname});
+        try {
+          const result = await route.fetch({maxRedirects:0,timeout:active.timeout()});
+          const mime = result.headers()['content-type'] || '';
+          if ([401,403,429].includes(result.status())) return stopJS('HTTP ' + result.status());
+          if (result.status() >= 300 && result.status() < 400) return route.abort();
+          const body = /json|html/i.test(mime) ? await result.text() : '';
+          if (result.headers()['cf-mitigated'] === 'challenge' || (/html/i.test(mime) && challengeResponse(body)))
+            return stopJS('challenge during JavaScript search');
+          if (result.status() === 201 || (body && mutationResponse(body,mime)))
+            return stopJS('mutation-like response during JavaScript search');
+          if (stopReason) return route.abort();
+          return route.fulfill({response:result});
+        } catch { return route.abort(); }
+      }
+      return route.abort();
+    }
     if (req.isNavigationRequest()) {
       try {
         const frame = req.frame();
@@ -531,11 +678,11 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
       }
       const candidates = [];
       for (const {frame,forms} of surfaces) for (const form of forms) {
-        // a form with nothing a person types or picks (only hidden fields and buttons, often action="#") is not an action
-        if (form.hasPassword || !editable(form).length) continue;
+        const js = selectJsSearch(form,frame.url(),objective);
+        if (form.hasPassword || (!js && (form.virtual || !editable(form).length))) continue;
         const sig = formSignature(form);
         const text = `${form.id} ${form.action} ${form.submits.join(' ')} ${form.fields.map(f => f.name + ' ' + f.label + ' ' + f.placeholder).join(' ')}`;
-        const safe = selectSubmit(form, startUrl);
+        const safe = selectSubmit(form, startUrl) || js;
         const button = safe || (allowWrites && selectSubmit(form, startUrl, true));
         const record = formsSeen.get(sig) || { page: pageUrl, pages: [], page_title: title, method: form.method, action: form.action, id: form.id,
                          submits: form.submits, fields: form.fields.filter(f => !f.hidden).map(f => ({ name: f.name, type: f.type, label: f.label || f.placeholder })),
@@ -556,11 +703,23 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
           await frame.goto(loadedUrl,{waitUntil:'domcontentloaded',timeout:timeout(20000)});
           if (await blocked() || frame.url() !== loadedUrl || !sameOriginFrame(frame)) return null;
         }
-        const current = (await describeForms(frame).catch(() => []))[form.index];
+        const current = (await describeForms(frame).catch(() => [])).find(area => area.index === form.index);
         if (!current || formSignature(current) !== sig || current.submits.join(' ') !== form.submits.join(' ')) return null;
-        const selected = selectSubmit(current,startUrl,!safe && allowWrites);
+        const selected = button.js ? selectJsSearch(current,frame.url(),objective) : selectSubmit(current,startUrl,!safe && allowWrites);
         if (JSON.stringify(selected) !== JSON.stringify(button)) return null;
         try {
+          if (selected.js) {
+            scriptedFrames.add(frame);
+            jsSearch = {frame,origin:origin(frame.url()),label:selected.label,value:values[selected.input],
+              timeout:() => timeout(4000)};
+            const response = await triggerJsSearch(page,frame,current,selected,timeLeft,blocked,jsSearch);
+            attempted.add(sig);
+            if (response && !stopReason) {
+              const u = new URL(response.url());
+              Object.assign(record,{executed:true,action:u.origin + u.pathname,method:'GET'});
+            }
+            return response;
+          }
           const response = await fillAndSubmit(page,frame,current,selected,timeLeft,blocked,() => {
             intent('form "' + (selected.label || form.id || 'unnamed') + '" ' + selected.method + ' ' + new URL(selected.action).pathname,
               safe ? {effect:'read',form_method:selected.method,form_action:selected.action} : {});
@@ -572,12 +731,30 @@ async function explore({url:startUrl, outDir = 'capture', task = '', actions:exp
           }
           return response;
         } finally {
+          jsSearch = null;
           allowedFormAction = null;
         }
       };
       for (const candidate of candidates) {
         const {frame, form, sig, safe, button, text, loadedUrl, loadedNavigation} = candidate;
         if (attempted.has(sig)) continue;
+        if (button.js) {
+          const field = form.fields.find(field => field.index === button.field);
+          const searchForm = {...form,fields:[{...field,name:button.input}]};
+          const first = initialSearch(searchForm,button,[{href:loadedUrl},...links]);
+          const value = first[button.input];
+          if (!value) continue;
+          const response = await submit(candidate,first,loadedNavigation !== navigations.get(frame));
+          if (response && !await blocked() && sameOriginFrame(frame) && origin(frame.url()) === origin(loadedUrl)) {
+            const wireKey = matchingQuery(new URL(response.url()),value);
+            const evidence = await resultEvidence(frame).catch(() => ({}));
+            const second = otherSearchValue({...form,fields:[{...field,name:wireKey}]},{action:response.url()},
+              {[wireKey]:value},{...evidence,links:[...(evidence.links ?? []),...links]});
+            if (second) await submit(candidate,{[button.input]:second[wireKey]},loadedNavigation !== navigations.get(frame));
+          }
+          if (await blocked()) break;
+          continue;
+        }
         const first = safe ? initialSearch(form,button,[{href:loadedUrl},...links]) : null;
         if (safe && searchFields(form).length && !Object.keys(first).length) continue;
         const response = await submit(candidate,first,loadedNavigation !== navigations.get(frame));

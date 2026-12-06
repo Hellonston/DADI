@@ -274,6 +274,103 @@ test('repeats one safe GET using matching query links discovered on a later page
     ['/','/results?item=12345','/directory','/','/results?item=12346']);
 });
 
+test('captures a JS-only click search and an iframe Enter search using distinct page values', {timeout:45000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    res.setHeader('Content-Type','text/html');
+    if (url.pathname.endsWith('/results')) {
+      seen.push([url.pathname,url.searchParams.get('term'),Date.now()]);
+      return res.end('<p>Matching results</p>');
+    }
+    const search = (heading,endpoint,control) => `
+      <form role="search" aria-label="${heading}">
+        <label for="term">${heading}</label>
+        <input id="term" name="term" type="search" value="A123" list="samples" ${control === 'enter' ?
+          'onkeydown="if(event.key===\'Enter\'){event.preventDefault();run()}"' : ''}>
+        <datalist id="samples"><option value="B456"></datalist>
+        ${control === 'click' ? '<button type="button" onclick="run()">Search the directory</button>' : ''}
+        <output></output>
+      </form>
+      <script>async function run() {
+        document.querySelector('output').innerHTML = await (await fetch('${endpoint}?term='+encodeURIComponent(document.querySelector('#term').value))).text();
+      }</script>`;
+    res.end(url.pathname === '/frame' ? search('Artifact lookup','/artifact/results','enter') :
+      search('Directory lookup','/directory/results','click') + '<iframe src="/frame"></iframe>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-js-search-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search directory artifact lookup','--max-pages=1','--max-steps=5'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:43000});
+  for (const endpoint of ['/directory/results','/artifact/results']) {
+    const hits = seen.filter(([path]) => path === endpoint);
+    assert.deepEqual(hits.map(([,value]) => value),['A123','B456'],stdout);
+    assert.ok(hits[1][2] - hits[0][2] >= 1000);
+  }
+  const har = JSON.parse(await readFile(join(dir,'network.har'),'utf8'));
+  assert.equal(har.log.entries.filter(e => e.request.url.includes('/results?term=') && e.response.status === 200).length,4);
+  const forms = JSON.parse(await readFile(join(dir,'forms.json'),'utf8'));
+  assert.equal(forms.filter(f => f.executed).length,2);
+});
+
+test('skips ambiguous JS controls and stops before a JS search can send a write', {timeout:35000}, async t => {
+  const seen = [];
+  const server = createServer((req,res) => {
+    seen.push([req.method,req.url]);
+    res.setHeader('Content-Type','text/html');
+    res.end(`
+      <form role="search"><input type="search" name="q" value="cat">
+        <button type="button" onclick="fetch('/ambiguous?q=cat')">Search A</button>
+        <button type="button" onclick="fetch('/ambiguous?q=cat')">Search B</button>
+      </form>
+      <form role="search">
+        <label>Catalog item <input type="search" name="item" value="cat"></label>
+        <button type="button" onclick="fetch('/api?q=cat',{method:'POST',body:'update'}).catch(()=>{});fetch('/update?q=cat').catch(()=>{})">Search catalog</button>
+      </form>
+      <a href="/later">Later page</a>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-js-block-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base,dir,
+    '--task=Search ambiguous catalog','--max-pages=2'],
+  {env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:33000});
+  assert.match(stdout,/Stopped exploration: blocked potential write during JavaScript search/);
+  assert.deepEqual(seen.filter(([,path]) => path !== '/favicon.ico'),[['GET','/']]);
+  const actions = (await readFile(join(dir,'actions.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  assert.match(actions.find(a => a.kind === 'blocked')?.reason,/potential write/);
+});
+
+test('stops a JS search on mutation-like JSON or a challenge response', {timeout:45000}, async t => {
+  const server = createServer((req,res) => {
+    if (req.url === '/result?q=challenge')
+      return res.setHeader('Content-Type','text/html').end('<h1>Verify you are human</h1>');
+    if (req.url === '/result?q=mutation')
+      return res.setHeader('Content-Type','application/json').end('{"status":"created"}');
+    const mode = req.url === '/lookup/challenge-sample' ? 'challenge' : 'mutation';
+    res.setHeader('Content-Type','text/html').end(`<form role="search">
+      <input id="sample" type="search" value="${mode}">
+      <button type="button" onclick="fetch('/result?q='+document.querySelector('#sample').value).catch(()=>{})">Search catalog</button>
+      </form>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  const dir = await mkdtemp(join(tmpdir(),'dadi-js-response-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  for (const [mode,reason] of [['result','mutation-like response'],['challenge','challenge']]) {
+    const {stdout} = await promisify(execFile)(process.execPath,[join(__dirname,'explore.js'),base+'/lookup/'+mode+'-sample',join(dir,mode),
+      '--task=Search catalog','--max-pages=1'],{env:{...process.env,DADI_USER:'',DADI_PASS:''},timeout:17000});
+    assert.ok(stdout.includes(`Stopped exploration: ${reason} during JavaScript search`),stdout);
+  }
+});
+
 test('a block during page load stops before submitting or visiting another page', { timeout: 30000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dadi-explorer-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
