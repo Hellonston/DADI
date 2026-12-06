@@ -491,6 +491,11 @@ def run_browser(replay, op, given, user, pwd):
     if p.returncode != 0:
         raise Falla(f"El navegador de respaldo también falló: {(p.stderr or p.stdout).strip()[-400:]}")
     out = json.loads(p.stdout)
+    if out.get("archivo"):
+        import base64
+        a = out["archivo"]
+        return {"status": 200, "url": out.get("url"), "mime": "application/octet-stream", "text": "", "trace": out.get("trace", []),
+                "headers": [("Content-Disposition", f"attachment; filename={a.get('nombre')}")], "raw": base64.b64decode(a.get("base64") or "")}
     return {"status": out.get("status") or 200, "url": out.get("url"), "mime": "text/html", "headers": [], "text": out.get("html", ""),
             "raw": b"", "trace": out.get("trace", [])}
 
