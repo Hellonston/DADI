@@ -1098,8 +1098,13 @@ function observedResult(c: Call, role: string, verb: string, rendered: boolean, 
   if (c.method !== "GET" || !url || !parseQsl(url.query.slice(1)).length) return null;
   if (commandProviders.has(c.idx) && html?.task_result) return "observed_result";
   const mime = c.res_mime.split(";", 1)[0].trim().toLowerCase();
+  const prefetch = ["sec-purpose", "purpose"].some(header => /\bprefetch\b/i.test(c.req_headers[header] || ""));
+  const asyncFetch = ["fetch", "xhr"].includes(c.resource_type || "") ||
+    c.req_headers["x-requested-with"]?.toLowerCase() === "xmlhttprequest";
+  const targeted = c.ui_filter || ["target", "submit_control"].includes(c.trigger?.source || "");
   if (referrer?.origin === url.origin && (fileResponse(c) ||
-      mime === "application/json" && (isDict(c.res_json) || Array.isArray(c.res_json)) && Object.keys(c.res_json).length)) {
+      mime === "application/json" && (isDict(c.res_json) || Array.isArray(c.res_json)) &&
+      Object.keys(c.res_json).length && !prefetch && (!asyncFetch || targeted))) {
     return "observed_result";
   }
   return null;

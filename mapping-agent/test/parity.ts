@@ -220,9 +220,10 @@ function writeGeneralistResults(dir: string) {
     [50, "GET", "/file", 200, "application/pdf", ""],
     [51, "GET", "/report?id=22", 302, html, "", undefined, undefined, "document", { Location: "/file" }],
     [52, "GET", "/file", 200, "application/pdf", ""],
+    [53, "GET", "/widget?item=13", 200, json, '{"value":17}', undefined, undefined, "fetch"],
   ];
   const referrers = new Map([[2, "/home"], [6, "/records"], [12, "/result?id=217"], [14, "/directory"], [15, "/directory"],
-    [16, "/directory"], [17, "/directory"], [18, "/directory"]]);
+    [16, "/directory"], [17, "/directory"], [18, "/directory"], [25, "/directory"]]);
   const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers], i) => ({
     _dadiAction: action, _resourceType: resource, startedDateTime: new Date(start + seconds * 1000).toISOString(),
     request: { method, url: site + path, headers: referrers.has(i) ?
@@ -291,7 +292,7 @@ for (const c of CASES) {
     assert.equal(state(11).response.result_excerpt, "Record 217 Copy");
     assert.ok(!body.questions.some((q: any) => q.name === "r6_critical"));
     for (const index of [16, 18, 19]) assert.ok(!body.questions.some((q: any) => q.name === `r${index}_critical`));
-    for (const index of [17, 20]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
+    for (const index of [17, 20, 25]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
     const parsed = readOpenaiTrace({ answers: [
       { name: "r3_role", type: "choice", choice: "business_read", confidence: 0.9 },
       { name: "r3_critical", type: "predicate", probability: false },

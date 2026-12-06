@@ -94,6 +94,10 @@ class MappingTests(unittest.TestCase):
             call(4, res_mime="application/json", res_json={}),
             call(5, res_text='<partial-response><error/></partial-response>', **command),
             call(6, res_text=partial.replace('id="result"', 'id="unrelated"'), **command),
+            call(7, res_mime="application/json", res_json={"value": 42}, resource_type="fetch"),
+            call(8, res_mime="application/json", res_json={"value": 42}, req_headers={"sec-purpose": "prefetch;prerender"}),
+            call(9, res_mime="application/json", res_json={"value": 42}, resource_type="xhr",
+                 trigger={"source": "target", "kind": "click", "action_index": 1}),
         ]
         actions = ["Inspect records"]
         asked = set()
@@ -108,11 +112,11 @@ class MappingTests(unittest.TestCase):
         with patch.object(deciders, "ask_openai_trace", side_effect=answer):
             decisions, failures = mapper.trace_decisions(calls, "", actions, origin)
         self.assertEqual(failures, 0)
-        self.assertEqual([d["critical"] for d in decisions], [0.7, 0.85, 0.7, 0.7, 0, 0, 0])
+        self.assertEqual([d["critical"] for d in decisions], [0.7, 0.85, 0.7, 0.7, 0, 0, 0, 0, 0, 0.7])
         self.assertEqual([decisions[i]["field_sources"]["critical"]["reason"] for i in range(4)],
                          ["observed_result", "observed_command", "observed_result", "observed_result"])
         self.assertTrue(all(f"r{i}_business_action" in asked for i in range(len(calls))))
-        self.assertEqual({q for q in asked if q.endswith("_critical")}, {"r4_critical", "r5_critical", "r6_critical"})
+        self.assertEqual({q for q in asked if q.endswith("_critical")}, {f"r{i}_critical" for i in range(4, 9)})
 
     def test_openai_payload_contains_bounded_changed_content_and_capture_evidence(self):
         def table(value):

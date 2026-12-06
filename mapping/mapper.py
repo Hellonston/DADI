@@ -1187,8 +1187,13 @@ def observed_result(c, role, verb, rendered, command_providers):
     if c["idx"] in command_providers and html.get("task_result"):
         return "observed_result"
     mime = c["res_mime"].partition(";")[0].strip().lower()
+    headers = c["req_headers"]
+    prefetch = any(re.search(r"\bprefetch\b", headers.get(header, ""), re.I) for header in ("sec-purpose", "purpose"))
+    async_fetch = c.get("resource_type") in ("fetch", "xhr") or headers.get("x-requested-with", "").lower() == "xmlhttprequest"
+    targeted = c.get("ui_filter") or (c.get("trigger") or {}).get("source") in ("target", "submit_control")
     if referrer and referrer[:3] == url[:3] and (file_response(c) or
-            mime == "application/json" and isinstance(c["res_json"], (dict, list)) and c["res_json"]):
+            mime == "application/json" and isinstance(c["res_json"], (dict, list)) and c["res_json"] and
+            not prefetch and (not async_fetch or targeted)):
         return "observed_result"
     return None
 
