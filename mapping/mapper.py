@@ -2,15 +2,15 @@
 """DADI generalist mapping: HAR (+ optional action log) + description of the person's job -> business actions.
 
 Principle: the code only holds universal rules (valid for any site and stack, in universal.py).
-Everything that depends on the site is decided by the Decisions API (Jev) from the HAR and the task.
+Everything that depends on the site is decided by a Decisions API (OpenAI gpt-6-luna, or Jev) from the HAR and the task.
 
   1. Universal rules: drop static assets, trackers and telemetry (har2sdk list), preflights, 304s, polling.
   2. Each remaining request is described compactly (method, URL with generic ids, body with opaque tokens
      trimmed, summarized response, UI action if there is a log).
-  3. Jev answers per request: role, whether it is critical, the real verb (create/read/update/delete/auth) and
+  3. The decider answers per request: role, whether it is critical, the real verb (create/read/update/delete/auth) and
      which business action of the task it belongs to. Without a key, a universal baseline (for comparison).
   4. Dependency closure: if a critical request uses a value that came from another response (token, id,
-     ViewState, hidden input, cookie), that other request is critical too.
+     ViewState or a hidden input), that other request is critical too.
   5. Fields: every field of every step is classified with universal rules: parameter (typed by the person),
      page_state (hidden, taken fresh from the page), dependency (comes from an earlier response), session,
      button, constant, timestamp or secret. When the HAR has two passes with different inputs
@@ -20,16 +20,20 @@ Everything that depends on the site is decided by the Decisions API (Jev) from t
 
 Usage:
   python3 mapper.py capture/ --task-file task.md --actions "create dispatch guide,void dispatch guide,..."
-  OPENROUTER_API_KEY=... enables Jev. DADI_JEV_MODEL (default typesafe/jev-latest).
+  --decider auto|openai|jev|rules (deciders.py). OPENAI_API_KEY enables OpenAI, OPENROUTER_API_KEY enables Jev; both can
+  live in mapping/.env. Without a key the universal baseline decides.
 Standard library only. Passwords never end up in the artifacts (DADI_PASS, or by field name).
 """
 import argparse, base64, json, os, re, sys, urllib.request
 from collections import OrderedDict, Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit, parse_qsl
+from urllib.parse import urljoin, urlsplit, parse_qsl
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import universal as U  # noqa: E402
+import deciders as D  # noqa: E402
+import envfile  # noqa: E402
+import registry as R  # noqa: E402
 
 OPAQUE = 60  # values longer than this are treated as opaque tokens
 
@@ -46,7 +50,7 @@ VERBS = OrderedDict([
     ("update", "Modifies an existing record, including a status change."), ("delete", "Deletes or voids a record."),
     ("auth", "Session."), ("none", "Not a business operation."),
 ])
-# Verbs of the action list the person gives (language, not site). Only the baseline without Jev uses them.
+# Verbs of the action list the person gives (language, not site). Only the baseline (no decider) uses them.
 ACTION_VERBS = [
     ("auth", r"iniciar sesi|cerrar sesi|log ?in|log ?out|ingresar al sistema|salir del sistema"),
     ("read", r"^(buscar|ver|consultar|listar|exportar|imprimir|descargar|revisar|obtener|validar|search|get|list|view|export|print|download|find)\b"),
@@ -125,24 +129,37 @@ def universal_filter(entries, site_host):
             except Exception:
                 rj = None
         if not url.startswith("http"):
-            dropped["no_http"] += 1
+            reason = "no_http"
         elif method == "OPTIONS":
-            dropped["preflight"] += 1
+            reason = "preflight"
         elif U.is_tracker_host(sp.netloc):
-            dropped["tracker"] += 1
-        elif U.first_party_telemetry(method, sp.netloc, sp.path, sp.query, res.get("status"), rtxt, rj):
-            dropped["telemetry"] += 1
-        elif method in ("GET", "HEAD") and (U.STATIC_EXT.search(sp.path) or U.STATIC_MIME.search(mime)):
-            dropped["static"] += 1
+            reason = "tracker"
+        elif U.first_party_telemetry(method, sp.netloc, sp.path, sp.query, res.get("status"), rtxt, rj) or \
+                U.timing_beacon({**dict(parse_qsl(sp.query, keep_blank_values=True)), **beacon_body(req)}):
+            reason = "telemetry"
+        elif U.antibot(sp.path):
+            reason = "antibot"
+        elif U.language_switch(method, sp.path, sp.query, res.get("status")):
+            reason = "language_switch"
+        elif method in ("GET", "HEAD") and (U.STATIC_EXT.search(sp.path) or U.STATIC_MIME.search(mime) or U.static_document(sp.path, sp.query)):
+            reason = "static"
         elif site_host and site_of(sp.netloc) != site_of(site_host) and site_of(sp.hostname) != site_of(site_host):
-            dropped["third_party"] += 1
+            reason = "third_party"
         elif res.get("status") in (0, -1):
-            dropped["failed"] += 1
+            reason = "failed"
         elif method == "GET" and res.get("status") in (204, 304):
-            dropped["no_content"] += 1
+            reason = "no_content"
         else:
             kept.append(e)
+            continue
+        e["_filter_reason"] = reason
+        dropped[reason] += 1
     return kept, dict(dropped)
+
+
+def beacon_body(req):
+    kind, body = parse_body(req)
+    return body if kind == "form" and isinstance(body, dict) else {}
 
 
 def parse_body(req):
@@ -167,7 +184,7 @@ def parse_body(req):
 
 
 def redact(obj, depth=0):
-    """Readable body for Jev and the report: trims opaque tokens, caps size."""
+    """Readable body for the decider and the report: trims opaque tokens, caps size."""
     if depth > 4:
         return "…"
     if isinstance(obj, dict):
@@ -185,7 +202,7 @@ def summarize_response(c):
     t = c["res_text"]
     if "html" in c["res_mime"] or "xml" in c["res_mime"]:
         title = re.search(r"<title>(.*?)</title>", t, re.I | re.S)
-        visible = re.sub(r"<[^>]+>", " ", re.sub(r"<input[^>]*type=[\"']?hidden[^>]*>", "", t, flags=re.I))
+        visible = re.sub(r"<[^>]+>", " ", re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", t, flags=re.I | re.S))
         visible = re.sub(r"\s+", " ", re.sub(r"<!\[CDATA\[|\]\]>", " ", visible)).strip()
         hidden = re.findall(r"<input[^>]*type=[\"']?hidden[^>]*name=[\"']([^\"']+)", t, re.I)
         return json.dumps({"title": title.group(1).strip() if title else None, "visible_text": visible[:400],
@@ -214,11 +231,13 @@ def action_label(a):
     if not a:
         return None
     if a["kind"] == "intent":
-        return f"intent: {a['intent']}"
+        return "intent: " + re.sub(r"\s+", " ", str(a["intent"])).strip()
     if a["kind"] in ("navigate", "start"):
         return f"navigation to {urlsplit(a['page']).path}"
     el = a.get("el", {})
     txt = el.get("text") or el.get("field_label") or el.get("name") or el.get("id") or el.get("tag")
+    if isinstance(txt, str):
+        txt = re.sub(r"\s+", " ", txt).strip()
     return f"{a['kind']} on {el.get('tag')} \"{txt}\""
 
 
@@ -228,7 +247,7 @@ TOKEN_HEADER = re.compile(r"token|csrf|xsrf|authorization|api-key|apikey", re.I)
 
 def request_values(c):
     sp = urlsplit(c["url"])
-    vals = [("path", s) for s in sp.path.split("/") if s and U.is_value_segment(s)]
+    vals = [(f"path.{i}", s) for i, (s, t) in enumerate(zip(sp.path.split("/"), c["path"].split("/"))) if t == "{id}"]
     vals += [("query." + k, v) for k, v in parse_qsl(sp.query)]
     if isinstance(c["req_body"], (dict, list)):
         vals += [("body." + p, v) for p, v in U.leaf_values(c["req_body"])]
@@ -238,25 +257,120 @@ def request_values(c):
     return vals
 
 
+def target_links(c):
+    links = [m[2] for m in re.finditer(r"""\bhref\s*=\s*(["'])(.*?)\1""", c["res_text"], re.I)]
+    if c["res_hdr"].get("location"):
+        links.append(c["res_hdr"]["location"])
+    out = set()
+    for link in links:
+        try:
+            out.add(urlsplit(urljoin(c["url"], U._unescape(link)))._replace(fragment="").geturl())
+        except ValueError:
+            continue
+    return out
+
+
+def consumes(field, rpath, value, source, consumer):
+    if rpath.startswith(("html.link.", "location.")):
+        return field.startswith(("query.", "path.")) and urlsplit(consumer["url"])._replace(fragment="").geturl() in source["target_links"] \
+            and (not rpath.startswith("location.") or 300 <= (source["status"] or 0) < 400) \
+            and (not rpath.startswith("html.link.") or not consumer["referer"] or consumer["referer"] == source["url"]) \
+            and (field.startswith("path.") or field[6:] == rpath.removeprefix("html.link.").removeprefix("location."))
+    if rpath == "set-cookie":
+        return False
+    field_name = re.sub(r"^(body|query|header)\.", "", field).lower()
+    if rpath.startswith(("html.input.", "xml.update.", "delta.")):
+        name = re.sub(r"^(html\.input|xml\.update|delta)\.", "", rpath).lower()
+        return field.startswith(("body.", "query.")) and field_name == name and (
+            TOKEN_HEADER.search(name) or name.startswith(("__", "javax.faces.", "jakarta.faces.")) or (
+                (source["url"] == consumer["referer"] or urlsplit(source["url"]).path == urlsplit(consumer["url"]).path) and
+                any(control["name"].lower() == name and control["type"] == "hidden" for control in U.parse_controls(source["res_text"]))))
+    name = re.split(r"[.\[\]]", rpath.rstrip("]"))[-1].lower()
+    identifier = re.search(r"(?:^|[_-])(?:id|key|rut|uuid|guid)$|(?:Id|ID)$|token|csrf|xsrf", rpath)
+    return bool(identifier or TOKEN_HEADER.search(name)) and (
+        field_name == name or field.startswith("path.") or (field.startswith("header.") and TOKEN_HEADER.search(name))) \
+        and (value.isascii() and value.isdigit() or len(value) >= 8)
+
+
 def find_dependencies(calls):
-    seen = []
+    seen = defaultdict(list)
     for i, c in enumerate(calls):
         deps = []
+        c["target_links"] = target_links(c)
+        scope = (c["run"], c.get("capture_pass"))
         for field, v in request_values(c):
             if len(v) < 4 or v.lower() in ("true", "false", "null", "none") or v in (U.SECRET_MARK, U.USER_MARK):
                 continue
-            for j, rpath, rv in reversed(seen):
-                if rv == v:
+            for j, rpath in reversed(seen[(*scope, v)]):
+                if consumes(field, rpath, v, calls[j], c):
                     deps.append({"field": field, "from_call": j, "from_response_path": rpath})
                     break
         c["depends_on"] = deps
-        seen += [(i, p, v) for p, v in U.response_values(c["res_text"], c["res_mime"], c["res_headers"])]
+        for p, v in U.response_values(c["res_text"], c["res_mime"], c["res_headers"]):
+            seen[(*scope, v)].append((i, p))
     return calls
 
 
-# ---------------------------------------------------------------- decision: Jev or universal baseline
+# ---------------------------------------------------------------- decision: Decisions API (deciders.py) or universal baseline
 def words(t):
     return {w for w in re.findall(r"[a-záéíóúñ]{4,}", (t or "").lower())}
+
+
+def title_of(html):
+    m = re.search(r"<title\b[^>]*>(.*?)</title>", html, re.I | re.S)
+    return U._unescape(m[1]).strip()[:200] if m else ""
+
+
+def task_terms(text):
+    return {w[:5] for w in words(U._unescape(text))} - {
+        "https", "porta", "pagin", "page", "para", "from", "with", "busca", "consu", "searc", "list",
+        "mostr", "resul", "cargo", "datos", "using", "sobre", "duran",
+    }
+
+
+def html_evidence(c, task):
+    if c["method"] != "GET" or "html" not in c["res_mime"].lower() or not 200 <= (c["status"] or 0) < 300:
+        return {}
+    html = re.sub(r"<(script|style|nav|footer|header)\b[^>]*>.*?</\1>", " ", c["res_text"], flags=re.I | re.S)
+    title = title_of(c["res_text"])
+    heading = re.search(r"<h1\b[^>]*>(.*?)</h1>", html, re.I | re.S)
+    tables = U.html_tables(html, max_rows=2)
+    lists = []
+    for m in re.finditer(r"<(?:ul|ol)\b[^>]*>(.*?)</(?:ul|ol)>", html, re.I | re.S):
+        items = re.findall(r"<li\b[^>]*>(.*?)</li>", m[1], re.I | re.S)
+        linked = defaultdict(set)
+        for href in re.findall(r"""\bhref\s*=\s*["']([^"']+)["']""", m[1], re.I):
+            path, _, query = U._unescape(href).partition("?")
+            if query:
+                linked[(path, tuple(k for k, _ in parse_qsl(query)))].add(query)
+        descriptive = sum(bool(re.sub(r"<[^>]+>", "", re.sub(r"<a\b[^>]*>.*?</a>", "", item, flags=re.I | re.S)).strip()) for item in items)
+        if len(items) >= 2 and (descriptive >= 2 or any(len(values) >= 2 for values in linked.values())):
+            lists.append(m[0])
+    sp = urlsplit(c["url"])
+    terms = task_terms(task)
+    def matching(text):
+        return sorted(terms & task_terms(re.sub(r"<[^>]+>", " ", text)))
+    context = " ".join((title, heading[1] if heading else "", sp.path, " ".join(k for k, _ in parse_qsl(sp.query))))
+    matched = matching(" ".join((context, *(" ".join(t[0]) for t in tables), *(x[:1000] for x in lists[:3]))))
+    has_form = bool(re.search(r"<form\b", html, re.I))
+    targeted = c.get("targeted_ui", False)
+    structured = bool(tables or lists)
+    document = c.get("resource_type") == "document"
+    query = dict(parse_qsl(sp.query))
+    record_selector = bool(query and has_form and (title or heading) and any(
+        control["type"] == "hidden" and query.get(control["name"]) == control.get("value")
+        for control in U.parse_controls(html) if control.get("value")))
+    columns = [U._unescape(re.sub(r"<[^>]+>", "", x)).strip().lower()
+               for x in re.findall(r"<th\b[^>]*>(.*?)</th>", html, re.I | re.S)]
+    document_index = bool(tables and any(re.fullmatch(r"(?:file|archivo|attachment|adjunto|download|descarga)", x) for x in columns)
+                          and any(re.fullmatch(r"(?:date|fecha)", x) for x in columns))
+    # A standalone document with records (or an explicitly targeted relevant page) can carry the business result.
+    result = bool((structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
+                  (targeted and ((structured or matched) and not (has_form and not structured))) or
+                  (not task.strip() and document and ((structured and title) or record_selector)) or document_index)
+    return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
+            "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
+            "document_index": document_index, "task_result": result}
 
 
 def guess_action(text, business_actions):
@@ -269,8 +383,56 @@ def guess_action(text, business_actions):
     return best
 
 
+# POSTs that do not write, by universal naming (any stack, any language of the code): only the baseline uses them.
+SUGGEST = re.compile(r"suggest|autocomplet|typeahead|complete_?query|sugerenc", re.I)
+QUERY_POST = re.compile(r"(^|[/_.-])(search|query|lookup|find|filter|buscar|busqueda|búsqueda|consulta|calcul\w*|simula\w*|cotiza\w*|quote|preview|estimate)([/_.-]|$)", re.I)
+QUERY_KEY = re.compile(r"(^|[_:.\]])(q|query|term|keywords?|searchText|search)$", re.I)
+RESOURCE_PHASE = re.compile(r"(^|&)p_p_lifecycle=2(&|$)")   # Liferay resource phase: serves data, never an action
+
+
+READ_FORM = re.compile(r"search|buscar|busca|query|filtr|consult|find|lookup|calcul|convert|simula|estimat|indicador", re.I)
+FEEDBACK = re.compile(r"\b(?:feedback|satisfaction|satisfacci[oó]n|opini[oó]n|site\s+survey|encuesta\s+(?:del?\s+)?(?:sitio|web))\b", re.I)
+
+
+def incidental_form(f, task):
+    purpose = " ".join(str(x or "") for x in (f.get("id"), f.get("title"), *(f.get("submits") or [])))
+    return bool(FEEDBACK.search(re.sub(r"[_-]+", " ", purpose)) and
+                not re.search(r"\b(?:feedback|survey|encuesta|satisfaction|satisfacci[oó]n)\b", task, re.I))
+
+
+def form_effect(f, editable):
+    """The effect of a form the explorer did not submit: read only by its words, and never when it destroys or its button or
+    name says it saves (in safe mode those are exactly the forms the explorer skipped as risky)."""
+    text = " ".join([f.get("id") or "", f.get("action") or "", *(f.get("submits") or []), *(x["name"] for x in editable)])
+    label = " ".join([f.get("id") or "", *(f.get("submits") or [])])
+    looks_read = READ_FORM.search(text) or RESOURCE_PHASE.search(urlsplit(f.get("action") or "").query)
+    return "read" if looks_read and not U.DESTRUCTIVE.search(text) and not U.WRITE_LABEL.search(label) else "write"
+
+
+def query_path(path):
+    """A query by its path, unless the path itself says it saves, creates or destroys (/cotizacion/guardar, /busqueda/eliminar)."""
+    return bool(QUERY_POST.search(path)) and not U.DESTRUCTIVE.search(path) and not U.WRITE_LABEL.search(re.sub(r"[/_.-]+", " ", path))
+
+
+def body_keys(c):
+    return list(c["req_body"].keys()) if isinstance(c["req_body"], dict) else []
+
+
+def image_postback(c):
+    """A postback to the same page from an image button (it sends the click coordinates name.x / name.y) that answers that
+    page again with data and no message: paging, a year or a filter picked on the page, not a write. Universal."""
+    keys = body_keys(c)
+    if not any(k.endswith(".x") and k[:-2] + ".y" in keys for k in keys):
+        return False
+    if not c["referer"] or urlsplit(c["referer"]).path != urlsplit(c["url"]).path:
+        return False
+    if c["status"] != 200 or "html" not in c["res_mime"]:
+        return False
+    return len(U.html_tables(c["res_text"])) > 0 and not U.user_messages(U.html_messages(c["res_text"]))
+
+
 def baseline(c, business_actions):
-    """Universal HTTP rules only. This is the baseline Jev is compared against."""
+    """Universal HTTP rules only. This is the baseline the deciders are compared against."""
     m, path = c["method"], urlsplit(c["url"]).path.lower()
     if c["polling"]:
         role, verb = "noise", "none"
@@ -280,10 +442,19 @@ def baseline(c, business_actions):
         role, verb = "business_write", "delete"
     elif m in ("PUT", "PATCH"):
         role, verb = "business_write", "update"
+    elif m == "POST" and (SUGGEST.search(path) or any(SUGGEST.search(k) for k in body_keys(c))):
+        role, verb = "ui_support", "none"   # suggestions / autocomplete while typing
+    elif m == "POST" and (query_path(path) or RESOURCE_PHASE.search(urlsplit(c["url"]).query or "")
+                          or any(QUERY_KEY.search(k) for k in body_keys(c))):
+        role, verb = "business_read", "read"   # a POST that only queries: search, filter, calculate, resource phase
+    elif m == "POST" and (c.get("ui_effect") == "read" or image_postback(c)):
+        role, verb = "business_read", "read"   # filters/navigation, not writes
     elif m == "POST":
         role, verb = "business_write", "create"
     elif c["res_json"] is not None or "attachment" in c["res_hdr"].get("content-disposition", "") or \
             re.search(r"pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream", c["res_mime"]):
+        role, verb = "business_read", "read"
+    elif c.get("html_evidence", {}).get("task_result"):
         role, verb = "business_read", "read"
     elif "html" in c["res_mime"] and urlsplit(c["url"]).query:
         role, verb = "business_read", "read"
@@ -301,51 +472,59 @@ def baseline(c, business_actions):
     return {"role": role, "critical": crit, "verb": verb, "business_action": act, "source": "baseline"}
 
 
-def jev_state(c, task):
+def request_state(c):
+    """The evidence every decider gets about one request (the task is added by the decider)."""
     sp = urlsplit(c["url"])
-    return json.dumps({
-        "person_task": task[:1500],
-        "request": {"method": c["method"], "url": f"{sp.netloc}{U.template_path(sp.path)}", "query": dict(parse_qsl(sp.query)),
+    return {
+        "request": {"method": c["method"], "url": f"{sp.netloc}{c['path']}", "query": redact(dict(parse_qsl(sp.query))),
                     "relevant_headers": {k: (v if len(v) < OPAQUE else "<opaque>") for k, v in c["req_headers"].items()
                                            if k in ("content-type", "accept") or k.startswith(("x-", "faces"))},
                     "body": redact(c["req_body"])},
         "response": {"status": c["status"], "summary": summarize_response(c)},
         "triggering_ui_action": c["ui_action"],
+        "capture": {"resource_type": c.get("resource_type"), "pass": c.get("capture_pass"), "targeted_ui": c.get("targeted_ui", False)},
+        "html_evidence": c.get("html_evidence", {}),
+        "consumed_fields": [d["field"] for d in c["depends_on"]],
+        **({"explorer_verdict": "the explorer submitted this form as read-only (search, filter or calculator) while writes were not allowed"}
+           if c.get("ui_effect") else {}),
         "prev_request": c["prev"], "next_request": c["next"],
-    }, ensure_ascii=False)
-
-
-def jev_body(c, task, business_actions, model):
-    q = {
-        "role": {"type": "choice", "instructions": "What role does this HTTP request play in the person's job?", "criteria": dict(ROLES)},
-        "critical": {"type": "noul", "instructions": "Must this request be replayed (or its response used) for an agent to do the person's job over HTTP, without the user interface?"},
-        "verb": {"type": "choice", "instructions": "Regardless of the HTTP method, what real operation does this request perform on the data?", "criteria": dict(VERBS)},
     }
-    if business_actions:
-        crit = {f"a{i}": a for i, a in enumerate(business_actions)}
-        crit["none"] = "No business action."
-        q["business_action"] = {"type": "choice", "instructions": "Which of the person's business actions does this request belong to?", "criteria": crit}
-    return {"model": model, "state": jev_state(c, task), "questions": q, "session_id": "dadi-mapping"}
 
 
-def jev(c, task, business_actions, model, key):
-    body = json.dumps(jev_body(c, task, business_actions, model)).encode()
-    req = urllib.request.Request(os.environ.get("DADI_DECISIONS_URL", "https://openrouter.ai/api/alpha/decisions"), data=body,
-                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-    resp = json.load(urllib.request.urlopen(req, timeout=90))
-    ans = resp.get("answers", {})
-    out = baseline(c, business_actions)  # if Jev declines a question, that answer falls back to the baseline
-    out["source"] = "jev"
-    out["cost"] = (resp.get("usage") or {}).get("cost")
-    if ans.get("role", {}).get("type") == "choice":
-        out["role"] = ans["role"]["choice"]
-    if ans.get("critical", {}).get("type") == "noul":
-        out["critical"] = ans["critical"]["noul"]
-    if ans.get("verb", {}).get("type") == "choice":
-        out["verb"] = ans["verb"]["choice"]
-    b = ans.get("business_action", {})
-    if b.get("type") == "choice":
-        out["business_action"] = None if b["choice"] == "none" else business_actions[int(b["choice"][1:])]
+def fallback(c, business_actions, reason):
+    out = baseline(c, business_actions)
+    out["field_sources"] = {name: {"source": "baseline", "reason": reason} for name in D.field_names(business_actions)}
+    return out
+
+
+def decide_with(decider, c, task, business_actions, site, cache_dir=None):
+    """The decider answers; any question it declines (or answers out of range) keeps the baseline answer."""
+    out = fallback(c, business_actions, "polling" if c["polling"] else "rules_requested")
+    if decider == "rules" or c["polling"]:
+        return out
+    ans = D.ask(decider, request_state(c), task, business_actions, ROLES, VERBS, site, cache_dir)
+    evidence = c["html_evidence"]
+    ungrounded_navigation = (evidence and c["resource_type"] and not evidence["task_result"] and
+                             not evidence["targeted_ui"] and not urlsplit(c["url"]).query and out["role"] == "form_page")
+    for name, meta in ans["fields"].items():
+        guarded = (evidence.get("task_result") and name in ("role", "verb", "critical") and
+                   out["role"] == "business_read" and
+                   (ans.get(name, out[name]) != out[name] if name != "critical" else ans.get(name, out[name]) < 0.5))
+        guarded = guarded or (ungrounded_navigation and (
+            (name == "critical" and ans.get(name, 0) >= 0.5) or
+            (name == "role" and ans.get(name) in ("business_read", "business_write")) or
+            (name == "verb" and ans.get(name) in ("create", "update", "delete"))))
+        if guarded:
+            reason = "task_result" if evidence["task_result"] else "navigation_without_result"
+            out["field_sources"][name] = {**meta, "source": "baseline", "reason": reason}
+        elif name in ans:
+            out[name] = ans[name]
+            out["field_sources"][name] = {**meta, "source": decider}
+        else:
+            out["field_sources"][name] = {**meta, "source": "baseline"}
+    out.update({k: ans[k] for k in ("cost", "usage", "cache_hit") if k in ans})
+    sources = {m["source"] for m in out["field_sources"].values()}
+    out["source"] = "mixed" if len(sources) > 1 else next(iter(sources))
     return out
 
 
@@ -414,10 +593,10 @@ def classify_fields(c, ctrls, sig_values, op_call_ids, login_ids):
                 default = ctrl.get("value") or ""
                 if str(sv) == default or (isinstance(sv, str) and len(sv) > OPAQUE):
                     info["kind"] = "page_state"
-                elif varies and not dk:
+                elif varies and not dk and not FRAMEWORK.search(k):
                     info["kind"] = "parameter"
                 else:
-                    info["kind"] = "constant"   # set by JS on click (e.g. the control that posted back)
+                    info["kind"] = "constant"   # set by JS on click (e.g. the control that posted back: __EVENTTARGET)
             elif ctrl is not None:
                 default = ctrl.get("value") or ""
                 touched = str(sv) != default   # compared with the page's own value: if the person did not change it, it is not an input
@@ -457,6 +636,12 @@ def classify_fields(c, ctrls, sig_values, op_call_ids, login_ids):
             info["kind"] = "timestamp"
         elif dk in ("dependency", "session"):
             info.update({"kind": dk, "source": deps["query." + k]["from_response_path"]})
+        elif k in by_name and by_name[k]["type"] not in ("hidden",) + tuple(BUTTON_TYPES):
+            # a GET form: a control the person sees (select, text, date...) is an input even if the capture used one value
+            ctrl = by_name[k]
+            info.update({"kind": "parameter", "label": ctrl.get("label") or "", "control": ctrl["type"], "default": ctrl.get("value") or ""})
+            if ctrl["type"] == "select":
+                info["options"] = [{"value": o["value"], "text": o["label"]} for o in ctrl.get("options", [])][:100]
         elif len(set(vals)) <= 1 and len(vals) > 1 and not dk:
             info["kind"] = "constant"
         else:
@@ -468,13 +653,13 @@ def classify_fields(c, ctrls, sig_values, op_call_ids, login_ids):
 
     segs = urlsplit(c["url"]).path.split("/")
     for i, s in enumerate(segs):
-        if s and U.is_value_segment(s, segs[i - 1] if i else None):
-            dk = dep_kind("path")
+        if c["path"].split("/")[i] == "{id}":
+            dk = dep_kind(f"path.{i}")
             prev = re.sub(r"s$", "", segs[i - 1]) if i else "id"
             info = {"field": f"{prev or 'id'}_id", "location": "path", "position": i, "sample": s,
                     "kind": dk if dk in ("dependency", "session") else "parameter", "label": ""}
             if dk in ("dependency", "session"):
-                info["source"] = deps["path"]["from_response_path"]
+                info["source"] = deps[f"path.{i}"]["from_response_path"]
             out[f"path.{i}"] = info
 
     for h, v in c["req_headers"].items():
@@ -502,11 +687,21 @@ def main():
     ap.add_argument("--site", default="")
     ap.add_argument("--window-ms", type=int, default=3000)
     ap.add_argument("--min-critical", type=float, default=0.5)
-    ap.add_argument("--no-jev", action="store_true")
+    ap.add_argument("--decider", default=None, choices=("auto",) + D.DECIDERS,
+                    help="who answers role/critical/verb/action per request: openai (OPENAI_API_KEY), jev (OPENROUTER_API_KEY), "
+                         "rules (no API). auto (default): openai, else jev, else rules")
+    ap.add_argument("--no-jev", action="store_true", help="same as --decider rules (kept for older scripts)")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--no-decision-cache", action="store_true", help="disable the local Decisions API answer cache")
+    ap.add_argument("--decision-cache-dir", default=os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                                                                "dadi", "decisions"))
     ap.add_argument("--quiet", action="store_true")
-    ap.add_argument("--dump-jev", help="write here (jsonl) the exact body that would be sent to Jev for each request")
+    ap.add_argument("--dump-decisions", "--dump-jev", dest="dump",
+                    help="write here (jsonl) the exact body that would be sent to the decider for each request")
+    ap.add_argument("--registry", help="action id registry (default mapping/action_registry.json or DADI_REGISTRY)")
+    envfile.load()
     a = ap.parse_args()
+    decider = "rules" if a.no_jev else D.pick(a.decider)
     task = open(a.task_file, encoding="utf-8").read() if a.task_file else a.task
     biz = [x.strip() for x in a.actions.split(",") if x.strip()]
     if not biz and task:   # the action list may come at the end of the task description
@@ -522,6 +717,7 @@ def main():
     user_vals = [os.environ.get("DADI_USER", "")]
 
     calls = []
+    capture_actions = {(a["_run"], a["i"]): a for a in actions if "i" in a}
     for e in kept:
         req, res = e["request"], e["response"]
         t = iso_ms(e["startedDateTime"])
@@ -536,21 +732,39 @@ def main():
         rh = [(h["name"], h["value"]) for h in res.get("headers", [])]
         sp = urlsplit(req["url"])
         qh = {h["name"].lower(): h["value"] for h in req.get("headers", []) if h["name"].lower() not in ("cookie", "user-agent")}
+        pass_ = e.get("_dadiPass")
+        recorded = capture_actions.get((e["_run"], e.get("_dadiAction")))
+        if recorded and pass_ and recorded.get("pass") not in (None, pass_):
+            recorded = None
+        ev = recorded or correlate(t, e["_run"], actions, a.window_ms)
+        target = ev and (ev.get("el", {}).get("href") or ev.get("href") or (ev.get("page") if ev["kind"] == "navigate" else None))
+        targeted = bool(ev and ev["kind"] in ("click", "submit", "navigate") and
+                        ((target and urlsplit(urljoin(ev.get("page") or req["url"], target))._replace(fragment="") ==
+                          sp._replace(fragment="")) or
+                         (recorded and e.get("_resourceType") == "document" and ev["kind"] in ("click", "submit") and
+                          ev.get("page") == qh.get("referer") and -150 <= t - ev["t"] <= a.window_ms)))
         calls.append({
             "t": t, "idx": e["_idx"], "run": e["_run"], "method": req["method"].upper(), "url": req["url"], "scheme": sp.scheme,
-            "host": sp.netloc, "path": U.template_path(sp.path), "req_headers": qh, "referer": qh.get("referer"),
+            "host": sp.netloc, "request_path": sp.path, "req_headers": qh, "referer": qh.get("referer"),
             "content_type": (req.get("postData") or {}).get("mimeType") or qh.get("content-type"),
             "req_kind": kind, "req_body": b, "status": res.get("status"), "res_headers": rh,
             "res_hdr": {k.lower(): v for k, v in rh}, "res_mime": (res.get("content") or {}).get("mimeType", ""),
             "res_json": rj, "res_text": rtxt, "res_size": len(rraw),
             "sends_secret": U.SECRET_MARK in json.dumps(b, ensure_ascii=False) if b else False,
-            "ui_action": action_label(correlate(t, e["_run"], actions, a.window_ms)),
+            "ui_action": action_label(ev), "ui_event": [e["_run"], ev["t"], ev["kind"]] if ev else None,
+            "capture_pass": pass_, "resource_type": e.get("_resourceType"), "targeted_ui": targeted,
+            # "read" when the explorer submitted the triggering form because it judged it read-only (search, filter, calculator)
+            "ui_effect": "read" if ev and ev["kind"] == "intent" and ev.get("effect") == "read" else None,
         })
+    templates = U.observed_path_templates(((c["method"], c["host"]), c["request_path"], title_of(c["res_text"])) for c in calls)
+    for c in calls:
+        c["path"] = templates[((c["method"], c["host"]), c["request_path"])]
+        c["html_evidence"] = html_evidence(c, " ".join([task, *biz]))
     # polling (universal): the same request repeated at regular intervals, or a repeated GET with only a cache-buster
     groups = {}
     for c in calls:
         sig = json.dumps(redact(c["req_body"]), sort_keys=True, default=str) if c["req_body"] is not None else ""
-        groups.setdefault((c["method"], c["host"], sig) if sig and sig != "{}" else (c["method"], c["host"], c["path"]), []).append(c)
+        groups.setdefault((c["method"], c["host"], c["path"], sig), []).append(c)
     for key_, cs in groups.items():
         if all(re.search(r"<html|<!doctype", c["res_text"][:500], re.I) for c in cs):
             for c in cs:   # a full page opened again is navigation, not polling
@@ -559,31 +773,40 @@ def main():
         ts = [c["t"] for c in cs]
         gaps = [y - x for x, y in zip(ts, ts[1:])]
         regular = len(cs) >= 4 and (max(gaps) - min(gaps)) < 0.6 * (sum(gaps) / len(gaps)) + 500
-        polling = regular or (len(cs) >= 4 and len(key_) == 3 and key_[2] not in (c["path"] for c in cs))
+        polling = regular
         busted = len(cs) >= 2 and all(c["method"] == "GET" and parse_qsl(urlsplit(c["url"]).query) and
                                       all(is_timestamp(k, v, c["t"]) for k, v in parse_qsl(urlsplit(c["url"]).query)) for c in cs)
         for c in cs:
             c["polling"] = polling or busted
     for i, c in enumerate(calls):
-        c["prev"] = f"{calls[i-1]['method']} {urlsplit(calls[i-1]['url']).path}" if i else None
-        c["next"] = f"{calls[i+1]['method']} {urlsplit(calls[i+1]['url']).path}" if i + 1 < len(calls) else None
+        c["prev"] = f"{calls[i-1]['method']} {calls[i-1]['path']}" if i and calls[i-1]["run"] == c["run"] else None
+        c["next"] = f"{calls[i+1]['method']} {calls[i+1]['path']}" if i + 1 < len(calls) and calls[i+1]["run"] == c["run"] else None
     find_dependencies(calls)
 
-    if a.dump_jev:
-        with open(a.dump_jev, "w", encoding="utf-8") as f:
+    if a.dump:
+        with open(a.dump, "w", encoding="utf-8") as f:
             for c in calls:
-                f.write(json.dumps({"har_index": c["idx"], "body": jev_body(c, task, biz, "typesafe/jev-latest")}, ensure_ascii=False) + "\n")
-    key = os.environ.get("OPENROUTER_API_KEY")
-    model = os.environ.get("DADI_JEV_MODEL", "typesafe/jev-latest")
+                body = D.body_for("jev" if decider == "jev" else "openai", request_state(c), task, biz, ROLES, VERBS, site)
+                f.write(json.dumps({"har_index": c["idx"], "body": body}, ensure_ascii=False) + "\n")
+    print(f"decider: {decider}" + (f" ({D.model_for(decider)})" if decider != "rules" else
+                                   " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"), file=sys.stderr)
+    failures, answered = [], []
 
     def decide(c):
-        if c["polling"] or not key or a.no_jev:
-            return baseline(c, biz)
+        if decider == "rules" or c["polling"]:
+            return fallback(c, biz, "polling" if c["polling"] else "rules_requested")
+        if len(failures) >= 5 and not answered:   # the API is unreachable or the key is wrong: stop calling it
+            return fallback(c, biz, "circuit_open")
         try:
-            return jev(c, task, biz, model, key)
+            d = decide_with(decider, c, task, biz, site, None if a.no_decision_cache else a.decision_cache_dir)
+            if not d.get("cache_hit"):
+                answered.append(1)
+            return d
         except Exception as ex:
-            print(f"jev failed on #{c['idx']}, using the baseline: {ex}", file=sys.stderr)
-            return baseline(c, biz)
+            failures.append(str(ex))
+            if len(failures) <= 3:
+                print(f"{decider} failed on #{c['idx']}, using the baseline: {ex}", file=sys.stderr)
+            return fallback(c, biz, "transport_error")
     with ThreadPoolExecutor(a.workers) as pool:
         for c, d in zip(calls, pool.map(decide, calls)):
             c["decision"] = d
@@ -599,27 +822,64 @@ def main():
                     src = calls[d["from_call"]]
                     if not src["critical"]:
                         src["critical"] = changed = True
-                        src["critical_reason"] = f"feeds #{c['idx']} {c['method']} {urlsplit(c['url']).path} ({d['field'][:40]})"
+                        src["critical_reason"] = f"feeds #{c['idx']} {c['method']} {c['path']} ({d['field'][:40]})"
                         if not src["decision"]["business_action"]:
                             src["decision"]["business_action"] = c["decision"]["business_action"]
+                            if c["decision"]["business_action"]:
+                                src["decision"]["field_sources"]["business_action"] = {"source": "dependency", "reason": "inherited_action"}
 
-    out = build_mapping(calls, site, dropped, entries, kept, key and not a.no_jev)
+    if failures:
+        print(f"{decider}: {len(failures)} of {len(calls)} requests fell back to the baseline", file=sys.stderr)
+    out = build_mapping(calls, site, dropped, entries, kept, decider)
     per_req = [{"index": c["idx"], "critical": c["critical"], "role": c["decision"]["role"], "verb": c["decision"]["verb"],
                 "business_action": c["decision"]["business_action"], "p_critical": c["decision"]["critical"],
-                "decided_by": c["decision"]["source"]} for c in calls]
+                "decided_by": c["decision"]["source"], "path_template": c["path"],
+                "reason": c.get("critical_reason") or ("polling" if c["polling"] else
+                          "above_threshold" if c["critical"] else "noise" if c["decision"]["role"] == "noise" else "below_threshold"),
+                "field_sources": c["decision"].get("field_sources", {}), "cache_hit": c["decision"].get("cache_hit", False)}
+               for c in calls]
+    per_req.extend({"index": e["_idx"], "critical": False, "role": "filtered", "verb": "none",
+                    "decided_by": "filter", "reason": e["_filter_reason"]} for e in entries if "_filter_reason" in e)
     od = a.capture_dir
     json.dump(sorted(per_req, key=lambda r: r["index"]), open(os.path.join(od, "decisions_per_request.json"), "w"), indent=1, ensure_ascii=False)
     fp = os.path.join(a.capture_dir, "forms.json")
     if os.path.exists(fp):  # from the explorer: write forms seen but not submitted (safe mode)
-        out["unexecuted_forms"] = [f for f in json.load(open(fp, encoding="utf-8")) if not f.get("executed")]
-        taken = {x["action_id"] for x in out["actions"].values()}
+        out["unexecuted_forms"] = []
+        for f in json.load(open(fp, encoding="utf-8")):
+            editable = [x for x in f.get("fields") or [] if x.get("name") and x.get("type") not in ("submit", "button", "image", "reset", "hidden")]
+            if f.get("executed") or not editable or incidental_form(f, task):   # nothing a person types or picks (action="#", hidden-only): not an action
+                continue
+            f["effect"] = form_effect(f, editable)
+            out["unexecuted_forms"].append(f)
+        taken = {x["signature"] for x in out["actions"].values()}
         for f in out["unexecuted_forms"]:
-            aid = base = U.form_action_id(site, f)
+            sg = base = U.form_signature(site, f, f["effect"])
             n = 2
-            while aid in taken:   # the same form on two pages (e.g. edit customer 1 and 2): keep both, in order
-                aid, n = f"{base}_{n}", n + 1
-            f["action_id"] = aid
-            taken.add(aid)
+            while sg in taken:   # the same form on two pages (e.g. edit customer 1 and 2): keep both, in order
+                sg, n = f"{base}_{n}", n + 1
+            f["signature"] = sg
+            taken.add(sg)
+    # stable business action ids (act_N) and revisions, kept across runs in the registry (registry.py)
+    import handoff as H
+    reg = R.load(a.registry)
+    items, owners = [], []
+    for name, act in out["actions"].items():
+        if act["verb"] == "auth" or not H.operation_steps(act):
+            act["action_id"] = act["revision"] = None   # login: the connection, not a business action
+            continue
+        named = act["named_by"] == "business_action" or bool(re.match(r"^(intent|intenci[oó]n):", name, re.I))
+        items.append({"name": name, "verb": act["verb"], "named": named, "signature": act["signature"],
+                      "fingerprint": R.fingerprint(R.action_shape(act["verb"], H.operation_steps(act)))})
+        owners.append(act)
+    for f in out.get("unexecuted_forms") or []:
+        label = (f.get("submits") or [f.get("id") or "submit"])[0]
+        items.append({"name": f"{label} ({f.get('page_title')})", "verb": f["effect"], "named": False, "signature": f["signature"],
+                      "fingerprint": R.fingerprint(R.form_shape(f))})
+        owners.append(f)
+    for o, r in zip(owners, R.assign(reg, site, items, run=os.path.basename(os.path.abspath(od)))):
+        o["action_id"], o["revision"], o["registry_change"] = r["action_id"], r["revision"], r["change"]
+    reg_path = R.save(reg)
+    out["registry"] = os.path.relpath(reg_path, os.path.dirname(os.path.abspath(__file__)))
     json.dump(out, open(os.path.join(od, "mapping.json"), "w"), indent=2, ensure_ascii=False)
     open(os.path.join(od, "report.md"), "w").write(report(out))
     if not a.quiet:
@@ -634,6 +894,11 @@ def main():
         json.dump(replay, open(os.path.join(od, "replay.json"), "w", encoding="utf-8"), indent=2, ensure_ascii=False)
         print(f"integration_definition.json: {len(definition['operations'])} operations "
               f"({sum(o['effect'] == 'write' for o in definition['operations'].values())} write), probe={definition['probe']['operation']}")
+        h = H.write(od)
+        print(f"handoff.json: {len(h['actions'])} actions ({sum(x['status'] == 'partial' for x in h['actions'])} partial), "
+              f"registry {out['registry']}")
+        if not a.quiet:
+            print(H.summary(h))
     except SystemExit as ex:
         print(ex)
 
@@ -654,17 +919,60 @@ def page_for(calls, i):
     return last_html
 
 
-def build_mapping(calls, site, dropped, entries, kept, by_jev):
+def response_evidence(c, fields_):
+    """What the recorded response shows, for the outcome evidence of the handoff (values are templated there)."""
+    txt, mime = c["res_text"] or "", c["res_mime"] or ""
+    out = {"status": c["status"], "mime": mime, "bytes": c["res_size"],
+           "title": ((re.search(r"<title>(.*?)</title>", txt, re.I | re.S) or [None, None])[1] or "").strip() or None}
+    loc = c["res_hdr"].get("location")
+    if loc:
+        out["location"] = loc
+    disp = c["res_hdr"].get("content-disposition", "")
+    fn = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", disp)
+    if fn:
+        out["file"] = fn.group(1)
+    if "html" in mime or "xml" in mime:
+        out["messages"] = [m[:160] for m in U.html_messages(txt)][:3]
+        out["tables"] = [list(t[0].keys())[:12] for t in U.html_tables(txt) if t][:3]
+    if c["res_json"] is not None:
+        j = c["res_json"]
+        j = j.get("d", j) if isinstance(j, dict) and set(j) == {"d"} else j   # ASP.NET page methods wrap in {"d": ...}
+        out["json_keys"] = list(j.keys())[:20] if isinstance(j, dict) else (list(j[0].keys())[:20] if isinstance(j, list) and j and isinstance(j[0], dict) else [])
+    # caller values the response shows back (e.g. the requested id): evidence that it answered that request
+    out["echoes"] = [k for k, f in fields_.items() if f["kind"] == "parameter" and isinstance(f.get("sample"), str)
+                     and len(f["sample"]) >= 3 and f["sample"] in txt]
+    return {k: v for k, v in out.items() if v not in (None, [], "")}
+
+
+def session_info(entries, site):
+    """Cookie names the site sets (names only, never values), and whether an anti-bot service is in front."""
+    names, waf = set(), set()
+    for e in entries:
+        if site_of(urlsplit(e["request"]["url"]).netloc) != site_of(site):
+            continue
+        for h in e["response"].get("headers", []):
+            if h["name"].lower() == "set-cookie":
+                n = h["value"].split("=", 1)[0].strip()
+                if n:
+                    names.add(n)
+                    if U.WAF_COOKIE.search(n + "="):
+                        waf.add(n)
+        if U.antibot(urlsplit(e["request"]["url"]).path):
+            waf.add(urlsplit(e["request"]["url"]).path.strip("/").split("/")[0])
+    return {"cookies": sorted(names - waf), "anti_bot": sorted(waf)}
+
+
+def build_mapping(calls, site, dropped, entries, kept, decider):
     # login: the request that sends the password (universal)
     login_ids = {i for i, c in enumerate(calls) if c["sends_secret"]}
-    used_ids = set()
+    used_sigs = set()
 
-    def unique_id(aid):   # two actions on the very same request signature: keep both, in order of appearance
-        base, n = aid, 2
-        while aid in used_ids:
-            aid, n = f"{base}_{n}", n + 1
-        used_ids.add(aid)
-        return aid
+    def unique_sig(sg):   # two actions on the very same request: keep both, in order of appearance
+        base, n = sg, 2
+        while sg in used_sigs:
+            sg, n = f"{base}_{n}", n + 1
+        used_sigs.add(sg)
+        return sg
     # step signatures to compare passes (same method, path and fields)
     def sig(c):
         bk = tuple(sorted(c["req_body"].keys())) if isinstance(c["req_body"], dict) else ()
@@ -684,9 +992,14 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
     for i, c in enumerate(calls):
         if not c["critical"] or i in login_ids or c["decision"]["role"] == "auth":
             continue
+        named_by = "business_action" if c["decision"]["business_action"] else ("ui" if c["ui_action"] else "request")
         name = c["decision"]["business_action"] or c["ui_action"] or f"{c['decision']['verb']} {c['path']}"
-        if not instances or instances[-1]["action"] != name:
-            instances.append({"action": name, "ids": []})
+        first = calls[instances[-1]["ids"][0]] if instances else None
+        # the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
+        # another) is a new occurrence of the action, not one more step of it
+        repeat = first is not None and c["ui_event"] is not None and c["ui_event"] != first["ui_event"] and sig(c) == sig(first)
+        if not instances or instances[-1]["action"] != name or repeat:
+            instances.append({"action": name, "ids": [], "named_by": named_by})
         instances[-1]["ids"].append(i)
     total = len(instances) or 1
     by_action = OrderedDict()
@@ -713,7 +1026,10 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
         steps_out = []
         for i in steps_ids:
             c = calls[i]
-            pj = page_for(calls, i) if c["method"] != "GET" else None
+            # the page that held the form; for a GET only when it carries a query (a GET form), for its controls
+            pj = page_for(calls, i) if c["method"] != "GET" or urlsplit(c["url"]).query else None
+            if pj is not None and c["method"] == "GET" and not (c["referer"] and urlsplit(calls[pj]["url"]).path == urlsplit(c["referer"]).path):
+                pj = None
             ctrls = U.parse_controls(calls[pj]["res_text"] + "\n" + U.partial_fragments(calls[pj]["res_text"])) if pj is not None else []
             fields_ = classify_fields(c, ctrls, sig_values[sig(c)], op_ids, login_ids)
             needs_page = c["method"] != "GET" and any(f["kind"] == "page_state" for f in fields_.values()) and \
@@ -731,8 +1047,7 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
                 "verb": c["decision"]["verb"], "role": c["decision"]["role"], "p_critical": round(c["decision"]["critical"], 3),
                 "decided_by": c["decision"]["source"], "critical_reason": c.get("critical_reason"),
                 "body": redact(c["req_body"]), "ui_trigger": c["ui_action"],
-                "status": c["status"], "response": {"mime": c["res_mime"], "bytes": c["res_size"],
-                                                     "title": (re.search(r"<title>(.*?)</title>", c["res_text"], re.I | re.S) or [None, None])[1]},
+                "status": c["status"], "response": response_evidence(c, fields_),
                 "fields": fields_,
                 "depends_on": [{"field": d["field"], "from_har_index": calls[d["from_call"]]["idx"], "response_path": d["from_response_path"],
                                 "in_operation": d["from_call"] in op_ids} for d in c["depends_on"]],
@@ -740,7 +1055,8 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
         verbs = [st["verb"] for st in steps_out if st["verb"] in ("create", "update", "delete")]
         verb = verbs[-1] if verbs else (steps_out[-1]["verb"] if steps_out else "read")
         ms = U.main_step(steps_out)
-        actions[name] = {"action_id": unique_id(U.action_id(site, verb, ms.get("path_template"), ms.get("fields"))),
+        actions[name] = {"signature": unique_sig(U.request_signature(site, verb, ms.get("path_template"), ms.get("fields"))),
+                         "named_by": insts[0]["named_by"],
                          "usage_pct": round(100 * len(insts) / total, 1), "count": len(insts),
                          "passes": len({calls[i]["run"] for inst in insts for i in inst["ids"]}), "verb": verb, "steps": steps_out}
 
@@ -758,7 +1074,7 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
                  "content_type": c["content_type"], "body_kind": c["req_kind"], "fields": fields_,
                  "headers": {k: v for k, v in c["req_headers"].items() if k in ("x-requested-with", "accept", "content-type")}}
         # MCP connector compatibility (connector/src/catalog.ts): the login also goes as an action with role auth
-        actions["log in"] = {"action_id": unique_id(U.action_id(site, "auth", c["path"], fields_)),
+        actions["log in"] = {"signature": unique_sig(U.request_signature(site, "auth", c["path"], fields_)), "named_by": "rule",
                              "usage_pct": 0, "count": 1, "passes": 1, "verb": "auth", "steps": [{
             "har_index": c["idx"], "method": c["method"], "url": c["url"], "recorded_url": c["url"], "query": [], "path_template": c["path"],
             "content_type": c["content_type"], "body_kind": c["req_kind"], "headers": {}, "referer": c["referer"], "page": login["page"],
@@ -766,11 +1082,12 @@ def build_mapping(calls, site, dropped, entries, kept, by_jev):
             "body": redact(c["req_body"]), "ui_trigger": c["ui_action"], "status": c["status"], "response": {}, "fields": fields_,
             "depends_on": []}]}
     return {"site": site, "origin": f"{calls[0]['scheme']}://{site}" if calls else f"https://{site}",
-            "decided_by": "jev" if by_jev else "baseline",
+            "decided_by": decider if decider != "rules" else "baseline",
             "stats": {"har_entries": len(entries), "after_universal_rules": len(kept), "dropped": dropped,
                       "critical": sum(c["critical"] for c in calls), "passes": len({c["run"] for c in calls}),
-                      "jev_cost": round(sum((c["decision"].get("cost") or 0) for c in calls), 6)},
-            "login": login, "actions": actions}
+                      "decider_cost_usd": round(sum((c["decision"].get("cost") or 0) for c in calls), 6),
+                      "decider_fallbacks": sum(c["decision"]["source"] == "baseline" for c in calls if decider != "rules")},
+            "login": login, "session": session_info(entries, site), "actions": actions}
 
 
 def report(out):
@@ -784,7 +1101,8 @@ def report(out):
                      ", ".join(f"{f['field'][-30:]}={f['kind']}" for f in lg["fields"].values()))
         lines.append("")
     for name, a in sorted(out["actions"].items(), key=lambda kv: -kv[1]["usage_pct"]):
-        lines.append(f"## {name}  (`{a.get('action_id')}`, verb: {a['verb']}, usage {a['usage_pct']}%)")
+        tag = f"`{a['action_id']}` r{a['revision']}" if a.get("action_id") else "connection"
+        lines.append(f"## {name}  ({tag}, verb: {a['verb']}, usage {a['usage_pct']}%)")
         for st in a["steps"]:
             why = f" [{st['critical_reason']}]" if st["critical_reason"] else ""
             lines.append(f"- #{st['har_index']} **{st['method']}** `{st['url'][:110]}` {st['role']}/{st['verb']} p={st['p_critical']}{why}")
@@ -795,11 +1113,11 @@ def report(out):
         lines.append("")
     pend = out.get("unexecuted_forms") or []
     if pend:
-        lines.append("## Write forms detected but not submitted (safe mode)")
+        lines.append("## Forms detected but not submitted (safe mode)")
         for f in pend:
             names = ", ".join(x["name"] for x in f["fields"] if x["name"])[:120]
             lines.append(f"- **{f['method']}** `{f['action']}` on \"{f['page_title']}\" button {f['submits'][:2]} fields: {names}"
-                         f" (`{f.get('action_id')}`)")
+                         f" (`{f.get('action_id')}` r{f.get('revision')}, {f.get('effect')})")
         lines.append("")
     return "\n".join(lines)
 

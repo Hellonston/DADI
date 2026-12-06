@@ -1,0 +1,69 @@
+[
+  {
+    "actionId": "act_1",
+    "name": "read /buscar.php",
+    "status": "partial",
+    "questions": [
+      "What observable result shows that \"read /buscar.php\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: business action not identified: named from the request path; the rules baseline could not match it to one of the person's business actions (run with a decider, e.g. --decider openai, and the action list)"
+    ]
+  },
+  {
+    "actionId": "act_2",
+    "name": "read /clientes.php",
+    "status": "partial",
+    "questions": [
+      "What observable result shows that \"read /clientes.php\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: business action not identified: named from the request path; the rules baseline could not match it to one of the person's business actions (run with a decider, e.g. --decider openai, and the action list)"
+    ]
+  },
+  {
+    "actionId": "act_3",
+    "name": "read /cliente.php",
+    "status": "partial",
+    "questions": [
+      "What observable result shows that \"read /cliente.php\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: business action not identified: named from the request path; the rules baseline could not match it to one of the person's business actions (run with a decider, e.g. --decider openai, and the action list)"
+    ]
+  },
+  {
+    "actionId": "act_4",
+    "name": "read /api/saldo.php",
+    "status": "partial",
+    "questions": [
+      "What observable result shows that \"read /api/saldo.php\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: business action not identified: named from the request path; the rules baseline could not match it to one of the person's business actions (run with a decider, e.g. --decider openai, and the action list)"
+    ]
+  },
+  {
+    "actionId": "act_5",
+    "name": "Guardar cambios (Cliente ACME LTDA)",
+    "status": "partial",
+    "questions": [
+      "Where does {{id}} in step 0 come from: caller input, the logged-in session, an earlier response or a fixed value?",
+      "What observable result shows that \"Guardar cambios (Cliente ACME LTDA)\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: form seen but never submitted while mapping (safe mode): the request is inferred from the HTML form, with no recorded response, so the outcome evidence is unknown"
+    ]
+  },
+  {
+    "actionId": "act_6",
+    "name": "Crear pedido (Nuevo pedido)",
+    "status": "partial",
+    "questions": [
+      "What observable result shows that \"Crear pedido (Nuevo pedido)\" happened for one target record, and what is the starting state?"
+    ],
+    "notes": [
+      "run gap: form seen but never submitted while mapping (safe mode): the request is inferred from the HTML form, with no recorded response, so the outcome evidence is unknown"
+    ]
+  }
+]

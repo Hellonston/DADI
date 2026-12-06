@@ -1,5 +1,7 @@
 # Generalist mapping: from network requests to business actions
 
+> The TypeScript version on Mastra, with the mapping agent, is in [`../mapping-agent/`](../mapping-agent/README.md). It writes the same files and shares `action_registry.json`.
+
 The stage between CUA-GUI and Build/Catalog. Input: the HAR of a workday (plus, when there is one, the click log from `capture.js`) and the description of the person's task. Output: `mapping.json` (PoData) with the business actions, their real verb, the HTTP steps of each one, their dependencies and their usage % for prioritizing, plus the team's integration definition v2 and `replay.json` for the runner.
 
 ## Quick start: give it the link of a legacy site
@@ -7,67 +9,83 @@ The stage between CUA-GUI and Build/Catalog. Input: the HAR of a workday (plus, 
 ```bash
 cd mapping
 npm install && npm run setup                   # once: Playwright + Chromium
-export DADI_USER='user' DADI_PASS='password'   # optional, if the site needs a login (never on the command line)
-export OPENROUTER_API_KEY=...                  # optional, turns Jev on; without a key it runs on universal rules only
+cp .env.example .env                           # then put your keys in .env (git ignores it)
+#   OPENAI_API_KEY=...       decider: OpenAI Decisions API (gpt-6-luna), the primary one
+#   OPENROUTER_API_KEY=...   decider: Jev on OpenRouter, the alternative
+#   DADI_USER=... DADI_PASS=...   if the site needs a login (never on the command line)
 ./dadi map https://legacy-portal.example.cl \
    --task "Clerk who enters orders and looks up customers" \
    --actions "search customer,view customer,create order"   # optional
 ```
 
-Options: `--max-pages=20`, `--login-url=URL` (when the login is on another page), `--headed` (watch the browser), `--allow-writes` (also submits forms that write; test sites only), `--out=dir`. The old Spanish flags `--tarea`, `--tarea-file` and `--acciones` still work.
+Options: `--decider auto|openai|jev|rules` (default `auto`: OpenAI if `OPENAI_API_KEY` is set, else Jev if `OPENROUTER_API_KEY`, else rules only), `--registry file`, `--max-pages=20`, `--login-url=URL` (when the login is on another page), `--headed` (watch the browser), `--allow-writes` (also submits forms that write; test sites only), `--out=dir`. The old Spanish flags `--tarea`, `--tarea-file` and `--acciones` still work. Variables set in the shell win over `.env`.
 
 What `explore.js` does (generic, it knows nothing about the site):
 - With `DADI_USER`/`DADI_PASS`, it finds the form with a password field and logs in.
-- It walks the site's links breadth-first, up to `--max-pages`. It never opens logout, delete, remove or void links, and never downloads files.
-- On each page it lists the forms. It submits with test data only the safe ones (GET or search). The ones that write (create, save, etc.) stay in `forms.json` as detected actions, not submitted.
+- It walks the site's links with a priority queue, up to `--max-pages`: pages with forms, tables or data words, and pages that match the `--task` words, go first; institutional pages (about us, news, careers, legal) go last. It never opens logout, delete, remove or void links, language switches (`update_language`, `?languageId=`, `/en/` links), and never downloads files.
+- On each page it lists the forms. Forms with nothing to type or pick (no visible fields, `action="#"`) are not actions and are skipped. It submits with test data only the safe ones (GET, search, query, calculate, convert). The ones that write stay in `forms.json` as detected actions, not submitted.
 - It records `network.har` and `actions.jsonl` (which page or form it was exploring at each moment) and hands them to `mapper.py`.
 
 Results in `runs/<site>_<time>/`:
-- **`integration_definition.json`**: the final output, in the v2 format of the team's base (`research-code-daniel/docs/03-integration-definition.md`). Each critical business action is an `operation` whose id is the action's `action_id`; `effect` comes from the verb Jev decides (create/update/delete = `write`, read = `read`); write forms detected and not submitted also become `write` operations. It is checked at the end with the team's real validator (`validator/`, a copy of `definition.mjs` and `validation.mjs`).
-- `replay.json`: the HTTP steps of each operation (method, URL, body, dependencies), keyed by `action_id`, for the runner.
-- `mapping.json` (PoData), `report.md`, `forms.json`, `network.har`, `decisions_per_request.json`.
+- **`handoff.json`**: what the builder of the API catalog and the MCP catalog needs, one entry per `action_id` + `revision` (see below).
+- **`integration_definition.json`**: the team's v2 format (`research-code-daniel/docs/03-integration-definition.md`). Each business action is an `operation` whose id is its `action_id`; `effect` comes from the decided verb (create/update/delete = `write`, read = `read`); forms detected and not submitted become operations too, with the effect the form has. Checked at the end with the team's real validator (`validator/`).
+- `replay.json`: the HTTP templates of each operation (method, URL, body, where every field comes from), keyed by `action_id`, for the runner.
+- `mapping.json` (PoData, the redacted recorded examples), `report.md`, `forms.json`, `network.har` (scrubbed), `decisions_per_request.json`.
 
 Why `transport: cli` (`dadi-run`) and not `http`: the host's http transport sends the input as JSON, sends no query string on GET, handles no session cookies, urlencoded forms or ViewState, and requires https. A legacy portal needs all of that. Each operation calls `dadi-run run --site <id> --op <action_id>` with the input on stdin; the credential arrives in `DADI_<SITE>_SECRET` as `user:password`.
 
 To map real writes (create, edit, void) on a real site, a person or the CUA agent should do the work with `capture.js` (it records the same things while someone operates), because the automatic explorer must not write to real systems.
 
-## action_id: one stable id per action
+## Builder handoff: one actionId and a revision per business action
 
-Every mapped action gets an `action_id`, so the API catalog and the MCP catalog can be built from the same ids. The same id is:
-- `actions[<name>].action_id` (and `unexecuted_forms[].action_id`) in `mapping.json`,
-- the key of `operations` (and `operations[<id>].action_id`) in `replay.json`,
-- the operation id in `integration_definition.json`, and what `dadi-run run --op` takes.
+Another member of the team builds the API catalog and the MCP catalog from the mapping. Their team owns public endpoint paths, MCP tool names, schemas, descriptions and publication checks; the mapping does not generate any of those. What the mapping gives them, per action, is in `handoff.json` (format `dadi.handoff/1`), keyed by `action_id` + `revision`.
 
-Format: `<site>__<verb>_<resource>`, snake_case ASCII, at most 64 characters (the MCP tool-name limit).
+**actionId** is opaque: `act_1`, `act_2`, ... It names one business action on one portal ("read guide status" on the SGT portal). The caller's inputs (which guide) and the account used (resolved at runtime) are never part of it.
 
-| Part | Rule | Examples |
-|---|---|---|
-| `site` | The site's registrable name without the TLD; IPs and localhost keep the port | `bcentral.cl` -> `bcentral`, `www.sii.gob.cl` -> `sii`, `intranet.transportes-ejemplo.cl` -> `transportes_ejemplo`, `127.0.0.1:8771` -> `127_0_0_1_8771` |
-| `verb` | `read`, `create`, `update`, `delete`, `auth`, or `write` (a form seen but never submitted) | |
-| `resource` | Path of the step that carries the action's effect (the last write step, else the last business read), without value segments (`{id}`), extensions, `api`, `rest` or `v1`; plus what was triggered on that URL, because several actions often share it: the button, or the `__EVENTTARGET` / `javax.faces.source` control (WebForms, JSF), or a dispatch parameter such as `?accion=emitir` | `/SGT/Guias/DetalleGuia.aspx` + `ctl00$cph$btnCambiarEstado` -> `sgt_guias_detalleguia_cambiarestado` |
+| Rule | What the mapping does |
+|---|---|
+| Keep the same actionId when the portal implementation changes | The registry finds the action again by its business name (from the task's action list, the decider or a capture intent) and verb, even if the URLs, buttons or tokens changed. Without a business name, it finds it by its request signature (the request that carries the effect). |
+| Advance the revision when the mapping changes | Each action has a fingerprint of its mapping: methods, path templates, query keys, content types, the page loaded first, and every field's kind and source. Values, ids, labels and probabilities are not in it. A different fingerprint means `revision + 1`. |
+| Assign a new actionId when the business action changes | A business name and a request signature that match no action of that site (with that verb) get the next `act_N`. |
 
-Examples from the WebForms test portal: `127_0_0_1_8771__create_sgt_guias_nuevaguia_guardar`, `127_0_0_1_8771__update_sgt_guias_detalleguia_cambiarestado`, `127_0_0_1_8771__delete_sgt_guias_detalleguia_confirmaranulacion`, `127_0_0_1_8771__read_sgt_reportes_guiapdf`.
+The registry is `action_registry.json` (next to the code; `--registry` or `DADI_REGISTRY` to use another one). Commit it, so every run and every machine gives the same ids. It keeps, per id: site, verb, name, the names and request signatures seen, the current revision and fingerprint, and the history of revisions with the run that produced each one. The request signature (`<site>__<verb>_<resource>`, `universal.request_signature`) is only used to match; it is never the id.
 
-Properties:
-- Deterministic: it depends only on the requests, never on the action's human name or on Jev's answers, so re-mapping the same site (the 48 h maintenance loop) gives the same ids.
-- Unique within a site: if two actions end on the very same request, the second one gets `_2` (in order of appearance). If the id does not fit in 64 characters, the leading path segments are dropped and a 4-hex hash of the full id is appended.
-- The words in `resource` come from the site's own URLs and controls, so they are in the site's language. The human, English name of the action is the key in `mapping.json` and `action` in `replay.json`.
-- The code is `action_id()` in `universal.py`.
+Each entry of `handoff.json` `actions[]` has:
+
+1. **`meaning`**: `name`, `effect` (`read` or `write`), `verb`, `changes_data`, a one-line `summary`, and `named_by` (where the name came from).
+2. **`requests`**: the cleaned HTTP requests in order (`req.1`, `req.2`, ...), each with method, URL template, query keys, content type, body kind, `template` (a JSON pointer into `replay.json`) and `example` (a JSON pointer to the redacted recorded example in `mapping.json`), plus the `har_index`. A page the runner loads first to read fresh hidden state is listed as its own request (`purpose: load_page`).
+3. **`bindings`**: for every value a request needs, `source` and `target`. Sources: `caller` (with `input`, `label`, `type`, `required`, and `accepts` for fixed dropdowns), `portal_session` (cookies, login user/password, tokens from the login), `earlier_response` (with `from: req.N.response` and the rule: form control, JSON path), `fixed_rule` (constants, pressed buttons, cache-busting timestamps). Targets look like `req.2.body.ctl00$cph$txtFolio`, `req.1.query.folio`, `req.1.path.3`, `req.2.header.x-csrf-token`. Example: `{"source": "caller", "input": "folio", "type": "string", "required": true, "target": "req.1.query.folio"}`.
+4. **`connection`**: a pointer to the site-level `connection`: whose session (the end user's own portal account, opened at runtime with the credential in `DADI_<SITE>_SECRET`; or none for a public site), the login request by reference, the session cookie names (never values), and requirements (browser needed or not, anti-bot service in front, device, account role). Descriptions and references only.
+5. **`outcome_evidence`**: what proves the result. `response`: status, MIME type, templated title, table columns, JSON keys, file name, and which caller inputs the response echoes. For writes also: `receipt` (templated messages such as `Guía N° {folio} anulada.`, the redirect template, JSON keys), `readback` (a read action that shows the record: `by_id` for update/delete, `by_search` or `by_listing` for create), `confirm_from_receipt` (a read action that takes the id the receipt carries), `verifiable_if_response_lost`, and the `basis` for it.
+
+`status` is `complete` or `partial`; a partial action lists the exact `gaps`, for example: the action could not be matched to a business action, a form was seen but never submitted (safe mode), a write's response shows no receipt, or the recorded request failed.
+
+`mapping.json`, `replay.json`, the integration definition, `dadi-run` and the MCP connector all use the same `action_id` (and carry `revision`). `examples/handoff_webforms.json` is a full example (7 actions of the WebForms test portal, 3 of them writes).
+
+## Deciders: who answers the per-request questions
+
+| `--decider` | API | Key | Model |
+|---|---|---|---|
+| `openai` (primary) | OpenAI Decisions API, `POST https://api.openai.com/v1/decisions` | `OPENAI_API_KEY` | `gpt-6-luna` (`DADI_OPENAI_MODEL`) |
+| `jev` (alternative) | OpenRouter Decisions API (alpha), `POST https://openrouter.ai/api/alpha/decisions` | `OPENROUTER_API_KEY` | `typesafe/jev-latest` (`DADI_JEV_MODEL`) |
+| `rules` | none: the universal HTTP baseline | | |
+
+Both APIs get the same four questions about each request: `role` (choice of 6), `critical` (yes/no: a `predicate` in OpenAI, a `noul` in Jev), `verb` (choice: create/read/update/delete/auth/none, whatever the HTTP method) and, when there is an action list, `business_action` (choice among the person's actions, or none). In OpenAI the choice values are the descriptive labels themselves and the shared input is a developer message plus a user message with the task and the request as `input_json`; the context and task come first so the prefix can be cached (`prompt_cache_key` per site). A question the API refuses, or answers out of range, keeps the baseline's answer; after 5 failures with no answer at all (no network, wrong key) the run continues on the baseline. `python3 deciders.py openai` sends one tiny request to check the key. `dataset2/example_openai_call.json` and `dataset2/example_jev_call.json` show the exact bodies for the same request.
 
 ## dadi-run: run the mapped operations (Build stage)
 
 `dadi-run` replays over HTTP what the Mapping left in `replay.json`, the way the browser would, and returns JSON. It is the `command` of the integration definition's `cli` transport.
 
 ```bash
-./dadi-run install runs/<site>_<time>            # puts replay.json in sites/<id>/
+./dadi-run install runs/<site>_<time>            # puts replay.json (and handoff.json) in sites/<id>/
 export DADI_PORTAL_SECRET='user:password'        # the exact name is in credentialEnv
-echo '{"estado":"Emitida"}' | ./dadi-run run --site <id> --op <action_id>   # or the action's name: --op "search guide"
-./dadi-run list                                  # operations (action_id, name, inputs) of each site
+echo '{"estado":"Emitida"}' | ./dadi-run run --site <id> --op act_35   # or the action's name: --op "search guide"
+./dadi-run list                                  # operations (action_id, revision, name, inputs) of each site
 ./dadi-run verify --site <id> [--allow-writes]   # replays each operation with the recorded values and looks for the change
 ln -s "$PWD/dadi-run" /usr/local/bin/dadi-run    # so Harness finds it on the PATH
 ```
 
-Output: `{"ok", "action_id", "action", "via": "http"|"browser", "errors", "result", "steps", "ms"}`, where `result` is a summary of the last response (title, messages, tables, form fields, links, JSON, or the downloaded file).
+Output: `{"ok", "action_id", "revision", "action", "via": "http"|"browser", "errors", "result", "steps", "ms"}`, where `result` is a summary of the last response (title, messages, tables, form fields, links, JSON, or the downloaded file).
 
 What it resolves on its own, with universal rules: login and cookies (and it logs in again if the session expires), fresh page state before each POST (`__VIEWSTATE`, `__EVENTVALIDATION`, `javax.faces.ViewState`, csrf, with no fixed names), ids and tokens that come from earlier responses, anti-cache timestamps, and dropdowns by their visible text ("Metropolitana" -> the option's value). If the HTTP replay fails, it repeats the operation in a real browser filling the same fields (`DADI_FORCE_BROWSER=1` forces it); a field or button that is not on the page makes it fail instead of reporting success. `verify --allow-writes` runs create before update and delete, and feeds the id the create just produced (from the result URL or JSON) to the update and delete, so it never touches recorded records.
 
@@ -79,19 +97,25 @@ Passwords never stay in the artifacts: `capture.js` and `explore.js` replace the
 
 ## Principle: nothing site-specific in the code
 
-The code only has rules that hold for any site and stack. Everything that depends on the site is decided by OpenRouter's **Decisions API (Jev)**.
+The code only has rules that hold for any site and stack. Everything that depends on the site is decided by a **Decisions API** (OpenAI `gpt-6-luna`, or Jev).
 
 | Step | Who decides | What it does |
 |---|---|---|
-| 1. Universal rules | code | Drops static files (by extension or MIME), known telemetry and trackers, OPTIONS, third parties, failed requests and polling (the same request repeated at regular intervals). |
+| 1. Universal rules | code | Drops static files (by extension or MIME), known telemetry and trackers, first-party timing beacons, anti-bot and CDN challenge endpoints (Incapsula, Cloudflare, Akamai, PerimeterX, DataDome), language switches, OPTIONS, third parties, failed requests and polling. |
 | 2. Compact description | code | Per request: method, URL with generic ids, body with opaque tokens cut, summarized response (JSON, visible text of the HTML/XML), previous and next request, the click that triggered it. |
-| 3. Decision | **Jev** | Per request, 4 typed questions: `role` (choice), `critical` (noul), the real `verb` (create/read/update/delete/auth/none, whatever the HTTP method) and `business_action` (choice among the task's actions). |
+| 3. Decision | **decider** | Per request, 4 typed questions: `role`, `critical`, the real `verb` and `business_action` (see Deciders). |
 | 4. Dependencies | code | If a critical request uses a value that came from another response (token, id, ViewState, hidden input, Set-Cookie, Location), that other one becomes critical too. |
-| 5. Catalog | code | Groups consecutive critical steps by action, computes `usage_pct` (times it appears / total) to prioritize tools, and gives each action its `action_id`. |
+| 5. Catalog | code | Groups consecutive critical steps by action, computes `usage_pct` (times it appears / total), gives each action its `action_id` and `revision` from the registry, and writes the handoff. |
 
-The state sent to Jev has these keys: `person_task`, `request` (`method`, `url`, `query`, `relevant_headers`, `body`), `response` (`status`, `summary`), `triggering_ui_action`, `prev_request`, `next_request`. `dataset2/example_jev_call.json` shows one full call.
+The request state every decider gets has these keys: `request` (`method`, `url`, `query`, `relevant_headers`, `body`), `response` (`status`, `summary`), `triggering_ui_action`, `prev_request`, `next_request`, plus the person's task.
+
+Filenames stay literal unless sibling requests show convincing variation. The mapper uses capture metadata and HTML evidence to recognize task results even without query parameters, and promotes providers only when a request in the same run and recorded pass consumes their value. `decisions_per_request.json` includes filtered requests, the reason for each outcome, and per-field model confidence and fallback provenance.
+
+Decider payloads include capture and result structure and identify any consumed fields. Complete, valid model answers are cached locally by a hash of the full payload (including the task, model and questions), provider and cache version. The cache stores answers, not HAR content. Use `--no-decision-cache` to bypass it or `--decision-cache-dir <dir>` to override the default (`${XDG_CACHE_HOME:-~/.cache}/dadi/decisions`). `evaluate.py` also reports exact role and verb accuracy when labels are supplied.
 
 This way a POST to the same URL in ASP.NET WebForms, JSF or PHP is told apart by what it really does, without per-framework rules.
+
+The baseline (no decider) also knows these universal HTTP facts: a POST that only suggests while typing (`suggest`, `autocomplete`, `typeahead`) is `ui_support`; a POST that searches, filters, queries, calculates, simulates or quotes (by its path or by a body key such as `q`, `query`, `searchText`), and a Liferay resource request (`p_p_lifecycle=2`), are `business_read`, not writes.
 
 ## Usage
 
@@ -99,31 +123,117 @@ This way a POST to the same URL in ASP.NET WebForms, JSF or PHP is told apart by
 # capture (or use a HAR exported from DevTools)
 node capture.js https://portal.example.cl capture/
 
-export OPENROUTER_API_KEY=...          # without a key it runs the baseline (HTTP rules only)
-python3 mapper.py capture/ --task-file task.md --actions "action 1,action 2,..."
-python3 mapper.py capture/ ... --dump-jev jev.jsonl   # see exactly what is sent to Jev
+python3 mapper.py capture/ --task-file task.md --actions "action 1,action 2,..." [--decider openai|jev|rules]
+python3 mapper.py capture/ ... --dump-decisions bodies.jsonl   # see exactly what is sent to the decider
 python3 evaluate.py capture/decisions_per_request.json labels.json
+python3 handoff.py capture/                                    # rebuild handoff.json from mapping.json + replay.json
 ```
 
 ## Test datasets (two different stacks, same pipeline unchanged)
 
-| Dataset | Stack | Requests | Actually critical | Baseline without Jev |
+| Dataset | Stack | Requests | Actually critical | Baseline (`--decider rules`) |
 |---|---|---|---|---|
 | `dataset/` dispatch-guide operator | ASP.NET WebForms | 131 | 26 | precision 0.68, recall 1.00 |
 | `dataset2/` medical center admissions | JSF/PrimeFaces + classic PHP + REST | 79 | 22 | precision 0.55, recall 1.00 |
 
-The baseline finds everything critical (thanks to the dependency closure), but it confuses interface POSTs (dropdowns, autocomplete, opening modals, selecting a row, polling with ViewState) with business writes. That is exactly what Jev has to solve. With English action names on a Spanish site the baseline also cannot name the operations (it falls back to verb + path); Jev matches them across languages.
+The baseline finds everything critical (thanks to the dependency closure), but it confuses interface POSTs (dropdowns, autocomplete, opening modals, selecting a row, polling with ViewState) with business writes. That is exactly what the decider has to solve. With English action names on a Spanish site the baseline also cannot name the operations (it falls back to verb + path, and the handoff marks them partial); the decider matches them across languages.
 
-Pending: run with a real `OPENROUTER_API_KEY` and compare against the baseline. The call format follows OpenRouter's docs and was tested against a simulator of the contract.
+To compare a decider against the baseline (needs network access to the API):
+
+```bash
+cd dataset && mkdir -p cap && cp operator_workday.har cap/network.har
+python3 ../mapper.py cap --site intranet.transportes-ejemplo.cl --task-file task_operator.md \
+  --actions "$(tail -1 task_operator.md)" --decider openai --registry /tmp/eval_registry.json --quiet
+python3 ../evaluate.py cap/decisions_per_request.json labels.json
+```
+
+## Request-level business action accuracy
+
+From the repository root, run the offline rules baseline or compare a decider:
+
+```bash
+python3 mapping/eval/score.py > rules-eval.json
+python3 mapping/eval/score.py --decider openai > openai-eval.json  # or --decider jev
+python3 mapping/eval/score.py --min-f1 0.50                       # exit 1 below the micro F1 threshold
+python3 mapping/eval/score.py --gold mapping/eval/gold/portal_php.json \
+  --decisions connector/catalog/portal_php/decisions_per_request.json
+python3 -m unittest discover -s mapping/eval -v
+```
+
+The JSON report gives per-capture and micro-averaged precision, recall, F1 and
+verb accuracy, plus false positives, misses, verb errors and uncertain labels
+per capture. A predicted business action is a request the mapper marked both
+critical (after dependency closure) and `business_read` or `business_write`.
+Missing (filtered) requests count as negative predictions. Auth, navigation
+and dependency-only steps are not gold business actions; this is not a test of
+workflow replayability, catalog grouping, or action IDs. Verb accuracy is over
+matched actions only (`null` if there are no matches). Uncertain requests are
+excluded from all metrics.
+
+Rules baseline (635 requests, 4 uncertain):
+
+| Capture | TP / FP / FN | Precision | Recall | F1 | Verb accuracy |
+|---|---:|---:|---:|---:|---:|
+| Operator workday | 18 / 12 / 0 | 0.600 | 1.000 | 0.750 | 0.611 |
+| Admissions workday | 15 / 18 / 0 | 0.455 | 1.000 | 0.625 | 0.733 |
+| PHP portal | 4 / 0 / 1 | 1.000 | 0.800 | 0.889 | 1.000 |
+| CMF public crawl | 4 / 0 / 2 | 1.000 | 0.667 | 0.800 | 1.000 |
+| Aggregate | 41 / 30 / 3 | 0.577 | 0.932 | 0.713 | 0.732 |
+
+OpenAI Decisions API baseline (`gpt-6-luna`, same captures):
+
+| Capture | TP / FP / FN | Precision | Recall | F1 | Verb accuracy |
+|---|---:|---:|---:|---:|---:|
+| Operator workday | 16 / 2 / 2 | 0.889 | 0.889 | 0.889 | 0.938 |
+| Admissions workday | 15 / 0 / 0 | 1.000 | 1.000 | 1.000 | 1.000 |
+| PHP portal | 0 / 0 / 5 | 0.000 | 0.000 | 0.000 | — |
+| CMF public crawl | 2 / 1 / 4 | 0.667 | 0.333 | 0.444 | 1.000 |
+| Aggregate | 33 / 3 / 11 | 0.917 | 0.750 | 0.825 | 0.970 |
+
+The synthetic labels use the existing workdays' action annotations, checked
+against the captured requests/responses, with business verbs added. For the PHP
+capture, customer list/search/detail are reads, the order form was never
+submitted, and the background balance lookups are uncertain. All other
+requests in a reviewed capture are negatives.
+
+The CMF fixture is a privacy-minimized projection of the public crawl: it
+keeps all 385 requests in order and retains representative titles, headings,
+table headers and pseudonymized directory links instead of raw response bodies.
+Cookies, raw analytics parameters and personal information are not included.
+The directory list/detail, sanctions list and resolutions list are reads; the
+homepage news fragment is not a user action. The publications page is uncertain
+because it mixes navigation and a recent-content list. Neither write forms
+logged but not submitted nor search/filter requests absent from the HAR are
+labels. These scores measure the requests that were captured, not crawl coverage.
+
+Gold keys use HTTP method, normalized URL path, a signature of the host and
+canonical query/body, and an occurrence number for repeated signatures. The
+request-set digest guards against scoring a changed capture without review.
+Precomputed decisions must come from the exact same single HAR in its original
+entry order, since the mapper only writes entry indices. When running the mapper,
+the scorer stages the HAR and any related action log/forms in a temporary
+directory and uses a temporary registry. For API deciders, check the report's
+`decision_sources` counts: polling and full-request API fallbacks can be tagged
+`baseline`; per-question fallbacks are not broken out.
+
+To add a capture, use `request_ids(entries)` and `digest(sorted(ids))` from
+`mapping.eval.score` on the HAR's `log.entries`. Use those IDs as keys in
+`actions` (business verb and action name) or `uncertain` (reason), and the
+digest as `request_set_sha256`. The `har` and optional `task_file` paths are
+relative to the repo root (or absolute for local captures). Use `--gold` to
+score a local label file.
 
 ## Files
 - `dadi`: CLI `./dadi map <url>` (explore + map).
 - `explore.js`: safe automatic explorer.
 - `capture.js`: Playwright; records the HAR + the click/submit/intent log while a person (or a flow script) works.
 - `instrument.js`: script injected in each page to log clicks, submits and intents.
-- `scrub.js`: removes the login credentials from the HAR and the action logs.
+- `scrub.js`: removes cookies, credential headers and the login credentials from the HAR and the action logs.
 - `mapper.py`: the pipeline (standard library only).
-- `universal.py`: universal rules shared by the mapper and dadi-run (noise and ids ported from har2sdk, MIT, see NOTICE; `action_id`).
+- `deciders.py`: the OpenAI and Jev Decisions API backends (same questions); `envfile.py` loads `.env`.
+- `registry.py` + `action_registry.json`: stable `act_N` ids and revisions across runs.
+- `handoff.py`: `handoff.json` for the builder (meaning, requests, bindings, connection, outcome evidence).
+- `universal.py`: universal rules shared by the mapper and dadi-run (noise and ids ported from har2sdk, MIT, see NOTICE; anti-bot, beacons, language switches; `request_signature`).
 - `to_definition.py`: mapping.json -> integration definition v2 + replay.json.
 - `dadi-run`, `dadi_run.py`, `browser_replay.js`: the runner and its fallback browser.
 - `validator/`: the team's validator (definition.mjs, validation.mjs) with a stub of `workers/validation.mjs` per docs/03.

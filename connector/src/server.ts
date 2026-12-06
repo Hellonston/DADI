@@ -53,7 +53,7 @@ function mcpServer(user: User) {
       const data = sites().map((s) => ({
         site: s.site, origin: s.origin, decided_by: s.decidedBy, requires_login: !!s.login,
         credentials: getSiteCreds(user.id, new URL(s.origin).host) ? "saved" : s.login ? "missing (save them with POST /api/credentials)" : "not needed",
-        actions: s.tools.map((t) => ({ tool: t.name, action_id: t.actionId, effect: t.effect, verb: t.verb, usage_pct: t.usoPct, params: t.params.map((p) => p.name) })),
+        actions: s.tools.map((t) => ({ tool: t.name, action_id: t.actionId, revision: t.revision, effect: t.effect, verb: t.verb, usage_pct: t.usoPct, params: t.params.map((p) => p.name) })),
       }));
       return { content: [{ type: "text", text: JSON.stringify(data, null, 1) }], structuredContent: { sites: data } };
     }
@@ -145,7 +145,7 @@ app.get("/api/me", auth, (req, res) => { const u = (req as any).user as User; re
 app.get("/api/info", (_req, res) => res.json({
   mcp_url: PUBLIC_URL + "/mcp",
   sites: sites().map((s) => ({ site: s.site, origin: s.origin, requires_login: !!s.login, decided_by: s.decidedBy })),
-  tools: allTools().map(({ s, t }) => ({ name: t.name, title: t.title, action_id: t.actionId, effect: t.effect, verb: t.verb, usage_pct: t.usoPct, site: s.site, description: t.description })),
+  tools: allTools().map(({ s, t }) => ({ name: t.name, title: t.title, action_id: t.actionId, revision: t.revision, effect: t.effect, verb: t.verb, usage_pct: t.usoPct, site: s.site, description: t.description })),
 }));
 app.get("/health", (_req, res) => res.json({ ok: true, tools: allTools().length }));
 

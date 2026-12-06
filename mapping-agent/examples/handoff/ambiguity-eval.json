@@ -1,0 +1,174 @@
+{
+  "heldOutCases": 12,
+  "reports": [
+    {
+      "detector": "rules",
+      "cases": 12,
+      "accuracy": 1,
+      "missedAmbiguities": [],
+      "unnecessaryQuestions": [],
+      "rows": [
+        {
+          "id": "draft-vs-submit-weak",
+          "label": true,
+          "predicted": true,
+          "probability": null
+        },
+        {
+          "id": "draft-vs-submit-receipt",
+          "label": false,
+          "predicted": false,
+          "probability": null
+        },
+        {
+          "id": "approve-vs-reject-message",
+          "label": true,
+          "predicted": true,
+          "probability": null
+        },
+        {
+          "id": "approve-vs-reject-readback",
+          "label": false,
+          "predicted": false,
+          "probability": null
+        },
+        {
+          "id": "search-vs-export",
+          "label": false,
+          "predicted": false,
+          "probability": null
+        },
+        {
+          "id": "detail-vs-list",
+          "label": true,
+          "predicted": true,
+          "probability": null
+        },
+        {
+          "id": "detail-unique-field",
+          "label": false,
+          "predicted": false,
+          "probability": null
+        },
+        {
+          "id": "create-vs-duplicate",
+          "label": true,
+          "predicted": true,
+          "probability": null
+        },
+        {
+          "id": "create-vs-cancel",
+          "label": false,
+          "predicted": false,
+          "probability": null
+        },
+        {
+          "id": "close-ack-only",
+          "label": true,
+          "predicted": true,
+          "probability": null
+        },
+        {
+          "id": "delete-vs-archive-list",
+          "label": true,
+          "predicted": true,
+          "probability": null
+        },
+        {
+          "id": "delete-vs-archive-audit",
+          "label": false,
+          "predicted": false,
+          "probability": null
+        }
+      ]
+    },
+    {
+      "detector": "stub-confident-model",
+      "cases": 12,
+      "accuracy": 0.5,
+      "missedAmbiguities": [
+        "draft-vs-submit-weak",
+        "approve-vs-reject-message",
+        "detail-vs-list",
+        "create-vs-duplicate",
+        "close-ack-only",
+        "delete-vs-archive-list"
+      ],
+      "unnecessaryQuestions": [],
+      "rows": [
+        {
+          "id": "draft-vs-submit-weak",
+          "label": true,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "draft-vs-submit-receipt",
+          "label": false,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "approve-vs-reject-message",
+          "label": true,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "approve-vs-reject-readback",
+          "label": false,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "search-vs-export",
+          "label": false,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "detail-vs-list",
+          "label": true,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "detail-unique-field",
+          "label": false,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "create-vs-duplicate",
+          "label": true,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "create-vs-cancel",
+          "label": false,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "close-ack-only",
+          "label": true,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "delete-vs-archive-list",
+          "label": true,
+          "predicted": false,
+          "probability": 0.02
+        },
+        {
+          "id": "delete-vs-archive-audit",
+          "label": false,
+          "predicted": false,
+          "probability": 0.02
+        }
+      ]
+    }
+  ]
+}

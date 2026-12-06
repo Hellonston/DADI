@@ -1,0 +1,1014 @@
+{
+ "format": "dadi.action_registry/1",
+ "next_id": 50,
+ "actions": {
+  "act_1": {
+   "action_id": "act_1",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Inicio.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_inicio"
+   ],
+   "revision": 1,
+   "fingerprint": "2c1ae202ecf67218",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "2c1ae202ecf67218",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_2": {
+   "action_id": "act_2",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Handlers/Avisos.ashx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_handlers_avisos"
+   ],
+   "revision": 1,
+   "fingerprint": "a9ee42ace0cf6518",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "a9ee42ace0cf6518",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_3": {
+   "action_id": "act_3",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/Inicio.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_sgt_inicio_tmrmensajes"
+   ],
+   "revision": 1,
+   "fingerprint": "7d2ecfaf137e0f27",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "7d2ecfaf137e0f27",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_4": {
+   "action_id": "act_4",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/OT/BuscarOT.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_ot_buscarot"
+   ],
+   "revision": 1,
+   "fingerprint": "400a74c1bfed0035",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "400a74c1bfed0035",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_5": {
+   "action_id": "act_5",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/OT/BuscarOT.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_sgt_ot_buscarot_buscar"
+   ],
+   "revision": 1,
+   "fingerprint": "7c50b49a9a9aa137",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "7c50b49a9a9aa137",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_6": {
+   "action_id": "act_6",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/OT/DetalleOT.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_ot_detalleot"
+   ],
+   "revision": 1,
+   "fingerprint": "f931bea74234e079",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "f931bea74234e079",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_7": {
+   "action_id": "act_7",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Guias/NuevaGuia.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_guias_nuevaguia"
+   ],
+   "revision": 1,
+   "fingerprint": "44cc2c53371cd7e8",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "44cc2c53371cd7e8",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_8": {
+   "action_id": "act_8",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/Servicios/Clientes.asmx/BuscarPorRut",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_sgt_servicios_clientes_buscarporrut"
+   ],
+   "revision": 1,
+   "fingerprint": "ea507c3f73d0c564",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "ea507c3f73d0c564",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_9": {
+   "action_id": "act_9",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/Guias/NuevaGuia.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_sgt_guias_nuevaguia_agregaritem"
+   ],
+   "revision": 1,
+   "fingerprint": "96d8905432c5a205",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "96d8905432c5a205",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_10": {
+   "action_id": "act_10",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Handlers/Tarifas.ashx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_handlers_tarifas"
+   ],
+   "revision": 1,
+   "fingerprint": "5057276c05c923ff",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "5057276c05c923ff",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_11": {
+   "action_id": "act_11",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "update",
+   "name": "edit guide item",
+   "names": [
+    "edit guide item"
+   ],
+   "signatures": [
+    "transportes_ejemplo__update_sgt_guias_nuevaguia_gvitems"
+   ],
+   "revision": 1,
+   "fingerprint": "744f7326239628b9",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "744f7326239628b9",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_12": {
+   "action_id": "act_12",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "delete",
+   "name": "delete guide item",
+   "names": [
+    "delete guide item"
+   ],
+   "signatures": [
+    "transportes_ejemplo__delete_sgt_guias_nuevaguia_gvitems"
+   ],
+   "revision": 1,
+   "fingerprint": "6b3acfd2ca3f79de",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "6b3acfd2ca3f79de",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_13": {
+   "action_id": "act_13",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Guias/DetalleGuia.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_guias_detalleguia"
+   ],
+   "revision": 1,
+   "fingerprint": "af88ba5ffa0468ec",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "af88ba5ffa0468ec",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_14": {
+   "action_id": "act_14",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Reportes/GuiaPDF.ashx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_reportes_guiapdf"
+   ],
+   "revision": 1,
+   "fingerprint": "6267ee21f3628442",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "6267ee21f3628442",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_15": {
+   "action_id": "act_15",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/Guias/DetalleGuia.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_sgt_guias_detalleguia_tmrmensajes"
+   ],
+   "revision": 1,
+   "fingerprint": "ec7f444763a0f8dc",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "ec7f444763a0f8dc",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_16": {
+   "action_id": "act_16",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Guias/BuscarGuia.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_guias_buscarguia"
+   ],
+   "revision": 1,
+   "fingerprint": "cca1d907b261845d",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "cca1d907b261845d",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_17": {
+   "action_id": "act_17",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/Guias/BuscarGuia.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_sgt_guias_buscarguia_buscar"
+   ],
+   "revision": 1,
+   "fingerprint": "6cf274867443efa2",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "6cf274867443efa2",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_18": {
+   "action_id": "act_18",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "read",
+   "name": "read /SGT/Reportes/ReporteGuias.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__read_sgt_reportes_reporteguias"
+   ],
+   "revision": 1,
+   "fingerprint": "43c8cf5fc9836844",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "43c8cf5fc9836844",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_19": {
+   "action_id": "act_19",
+   "site": "intranet.transportes-ejemplo.cl",
+   "verb": "create",
+   "name": "create /SGT/Reportes/ReporteGuias.aspx",
+   "names": [],
+   "signatures": [
+    "transportes_ejemplo__create_reporteguias_tmrmensajes_2a2f"
+   ],
+   "revision": 1,
+   "fingerprint": "d4ea24d3583caa0d",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "d4ea24d3583caa0d",
+     "mapped_at": "2026-12-06",
+     "run": "dataset"
+    }
+   ]
+  },
+  "act_20": {
+   "action_id": "act_20",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/rest/menu",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_menu"
+   ],
+   "revision": 1,
+   "fingerprint": "4fa328647448055c",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "4fa328647448055c",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_21": {
+   "action_id": "act_21",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/pacientes/buscar.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_pacientes_buscar_buscar"
+   ],
+   "revision": 1,
+   "fingerprint": "d970dc3377dd451f",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "d970dc3377dd451f",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_22": {
+   "action_id": "act_22",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/pacientes/ficha.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_pacientes_ficha"
+   ],
+   "revision": 1,
+   "fingerprint": "00ec8e1c27858e33",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "00ec8e1c27858e33",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_23": {
+   "action_id": "act_23",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "create",
+   "name": "create /agenda/pacientes/ficha.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__create_agenda_pacientes_ficha_pollavisos"
+   ],
+   "revision": 1,
+   "fingerprint": "85c18814cacd0ae3",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "85c18814cacd0ae3",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_24": {
+   "action_id": "act_24",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /previsional/api/v1/beneficiarios/{id}",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_previsional_beneficiarios"
+   ],
+   "revision": 1,
+   "fingerprint": "3eb0d155d45e0cf4",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "3eb0d155d45e0cf4",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_25": {
+   "action_id": "act_25",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/agenda/reservar.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_agenda_reservar"
+   ],
+   "revision": 1,
+   "fingerprint": "1a85fdcb7597b81e",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "1a85fdcb7597b81e",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_26": {
+   "action_id": "act_26",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "create",
+   "name": "create /agenda/agenda/reservar.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__create_agenda_agenda_reservar_pollavisos"
+   ],
+   "revision": 1,
+   "fingerprint": "95a48f2551454d3d",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "95a48f2551454d3d",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_27": {
+   "action_id": "act_27",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/agenda/reservas.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_agenda_reservas"
+   ],
+   "revision": 1,
+   "fingerprint": "67d2eda92844c38c",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "67d2eda92844c38c",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_28": {
+   "action_id": "act_28",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "create",
+   "name": "create /agenda/agenda/reservas.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__create_agenda_agenda_reservas_pollavisos"
+   ],
+   "revision": 1,
+   "fingerprint": "75f75f9e8e4de00a",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "75f75f9e8e4de00a",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_29": {
+   "action_id": "act_29",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /caja/boleta.php",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_caja_boleta"
+   ],
+   "revision": 1,
+   "fingerprint": "1cbbd5b75930f4e1",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "1cbbd5b75930f4e1",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_30": {
+   "action_id": "act_30",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "create",
+   "name": "create /caja/boleta.php",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__create_caja_boleta_guardar"
+   ],
+   "revision": 1,
+   "fingerprint": "c08d5ff19693f81a",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "c08d5ff19693f81a",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_31": {
+   "action_id": "act_31",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /caja/imprimir.php",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_caja_imprimir"
+   ],
+   "revision": 1,
+   "fingerprint": "cd79c7861711a79c",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "cd79c7861711a79c",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_32": {
+   "action_id": "act_32",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/pacientes/nuevo.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_pacientes_nuevo"
+   ],
+   "revision": 1,
+   "fingerprint": "297bf0e7e6893488",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "297bf0e7e6893488",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_33": {
+   "action_id": "act_33",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "create",
+   "name": "create /agenda/pacientes/nuevo.xhtml",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__create_agenda_pacientes_nuevo_pollavisos"
+   ],
+   "revision": 1,
+   "fingerprint": "f156d762a4f99706",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "f156d762a4f99706",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_34": {
+   "action_id": "act_34",
+   "site": "sistemas.centromedico-ejemplo.cl",
+   "verb": "read",
+   "name": "read /agenda/rest/reportes/agenda-dia",
+   "names": [],
+   "signatures": [
+    "centromedico_ejemplo__read_agenda_reportes_agenda_dia"
+   ],
+   "revision": 1,
+   "fingerprint": "7ca358a3375f078f",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "7ca358a3375f078f",
+     "mapped_at": "2026-12-06",
+     "run": "dataset2"
+    }
+   ]
+  },
+  "act_35": {
+   "action_id": "act_35",
+   "site": "127.0.0.1:8771",
+   "verb": "read",
+   "name": "search guide",
+   "names": [
+    "search guide"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__read_sgt_guias_buscarguias_buscar"
+   ],
+   "revision": 1,
+   "fingerprint": "f40b8eb6146ec946",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "f40b8eb6146ec946",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_36": {
+   "action_id": "act_36",
+   "site": "127.0.0.1:8771",
+   "verb": "read",
+   "name": "view guide detail",
+   "names": [
+    "view guide detail"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__read_sgt_guias_detalleguia"
+   ],
+   "revision": 1,
+   "fingerprint": "94cb94d71ea6b0c9",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "94cb94d71ea6b0c9",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_37": {
+   "action_id": "act_37",
+   "site": "127.0.0.1:8771",
+   "verb": "create",
+   "name": "create dispatch guide",
+   "names": [
+    "create dispatch guide"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__create_sgt_guias_nuevaguia_guardar"
+   ],
+   "revision": 1,
+   "fingerprint": "bbf23b3d6a586fac",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "bbf23b3d6a586fac",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_38": {
+   "action_id": "act_38",
+   "site": "127.0.0.1:8771",
+   "verb": "update",
+   "name": "change guide status",
+   "names": [
+    "change guide status"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__update_sgt_guias_detalleguia_cambiarestado"
+   ],
+   "revision": 1,
+   "fingerprint": "5f670b621b885a76",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "5f670b621b885a76",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_39": {
+   "action_id": "act_39",
+   "site": "127.0.0.1:8771",
+   "verb": "read",
+   "name": "print guide",
+   "names": [
+    "print guide"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__read_sgt_reportes_guiapdf"
+   ],
+   "revision": 1,
+   "fingerprint": "6267ee21f3628442",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "6267ee21f3628442",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_40": {
+   "action_id": "act_40",
+   "site": "127.0.0.1:8771",
+   "verb": "delete",
+   "name": "void guide",
+   "names": [
+    "void guide"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__delete_sgt_guias_detalleguia_confirmaranulacion"
+   ],
+   "revision": 1,
+   "fingerprint": "f95ba7af4e1c5a39",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "f95ba7af4e1c5a39",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_41": {
+   "action_id": "act_41",
+   "site": "127.0.0.1:8771",
+   "verb": "read",
+   "name": "export guides report",
+   "names": [
+    "export guides report"
+   ],
+   "signatures": [
+    "127_0_0_1_8771__read_sgt_guias_buscarguias_exportar"
+   ],
+   "revision": 1,
+   "fingerprint": "5ab8798ad592b2cf",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "5ab8798ad592b2cf",
+     "mapped_at": "2026-12-06",
+     "run": "examples/webforms"
+    }
+   ]
+  },
+  "act_42": {
+   "action_id": "act_42",
+   "site": "127.0.0.1:8765",
+   "verb": "read",
+   "name": "navigation to /",
+   "names": [],
+   "signatures": [
+    "127_0_0_1_8765__read_i18n"
+   ],
+   "revision": 1,
+   "fingerprint": "b8a5fe5781d22071",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "b8a5fe5781d22071",
+     "mapped_at": "2026-12-06",
+     "run": "examples/legacy_spa"
+    }
+   ]
+  },
+  "act_43": {
+   "action_id": "act_43",
+   "site": "127.0.0.1:8765",
+   "verb": "read",
+   "name": "search product",
+   "names": [
+    "search product"
+   ],
+   "signatures": [
+    "127_0_0_1_8765__read_products"
+   ],
+   "revision": 1,
+   "fingerprint": "b5d5c4aeb683f779",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "b5d5c4aeb683f779",
+     "mapped_at": "2026-12-06",
+     "run": "examples/legacy_spa"
+    }
+   ]
+  },
+  "act_44": {
+   "action_id": "act_44",
+   "site": "127.0.0.1:8765",
+   "verb": "create",
+   "name": "create order",
+   "names": [
+    "create order"
+   ],
+   "signatures": [
+    "127_0_0_1_8765__create_orders"
+   ],
+   "revision": 1,
+   "fingerprint": "a80d065ed3a87c74",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "a80d065ed3a87c74",
+     "mapped_at": "2026-12-06",
+     "run": "examples/legacy_spa"
+    }
+   ]
+  },
+  "act_45": {
+   "action_id": "act_45",
+   "site": "127.0.0.1:8765",
+   "verb": "delete",
+   "name": "cancel order",
+   "names": [
+    "cancel order"
+   ],
+   "signatures": [
+    "127_0_0_1_8765__delete_orders"
+   ],
+   "revision": 1,
+   "fingerprint": "645cdeef512fdd7f",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "645cdeef512fdd7f",
+     "mapped_at": "2026-12-06",
+     "run": "examples/legacy_spa"
+    }
+   ]
+  },
+  "act_46": {
+   "action_id": "act_46",
+   "site": "127.0.0.1:8770",
+   "verb": "read",
+   "name": "intent: form \"Buscar\" GET /buscar.php",
+   "names": [
+    "form buscar get buscar php"
+   ],
+   "signatures": [
+    "127_0_0_1_8770__read_buscar"
+   ],
+   "revision": 1,
+   "fingerprint": "132e4d15f4b4bd80",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "132e4d15f4b4bd80",
+     "mapped_at": "2026-12-06",
+     "run": "examples/portal_php"
+    }
+   ]
+  },
+  "act_47": {
+   "action_id": "act_47",
+   "site": "127.0.0.1:8770",
+   "verb": "read",
+   "name": "intent: view /cliente.php?id={…}",
+   "names": [
+    "view cliente php id"
+   ],
+   "signatures": [
+    "127_0_0_1_8770__read_saldo"
+   ],
+   "revision": 1,
+   "fingerprint": "14d91d5a9a038788",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "14d91d5a9a038788",
+     "mapped_at": "2026-12-06",
+     "run": "examples/portal_php"
+    }
+   ]
+  },
+  "act_48": {
+   "action_id": "act_48",
+   "site": "127.0.0.1:8770",
+   "verb": "write",
+   "name": "Guardar cambios (Cliente ACME LTDA)",
+   "names": [],
+   "signatures": [
+    "127_0_0_1_8770__write_guardar_cliente"
+   ],
+   "revision": 1,
+   "fingerprint": "fdf988cd740f94cd",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "fdf988cd740f94cd",
+     "mapped_at": "2026-12-06",
+     "run": "examples/portal_php"
+    }
+   ]
+  },
+  "act_49": {
+   "action_id": "act_49",
+   "site": "127.0.0.1:8770",
+   "verb": "write",
+   "name": "Crear pedido (Nuevo pedido)",
+   "names": [],
+   "signatures": [
+    "127_0_0_1_8770__write_guardar_pedido"
+   ],
+   "revision": 1,
+   "fingerprint": "a37f176d1a69b5ee",
+   "history": [
+    {
+     "revision": 1,
+     "fingerprint": "a37f176d1a69b5ee",
+     "mapped_at": "2026-12-06",
+     "run": "examples/portal_php"
+    }
+   ]
+  }
+ }
+}

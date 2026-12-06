@@ -46,11 +46,11 @@
  },
  {
   "index": 13,
-  "critical": false,
-  "role": "form_page",
+  "critical": true,
+  "role": "business_read",
   "verb": "read",
   "business_action": null,
-  "p_critical": 0.3,
+  "p_critical": 0.7,
   "decided_by": "baseline"
  },
  {
@@ -64,11 +64,11 @@
  },
  {
   "index": 19,
-  "critical": true,
-  "role": "business_read",
+  "critical": false,
+  "role": "form_page",
   "verb": "read",
   "business_action": null,
-  "p_critical": 0.7,
+  "p_critical": 0.3,
   "decided_by": "baseline"
  },
  {
@@ -82,11 +82,11 @@
  },
  {
   "index": 25,
-  "critical": false,
-  "role": "form_page",
+  "critical": true,
+  "role": "business_read",
   "verb": "read",
   "business_action": null,
-  "p_critical": 0.3,
+  "p_critical": 0.7,
   "decided_by": "baseline"
  },
  {
@@ -99,7 +99,7 @@
   "decided_by": "baseline"
  },
  {
-  "index": 31,
+  "index": 29,
   "critical": true,
   "role": "business_read",
   "verb": "read",
@@ -117,7 +117,7 @@
   "decided_by": "baseline"
  },
  {
-  "index": 35,
+  "index": 33,
   "critical": true,
   "role": "business_read",
   "verb": "read",
@@ -135,12 +135,12 @@
   "decided_by": "baseline"
  },
  {
-  "index": 39,
-  "critical": true,
-  "role": "business_read",
+  "index": 37,
+  "critical": false,
+  "role": "form_page",
   "verb": "read",
   "business_action": null,
-  "p_critical": 0.7,
+  "p_critical": 0.3,
   "decided_by": "baseline"
  }
 ]

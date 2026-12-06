@@ -10,7 +10,8 @@
     },
     "critical": 5,
     "passes": 1,
-    "jev_cost": 0
+    "decider_cost_usd": 0,
+    "decider_fallbacks": 0
   },
   "login": {
     "har_index": 7,
@@ -38,9 +39,14 @@
       "content-type": "application/json"
     }
   },
+  "session": {
+    "cookies": [],
+    "anti_bot": []
+  },
   "actions": {
     "navigation to /": {
-      "action_id": "127_0_0_1_8765__read_i18n",
+      "signature": "127_0_0_1_8765__read_i18n",
+      "named_by": "ui",
       "usage_pct": 25.0,
       "count": 1,
       "passes": 1,
@@ -71,9 +77,12 @@
           "ui_trigger": "navigation to /",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "application/json",
             "bytes": 17,
-            "title": null
+            "json_keys": [
+              "hello"
+            ]
           },
           "fields": {
             "query.lang": {
@@ -89,10 +98,14 @@
           },
           "depends_on": []
         }
-      ]
+      ],
+      "action_id": "act_42",
+      "revision": 1,
+      "registry_change": "new"
     },
     "search product": {
-      "action_id": "127_0_0_1_8765__read_products",
+      "signature": "127_0_0_1_8765__read_products",
+      "named_by": "business_action",
       "usage_pct": 25.0,
       "count": 1,
       "passes": 1,
@@ -124,9 +137,12 @@
           "ui_trigger": "intent: search product",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "application/json",
             "bytes": 66,
-            "title": null
+            "json_keys": [
+              "items"
+            ]
           },
           "fields": {
             "query.q": {
@@ -157,10 +173,14 @@
             }
           ]
         }
-      ]
+      ],
+      "action_id": "act_43",
+      "revision": 1,
+      "registry_change": "new"
     },
     "create order": {
-      "action_id": "127_0_0_1_8765__create_orders",
+      "signature": "127_0_0_1_8765__create_orders",
+      "named_by": "business_action",
       "usage_pct": 25.0,
       "count": 1,
       "passes": 1,
@@ -194,9 +214,13 @@
           "ui_trigger": "intent: create order",
           "status": 201,
           "response": {
+            "status": 201,
             "mime": "application/json",
             "bytes": 73,
-            "title": null
+            "json_keys": [
+              "order_id",
+              "status"
+            ]
           },
           "fields": {
             "body.sku": {
@@ -258,10 +282,14 @@
             }
           ]
         }
-      ]
+      ],
+      "action_id": "act_44",
+      "revision": 1,
+      "registry_change": "new"
     },
     "cancel order": {
-      "action_id": "127_0_0_1_8765__delete_orders",
+      "signature": "127_0_0_1_8765__delete_orders",
+      "named_by": "business_action",
       "usage_pct": 25.0,
       "count": 1,
       "passes": 1,
@@ -292,9 +320,12 @@
           "ui_trigger": "intent: cancel order",
           "status": 200,
           "response": {
+            "status": 200,
             "mime": "application/json",
             "bytes": 12,
-            "title": null
+            "json_keys": [
+              "ok"
+            ]
           },
           "fields": {
             "path.3": {
@@ -343,10 +374,14 @@
             }
           ]
         }
-      ]
+      ],
+      "action_id": "act_45",
+      "revision": 1,
+      "registry_change": "new"
     },
     "log in": {
-      "action_id": "127_0_0_1_8765__auth_auth_login",
+      "signature": "127_0_0_1_8765__auth_auth_login",
+      "named_by": "rule",
       "usage_pct": 0,
       "count": 1,
       "passes": 1,
@@ -392,7 +427,10 @@
           },
           "depends_on": []
         }
-      ]
+      ],
+      "action_id": null,
+      "revision": null
     }
-  }
+  },
+  "registry": "action_registry.json"
 }

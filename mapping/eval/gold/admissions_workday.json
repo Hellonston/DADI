@@ -1,0 +1,67 @@
+{
+  "har": "mapping/dataset2/admissions_workday.har",
+  "task_file": "mapping/dataset2/task_admissions.md",
+  "request_set_sha256": "c7cb54f3b81509e048186216bdd2a8a8d56701602104e24082bf350fdbf4695a",
+  "actions": {
+    "POST /agenda/pacientes/buscar.xhtml @3098c25199fe22ec #1": {
+      "verb": "read",
+      "action": "search patient"
+    },
+    "GET /agenda/pacientes/ficha.xhtml @5f7c9c95cf8da6aa #1": {
+      "verb": "read",
+      "action": "view patient record"
+    },
+    "POST /agenda/pacientes/ficha.xhtml @b7a37a09fc92e5cb #1": {
+      "verb": "update",
+      "action": "update patient data"
+    },
+    "GET /previsional/api/v1/beneficiarios/158234417 @5de467b807ca9ebe #1": {
+      "verb": "read",
+      "action": "validate health insurance"
+    },
+    "POST /agenda/agenda/reservar.xhtml @40a3624ffc11655e #1": {
+      "verb": "read",
+      "action": "search available slots"
+    },
+    "POST /agenda/agenda/reservar.xhtml @e8f57004fd1067f2 #1": {
+      "verb": "create",
+      "action": "book appointment"
+    },
+    "GET /agenda/agenda/reservas.xhtml @182fd5520fc46269 #1": {
+      "verb": "read",
+      "action": "view patient bookings"
+    },
+    "POST /agenda/agenda/reservas.xhtml @9f0387c3a37440c8 #1": {
+      "verb": "update",
+      "action": "reschedule appointment"
+    },
+    "POST /agenda/agenda/reservas.xhtml @91b5183a4b5f622e #1": {
+      "verb": "delete",
+      "action": "cancel appointment"
+    },
+    "POST /caja/boleta.php @3b89dcf6a9c36e14 #1": {
+      "verb": "create",
+      "action": "issue receipt"
+    },
+    "GET /caja/boleta.php @3b70c8450a068d6e #1": {
+      "verb": "read",
+      "action": "issue receipt"
+    },
+    "GET /caja/imprimir.php @1206def8922302ed #1": {
+      "verb": "read",
+      "action": "print receipt"
+    },
+    "GET /previsional/api/v1/beneficiarios/212334558 @5de467b807ca9ebe #1": {
+      "verb": "read",
+      "action": "validate health insurance"
+    },
+    "POST /agenda/pacientes/nuevo.xhtml @b89ad9b59cb8a34a #1": {
+      "verb": "create",
+      "action": "register new patient"
+    },
+    "GET /agenda/rest/reportes/agenda-dia @0456b31c15ec24b4 #1": {
+      "verb": "read",
+      "action": "export day schedule"
+    }
+  }
+}
