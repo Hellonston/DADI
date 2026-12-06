@@ -1,0 +1,113 @@
+name: Harness
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+packages:
+  HarnessLink:
+    path: Packages/HarnessLink
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "8"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: Harness
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    INFOPLIST_KEY_NSCameraUsageDescription: Harness uses the camera to scan the pairing code shown on your computer.
+    HARNESS_PUSH: "0"
+    HARNESS_PUSH_ENVIRONMENT: development
+    "HARNESS_PUSH_ENVIRONMENT[config=Release]": production
+    HARNESS_BUNDLE_ID: com.harness.app
+    HARNESS_TEAM_ID: ""
+    DEVELOPMENT_TEAM: "$(HARNESS_TEAM_ID)"
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGNING_ALLOWED: YES
+    "CODE_SIGN_IDENTITY[sdk=iphoneos*]": Apple Development
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+targets:
+  Harness:
+    type: application
+    platform: iOS
+    info:
+      path: Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        HARNESS_PUSH: "$(HARNESS_PUSH)"
+        CFBundleURLTypes:
+          - CFBundleURLSchemes:
+              - harness
+    sources:
+      - App
+      - Core
+      - DesignSystem
+      - Features
+      - path: ../desktop/src-tauri/src/connectors/catalog_seed_v1.json
+        buildPhase: resources
+    dependencies:
+      - package: HarnessLink
+        product: HarnessLink
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: "$(HARNESS_BUNDLE_ID)"
+        PRODUCT_NAME: Harness
+        SWIFT_EMIT_LOC_STRINGS: YES
+        CODE_SIGN_ENTITLEMENTS: "Harness$(HARNESS_PUSH).entitlements"
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": Apple Development
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    scheme:
+      testTargets:
+        - HarnessTests
+        - HarnessUITests
+      environmentVariables:
+        HARNESS_TESTING: "$(HARNESS_TESTING)"
+        HARNESS_FORCE_DEMO: "$(HARNESS_TESTING)"
+        HARNESS_TEST_RELAY_URL: "$(HARNESS_TEST_RELAY_URL)"
+        HARNESS_TEST_HOST_URL: "$(HARNESS_TEST_HOST_URL)"
+        HARNESS_TEST_CONTROL_URL: "$(HARNESS_TEST_CONTROL_URL)"
+        HARNESS_TEST_APNS_TOKEN: "$(HARNESS_TEST_APNS_TOKEN)"
+        HARNESS_LIVE_SNAPSHOT_FIXTURE: "$(HARNESS_LIVE_SNAPSHOT_FIXTURE)"
+        HARNESS_HOME: "$(HARNESS_HOME)"
+        HARNESS_TEST_CLONE_URL: "$(HARNESS_TEST_CLONE_URL)"
+        HARNESS_TEST_FOLDER_PATH: "$(HARNESS_TEST_FOLDER_PATH)"
+        HARNESS_TEST_ATTACHMENT_PATH: "$(HARNESS_TEST_ATTACHMENT_PATH)"
+        HARNESS_TEST_FAKE_APP_PROJECT_ROW: "$(HARNESS_TEST_FAKE_APP_PROJECT_ROW)"
+        HARNESS_TEST_CLAUDE_APP_PROJECT_ROW: "$(HARNESS_TEST_CLAUDE_APP_PROJECT_ROW)"
+        HARNESS_TEST_COMPARE_JOB_ID: "$(HARNESS_TEST_COMPARE_JOB_ID)"
+        HARNESS_TEST_COMPARE_TAKE_ID: "$(HARNESS_TEST_COMPARE_TAKE_ID)"
+  HarnessTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    resources:
+      - Tests/Fixtures/default-host-snapshot.json
+      - Tests/Fixtures/workspace.json
+    dependencies:
+      - target: Harness
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(HARNESS_BUNDLE_ID).tests"
+        GENERATE_INFOPLIST_FILE: YES
+  HarnessUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+      - path: Tests/Fixtures/workspace.json
+        buildPhase: resources
+      - path: Tests/Fixtures/generation-submission.json
+        buildPhase: resources
+    dependencies:
+      - target: Harness
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(HARNESS_BUNDLE_ID).uitests"
+        GENERATE_INFOPLIST_FILE: YES

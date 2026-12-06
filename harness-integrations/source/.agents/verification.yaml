@@ -1,0 +1,959 @@
+version: 1
+status: ready
+updated:
+  date: 2026-11-08
+  decision_owner: user
+  basis_head_sha: 9f4fc5d8cb341aa145e5ab0c352e6af18e6f39cd
+repository:
+  default_branch: main
+  risk_tier: high
+  scope: Approved durable workers, scoped capabilities, real browser, scheduled execution,
+    Creator, and platform UI through main and the Mac package.
+  components:
+    - id: desktop-frontend
+      path: desktop
+      surface: desktop-webview
+      release_bearing: true
+    - id: desktop-native
+      path: desktop/src-tauri
+      surface: desktop-cli
+      release_bearing: true
+    - id: host
+      path: host
+      surface: cli
+      release_bearing: true
+    - id: loop
+      path: loop
+      surface: library
+      release_bearing: true
+    - id: protocol
+      path: protocol
+      surface: library
+      release_bearing: true
+    - id: relay
+      path: relay
+      surface: library
+      release_bearing: true
+    - id: roles
+      path: roles
+      surface: library
+      release_bearing: true
+  supported_targets:
+    - macOS-arm64
+    - WebKit-light
+    - WebKit-dark
+    - narrow-layout
+    - existing-Linux-CI
+trust:
+  executable_contract_source: merge-base
+  contract_changes_require_approval: true
+  never_execute_unreviewed_pr_commands: true
+  approval: User approved /tmp/harness-platform-plan/plan.html and requested real browser,
+    workers, automations, skills, and integration outcomes with Terra implementers and Sol
+    reviewers. The existing blocking checks remain required.
+  devices_extension_approval: The user approved the Devices and Loading plan with "I LOVE IT Implement."
+    The decision covers Mac and iPhone devices, server metadata, cached resources, and final packages.
+    The plan is recorded in /tmp/harness-current-device-plan.json. Existing blocking checks remain required.
+  integrations_extension_approval: User approved /tmp/harness-integrations-20261108/plan-v4.html and requested machine context, integration instructions, and tool discovery on every agent start. Approval covers main, Mac and iOS packages, the dedicated Harness VPS update, bounded Exa verification, and later user-driven GitHub acceptance. Existing blocking gates remain required.
+  vps_extension_approval: User approved /tmp/harness-vps-plan-20261108-bnoo5K/plan-v2.html
+    with permanent hosts, saved pairing, upload queues, and connection recovery. The endpoint
+    permits an isolated VPS trial. Production cutover and live credentials remain gated.
+environments:
+  local:
+    setup:
+      - npm ci --prefix desktop
+    services: []
+    safe_secret_names: []
+    fixtures:
+      - desktop/src/test-support/ipcMocks.ts
+      - desktop/src/features/personal-inbox/fixtures.ts
+    cleanup: Tests use temporary SQLite databases, fake providers, and headless WebKit. Tests do
+      not connect accounts, start real provider jobs, launch the native GUI, or change the
+      installed app.
+    variables:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+gates:
+  pull_request:
+    - id: swift-link-recovery
+      component: protocol
+      kind: unit
+      description: Verify cryptography, silent handshake closure, silent socket closure, and retry classification.
+      command: swift test --package-path ios/Packages/HarnessLink
+      trigger: [change, pr, merge]
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 10
+      environment: local
+      always: true
+      requires: [swift-toolchain]
+      evidence: [exit-code, test-report, tested-revision]
+    - id: ios-host-uploads
+      component: host
+      kind: integration
+      description: Test saved hosts, Keychain isolation, resumable uploads, and large background upload retry on iOS.
+      command: xcodebuild -project ios/Harness.xcodeproj -scheme Harness -destination
+        "$HARNESS_IOS_DESTINATION" -only-testing:HarnessTests CODE_SIGNING_ALLOWED=YES
+        CODE_SIGN_IDENTITY=- test
+      trigger: [change, pr, merge]
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 15
+      environment: local
+      always: true
+      requires: [xcode, approved-isolated-ios-simulator]
+      evidence: [exit-code, xcresult, device-identity, tested-revision]
+    - id: desktop-web
+      component: desktop-frontend
+      kind: unit
+      description: Existing unit tests and TypeScript checks.
+      command: npm run check:web --prefix desktop
+      trigger:
+        - change
+        - pr
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 15
+      environment: local
+      always: true
+      requires:
+        - desktop-dependencies
+        - ffmpeg
+      evidence:
+        - exit-code
+        - test-report
+    - id: desktop-build
+      component: desktop-frontend
+      kind: build
+      description: Production frontend build that rejects browser test IPC fixtures.
+      command: npm run build --prefix desktop
+      trigger:
+        - change
+        - pr
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 10
+      environment: local
+      always: true
+      requires:
+        - desktop-dependencies
+      evidence:
+        - exit-code
+        - build-log
+    - id: desktop-ui
+      component: desktop-frontend
+      kind: e2e
+      description: Headless WebKit checks with mocked Tauri IPC.
+      command: npm run test:ui --prefix desktop -- --workers=1 tests/ui/personal-inbox.spec.ts
+        tests/ui/shell.spec.ts tests/ui/shell-polish.spec.ts tests/ui/footer-usage.spec.ts
+        tests/ui/generate-screen.spec.ts tests/ui/generate-params.spec.ts
+        tests/ui/composer-attach.spec.ts tests/ui/empty-projects.spec.ts
+        tests/ui/automation-editor.spec.ts tests/ui/integration-fix.spec.ts
+        tests/ui/creator.spec.ts tests/ui/worker-inbox.spec.ts
+        tests/ui/worker-catalog-refresh.spec.ts tests/ui/worker-recovery.spec.ts
+        tests/ui/worker-skills.spec.ts
+        tests/ui/worker-regressions.spec.ts tests/ui/worker-profile-sol-regression.spec.ts
+        tests/ui/inbox-states.spec.ts tests/ui/automation-states.spec.ts tests/ui/integration-status.spec.ts
+        tests/ui/devices-settings.spec.ts tests/ui/scoped-worker-actions.spec.ts
+      trigger:
+        - change
+        - pr
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - desktop-dependencies
+        - playwright-webkit
+      evidence:
+        - exit-code
+        - test-report
+        - screenshot-on-failure
+        - trace-on-failure
+    - id: desktop-production-startup
+      component: desktop-frontend
+      kind: e2e
+      description: Production startup preserves native read-only Tauri internals and opens Inbox.
+      command: npm run test:production --prefix desktop
+      trigger:
+        - change
+        - pr
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 10
+      environment: local
+      always: true
+      requires:
+        - desktop-dependencies
+        - playwright-webkit
+      evidence:
+        - exit-code
+        - test-report
+        - screenshot-on-failure
+    - id: source-provenance
+      component: desktop-frontend
+      kind: contract
+      description: Verify donor licenses and exact source records.
+      command: node scripts/verify-sources.mjs
+      trigger:
+        - change
+        - pr
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 5
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - source-ledger
+    - id: native-format
+      component: desktop-native
+      kind: format
+      description: Format the native host and CLI.
+      command: cargo fmt --manifest-path desktop/Cargo.toml --all --check
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - rust-toolchain
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: native-clippy
+      component: desktop-native
+      kind: lint
+      description: Check native code and examples.
+      command: cargo clippy --manifest-path desktop/Cargo.toml --workspace --all-targets --locked
+        -- -D warnings
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - rust-toolchain
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: native-tests
+      component: desktop-native
+      kind: unit
+      description: Check catalog persistence, migrations, agent commands, retry receipts, grants,
+        and execution.
+      command: cargo test --manifest-path desktop/Cargo.toml --locked
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - rust-toolchain
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: source-failure-cases
+      component: desktop-frontend
+      kind: contract
+      description: Reject invalid source records.
+      command: node --test scripts/verify-sources.test.mjs
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: fake-provider
+      component: desktop-native
+      kind: contract
+      description: Check executable provider protocol fixtures.
+      command: node --test scripts/fixtures/fake-provider/fakeProvider.test.mjs
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - rust-toolchain
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: host-tests
+      component: host
+      kind: unit
+      description: Retain package behavior and contract checks.
+      command: npm --prefix host test
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: loop-tests
+      component: loop
+      kind: unit
+      description: Retain package behavior and contract checks.
+      command: npm --prefix loop test
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: protocol-tests
+      component: protocol
+      kind: unit
+      description: Retain package behavior and contract checks.
+      command: npm --prefix protocol test
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: relay-tests
+      component: relay
+      kind: unit
+      description: Retain package behavior and contract checks.
+      command: npm --prefix relay test
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: roles-tests
+      component: roles
+      kind: unit
+      description: Retain package behavior and contract checks.
+      command: npm --prefix roles test
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: rendered-plan
+      component: desktop-frontend
+      kind: contract
+      description: Retain existing rendered plan checks.
+      command: node plan/render.mjs && node plan/verify.mjs
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires: []
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: native-worker-interface
+      component: desktop-native
+      kind: e2e
+      description: Compiled native owner, credential, catalog and skill interfaces run in isolated
+        temporary data.
+      command: cargo build --manifest-path desktop/Cargo.toml --locked --bin monocode &&
+        HARNESS_NATIVE_BIN="$PWD/desktop/target/debug/monocode" node
+        scripts/verify-worker-native.mjs
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - rust-toolchain
+        - native-tests
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+    - id: runtime-packager
+      component: desktop-native
+      kind: package
+      description: Verify atomic runtime assembly, recovery, source inventory and tamper detection.
+      command: node --test desktop/scripts/prepare-worker-runtime.test.mjs desktop/scripts/tauri.test.mjs
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - desktop-dependencies
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+  release:
+    - id: bundled-worker-runtime
+      component: host
+      kind: e2e
+      description: On macOS arm64, prepare the pinned runtime and import the host with bundled
+        Node and a sandboxed headless browser.
+      command: cd desktop && node scripts/prepare-worker-runtime.mjs && node
+        scripts/probe-worker-runtime.mjs
+      trigger:
+        - change
+        - pr
+        - merge
+      blocking: true
+      owner: maintainer
+      timeout_minutes: 20
+      environment: local
+      always: true
+      requires:
+        - host-dependencies
+        - playwright-chromium-headless-1243
+      evidence:
+        - exit-code
+        - test-report
+        - tested-revision
+journeys:
+  - id: agent-built-integrations
+    title: Agents create integrations with host context and request credentials in Integrations.
+    risk: Access exists only in a CLI profile, reaches the wrong host, or exposes a credential.
+    component: host
+    criticality: critical
+    preconditions:
+      - Isolated host and provider fixtures with no live credentials
+    steps:
+      - Read machine context and the integration skill through a fresh worker
+      - Register a previously unknown HTTP, MCP, or managed CLI definition
+      - Request credentials and follow the returned app and provider links
+      - Enter a key in Integrations and check the authorized operation
+      - Reopen the store, reconnect, and revoke access
+    expected:
+      - No Harness provider branch or application rebuild is needed for a new definition
+      - User instructions contain clear bullets and links to the correct host and integration
+      - Only the owning host stores the key and only granted operations can execute
+      - The app and agent read the same checked connection state
+      - Failed keys, missing permissions, quotas, transport errors, and revoked access have explicit outcomes
+      - Credential replacement resumes the saved request without another browser flow
+      - Credentials never appear in links, agent messages, logs, or receipts
+    cleanup: Remove isolated host state and fixture processes.
+    coverage:
+      gates: [host-tests, protocol-tests, desktop-web, desktop-ui, native-tests, ios-host-uploads]
+      computer_use: Native iOS integration navigation and protected credential fields use the device tools.
+    matrix: [macOS-arm64, existing-Linux-CI, iOS-Simulator, WebKit-light, WebKit-dark, narrow-layout]
+    evidence: [test-report, screenshots, source-identity, independent-forward-test]
+  - id: computer-management
+    title: Users manage cloud computers and personal devices through the UI and CLI.
+    risk: A delayed action changes another computer or discards queued files.
+    component: host
+    criticality: critical
+    preconditions:
+      - Two isolated host fixtures and temporary credentials
+    steps:
+      - Read and edit a computer name and type through the owner CLI
+      - Repeat an uncertain edit with the original request
+      - Change the selected computer during a delayed request
+      - Remove an unselected offline connection with pending uploads
+    expected:
+      - The server stores the name and type with a revision
+      - Exact retries return the original receipt
+      - An old response cannot replace newer metadata
+      - Every operation stays bound to its captured computer
+      - Pending uploads prevent removal
+      - Local removal preserves other connections and credentials
+      - Normal pages show no routing IDs or relay settings
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates: [host-tests, native-tests, desktop-ui, ios-host-uploads]
+      computer_use: null
+    matrix: [WebKit-light, WebKit-dark, narrow-layout, iOS-Simulator]
+    evidence: [test-report, screenshots, source-identity]
+  - id: loaded-resources
+    title: Pages show skeletons before data loads and reuse confirmed server data.
+    risk: Initial defaults appear as setup instructions or old data crosses computer scope.
+    component: desktop-frontend
+    criticality: critical
+    preconditions:
+      - Delayed reads and offline fixtures
+    steps:
+      - Open Inbox, Automations, Integrations, Skills, Creator, and Settings
+      - Navigate away and return
+      - Change a resource while its page is hidden
+      - Fail a refresh and retry
+    expected:
+      - Pending reads never show an empty or unsupported state
+      - Fresh cached data avoids repeated reads
+      - Invalidated data reads again when the page returns
+      - Cached rows remain visible after a failed refresh
+      - An uncertain generation connection cannot enable submission
+      - A skill registration command remains bound to its original computer
+      - Business data stays in memory and the server remains authoritative
+    cleanup: Close the fixture browser.
+    coverage:
+      gates: [desktop-web, desktop-ui, host-tests]
+      computer_use: null
+    matrix: [WebKit-light, WebKit-dark, two-computers, narrow-layout]
+    evidence: [test-report, source-identity]
+  - id: personal-inbox
+    title: A user can edit personal agents and exchange local messages.
+    risk: Profile edits leak or message drafts disappear.
+    component: desktop-frontend
+    criticality: critical
+    preconditions:
+      - Mocked IPC and local fixture state
+    steps:
+      - Open Inbox
+      - Edit an agent with the pen
+      - Cancel or save
+      - Switch conversations and return
+      - Send a local message
+    expected:
+      - Cancel preserves the original profile
+      - Saved identity appears in all relevant conversations
+      - Drafts survive conversation changes
+      - No provider starts
+    cleanup: Reload the fixture page.
+    coverage:
+      gates:
+        - desktop-web
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - WebKit-dark
+      - WebKit-light
+      - narrow-container
+    evidence:
+      - test-report
+      - screenshots
+  - id: team-and-automation
+    title: A user can edit team members and inspect automation runs.
+    risk: Group behavior is confused with agent settings or sample actions imply real work.
+    component: desktop-frontend
+    criticality: critical
+    preconditions:
+      - Local Inbox fixture
+    steps:
+      - Edit a group
+      - Edit an automation
+      - Pause or resume
+      - Add a sample run
+      - Open run details
+    expected:
+      - Teams have no role or mode
+      - Team names, members, and conversation identities survive edits
+      - Bot editors have no project selector
+      - No schedule starts
+    cleanup: Reload the fixture page.
+    coverage:
+      gates:
+        - desktop-web
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - WebKit
+    evidence:
+      - test-report
+  - id: shell-controls
+    title: A user can switch suites and inspect workspace usage.
+    risk: The redesign removes workspace controls or breaks navigation.
+    component: desktop-frontend
+    criticality: critical
+    preconditions:
+      - Mocked app shell
+    steps:
+      - Change suite
+      - Use the suite shortcut
+      - Collapse the rail
+      - Open the workspace terminal
+    expected:
+      - Suite selection and terminal access work
+      - Inbox contains no quota or context strip
+      - Workspace quota follows its account
+      - Context follows the active conversation and preserves unknown size
+    cleanup: Close the fixture browser.
+    coverage:
+      gates:
+        - desktop-web
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - WebKit
+    evidence:
+      - test-report
+  - id: stored-integration-catalog
+    title: An agent can add an integration that the generic UI displays.
+    risk: Catalog edits disappear or stale edits replace a recreated record.
+    component: desktop-native
+    criticality: critical
+    preconditions:
+      - Temporary SQLite database and fake connection state
+    steps:
+      - Add a record through the agent interface
+      - Read the stored record
+      - Reload the catalog
+      - Delete and recreate its identity
+      - Attempt stale edits
+    expected:
+      - Name, category, and SVG survive restart
+      - UI renders an unknown provider without code changes
+      - Stale update and removal fail
+      - Retry replays one stored result
+      - Missing adapters show no empty details panel
+    cleanup: Remove temporary databases.
+    coverage:
+      gates:
+        - native-tests
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - SQLite-reopen
+      - concurrent-revision
+      - WebKit-light
+      - WebKit-dark
+    evidence:
+      - test-report
+      - screenshots
+  - id: full-access-execution
+    title: Every agent launch uses full access.
+    risk: Legacy state restores a restricted mode or connector credentials cross a role grant.
+    component: desktop-native
+    criticality: critical
+    preconditions:
+      - Fake provider executables and temporary role grants
+    steps:
+      - Create and restore a session
+      - Submit queued and child work
+      - Launch quick and scheduled work
+      - Submit legacy permission inputs
+      - Run each provider role
+    expected:
+      - Claude bypasses runtime approval
+      - Codex uses danger-full-access and never approval
+      - OMP builtin tools stay available
+      - Connector and account ownership remain scoped
+      - Unsupported OMP role connector setup fails clearly
+    cleanup: Stop fake processes and remove temporary grants.
+    coverage:
+      gates:
+        - desktop-web
+        - native-tests
+        - host-tests
+        - fake-provider
+      computer_use: null
+    matrix:
+      - Claude
+      - Codex
+      - OMP
+    evidence:
+      - test-report
+      - fake-provider-invocations
+  - id: durable-workers
+    title: A worker answers through the same dispatcher as scheduled work.
+    risk: Restart or parallel work loses messages or duplicates effects.
+    component: host
+    criticality: critical
+    preconditions:
+      - Isolated fixture data and approved headless checks
+    steps:
+      - Create a worker through the owner interface
+      - Submit a task through a fake provider subprocess
+      - Restart and read the conversation
+      - Run a controlled-clock 03:00 occurrence
+    expected:
+      - Conversation and request identities persist
+      - Independent workers dispatch concurrently
+      - Occurrence receipts prevent duplicate dispatch
+      - Cancellation fences pending browser input
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates:
+        - host-tests
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - Claude
+      - Codex
+      - SQLite-reopen
+      - controlled-clock
+    evidence:
+      - test-report
+      - source-identity
+      - failure-artifacts
+  - id: owned-browser
+    title: A worker completes a website task and the owner can inspect its profile.
+    risk: Profiles share credentials or stale input changes a page.
+    component: host
+    criticality: critical
+    preconditions:
+      - Isolated fixture data and approved headless checks
+    steps:
+      - Submit a nonce form through the run CLI
+      - Save and read downloaded evidence
+      - Open two owner profiles
+      - Take control and return through X
+    expected:
+      - Website state and downloaded bytes match
+      - Worker cookies remain separate
+      - Stale commands fail and resume uses a fresh lease
+      - X preserves the message draft
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates:
+        - host-tests
+        - desktop-ui
+        - bundled-worker-runtime
+      computer_use: null
+    matrix:
+      - headless-Chromium
+      - WebKit
+      - two-workers
+    evidence:
+      - test-report
+      - source-identity
+      - failure-artifacts
+  - id: scoped-skill-and-integration
+    title: Users add skills and workers create executable integrations.
+    risk: Credentials or capabilities reach the wrong worker.
+    component: host
+    criticality: critical
+    preconditions:
+      - Isolated fixture data and approved headless checks
+    steps:
+      - Create and import a skill in the UI and CLI
+      - Resolve its private package through the compiled native helper
+      - Create two required-SVG definitions through a worker CLI
+      - Assign account and operation grants
+      - Revoke a grant and retry
+    expected:
+      - Skill version and resource hashes survive restart
+      - Changed resources are rejected
+      - Catalog rows render SVG and category without provider UI code
+      - Execution requires current account and worker grants
+      - Native account inspection uses canonical folder bindings
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates:
+        - host-tests
+        - native-tests
+        - native-worker-interface
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - native-CLI
+      - HTTP-fixture
+      - registered-native-adapter
+      - WebKit
+    evidence:
+      - test-report
+      - source-identity
+      - failure-artifacts
+  - id: creator-versioning
+    title: Creator imports and edits media without losing the original.
+    risk: A save loses newer edits or records false provenance.
+    component: desktop-frontend
+    criticality: critical
+    preconditions:
+      - Isolated fixture data and approved headless checks
+    steps:
+      - Import image, video, audio and text fixtures
+      - Edit and save a version
+      - Repeat the save request
+      - Edit during a save and navigate
+      - Export silent and audio video fixtures
+    expected:
+      - Original assets remain
+      - Versions retain base and operation identity
+      - Retry returns the same version
+      - Newer edits stay open
+      - Dirty navigation requires save, discard or cancel
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates:
+        - desktop-web
+        - desktop-ui
+        - native-tests
+      computer_use: null
+    matrix:
+      - WebKit
+      - narrow-layout
+      - FFmpeg-fixtures
+    evidence:
+      - test-report
+      - source-identity
+      - failure-artifacts
+  - id: safe-continuation
+    title: A permitted provider failure continues with durable context.
+    risk: An uncertain delivery repeats an external effect.
+    component: host
+    criticality: critical
+    preconditions:
+      - Isolated fixture data and approved headless checks
+    steps:
+      - Fail before provider delivery
+      - Continue on an explicitly assigned target
+      - Restart during uncertain delivery
+      - Stop or pause during recovery
+    expected:
+      - Current account ownership and grants are checked
+      - The full history envelope stays within its byte budget
+      - Retry budgets and delivery records survive restart
+      - Uncertain delivery remains blocked
+      - Stop and Pause prevent further dispatch
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates:
+        - host-tests
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - fake-provider-subprocess
+      - restart
+      - controlled-clock
+    evidence:
+      - test-report
+      - source-identity
+      - failure-artifacts
+  - id: background-handover
+    title: The owner prepares scheduled work for app-closed execution.
+    risk: Two owners compete or readiness points to the wrong process.
+    component: desktop-native
+    criticality: critical
+    preconditions:
+      - Isolated fixture data and approved headless checks
+    steps:
+      - Use the shared UI and CLI setup owner with fake lifecycle hooks
+      - Release the foreground host
+      - Register the background definition
+      - Read back service, HTTP and scheduler identities
+    expected:
+      - Only matching process identities establish readiness
+      - Failed handover remains observable
+      - Descriptors contain pinned runtime paths and exclude desktop credentials
+    cleanup: Close fixture processes and remove temporary data.
+    coverage:
+      gates:
+        - native-tests
+        - host-tests
+        - desktop-ui
+      computer_use: null
+    matrix:
+      - fake-LaunchAgent
+      - macOS-arm64
+    evidence:
+      - test-report
+      - source-identity
+      - failure-artifacts
+evidence:
+  require_head_sha: true
+  require_environment: true
+  require_commands_or_procedures: true
+  require_duration: true
+  require_artifact_paths: true
+  report_skips_retries_and_limitations: true
+vps_trial_acceptance:
+  target: A dedicated Linux identity on the approved VPS.
+  requirements:
+    - Existing services and Tailscale routes retain their configuration.
+    - Service PID matches health PID after installation and forced restart.
+    - Pairing, history, queued uploads, and scheduled fixture work survive host restart.
+    - Phone and Mac reach one host through private HTTPS.
+    - A recorded 24-hour unattended run completes before production acceptance.
+  limits:
+    - Fake providers only. No live credentials, paid jobs, or external messages.
+    - No whole-VPS reboot without an approved maintenance window.
+    - Production cutover requires the verified migration manifest decision.
+exceptions:
+  - id: native-visual-launch
+    owner: user
+    reason: Repository rules prohibit automatic native GUI launches. Headless and package checks
+      do not prove native visual behavior.
+    expires: Before owner accepts native visual behavior.
+  - id: external-provider-jobs
+    owner: user
+    reason: Approved checks use fake providers and local fixtures. Real account sign-in and
+      provider jobs remain outside verification scope.
+    expires: Before a live provider acceptance run.
+  - id: live-background-acceptance
+    owner: user
+    reason: The approved plan uses fake lifecycle hooks. Tests do not install or run a real
+      LaunchAgent.
+    expires: Before live background acceptance on the owner Mac.

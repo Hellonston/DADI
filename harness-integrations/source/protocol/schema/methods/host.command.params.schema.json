@@ -1,0 +1,1491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness.dev/schema/link-host.command-params-v1.json",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "presentation"
+        },
+        "action": {
+          "const": "update"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "kind": {
+              "enum": [
+                "cloud",
+                "personal",
+                "unknown"
+              ]
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "expectedRevision",
+            "requestId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "host"
+        },
+        "action": {
+          "const": "pair"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "access": {
+              "enum": [
+                "member",
+                "owner"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "host"
+        },
+        "action": {
+          "const": "revoke"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "deviceId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "create"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "config": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "provider": {
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "omp"
+                  ]
+                },
+                "accountId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "instructions": {
+                  "type": "string",
+                  "maxLength": 100000
+                },
+                "skills": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
+                },
+                "integrations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
+                },
+                "filesystemMode": {
+                  "const": "full"
+                },
+                "appearance": {
+                  "type": "object",
+                  "maxProperties": 100
+                },
+                "fallbackTargets": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "accountId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "accountId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "mode": {
+                  "enum": [
+                    "normal",
+                    "plan",
+                    "operator",
+                    "orchestrate",
+                    "draft"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "provider",
+                "accountId",
+                "model",
+                "instructions"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "requestId",
+            "config"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "configure"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "config": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "provider": {
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "omp"
+                  ]
+                },
+                "accountId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "instructions": {
+                  "type": "string",
+                  "maxLength": 100000
+                },
+                "skills": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
+                },
+                "integrations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
+                },
+                "filesystemMode": {
+                  "const": "full"
+                },
+                "appearance": {
+                  "type": "object",
+                  "maxProperties": 100
+                },
+                "fallbackTargets": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "accountId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "accountId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "mode": {
+                  "enum": [
+                    "normal",
+                    "plan",
+                    "operator",
+                    "orchestrate",
+                    "draft"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "provider",
+                "accountId",
+                "model",
+                "instructions"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "requestId",
+            "workerId",
+            "config"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "submit"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "content": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 650000
+            },
+            "references": {
+              "type": "object",
+              "maxProperties": 100
+            }
+          },
+          "required": [
+            "requestId",
+            "workerId",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "retry"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "runId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "requestId",
+            "workerId",
+            "runId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "pause"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "paused": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "workerId",
+            "paused"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "cancel"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "runId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "workerId",
+            "runId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "owner"
+        },
+        "action": {
+          "const": "assign"
+        },
+        "input": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "account"
+                },
+                "provider": {
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "omp"
+                  ]
+                },
+                "accountId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "provider",
+                "accountId",
+                "enabled"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "workspace"
+                },
+                "workerId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "workerId",
+                "path",
+                "enabled"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "project"
+                },
+                "projectId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "projectId",
+                "path",
+                "enabled"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "grants"
+                },
+                "workerId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "grants": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "maxItems": 256
+                }
+              },
+              "required": [
+                "kind",
+                "workerId",
+                "grants"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "secret"
+                },
+                "workerId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "integrationId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "accountId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "secretRef": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "workerId",
+                "integrationId",
+                "accountId",
+                "secretRef",
+                "enabled"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "owner"
+        },
+        "action": {
+          "const": "storeSecret"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "integrationId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "accountId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "secretRef": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "secret": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            }
+          },
+          "required": [
+            "integrationId",
+            "accountId",
+            "secretRef",
+            "secret"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "upsert"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "schedule": {
+              "type": "object",
+              "maxProperties": 100
+            }
+          },
+          "required": [
+            "schedule"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "pause"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "resume"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "run"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "remove"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "importProjectSkill"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "projectPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "requestId",
+            "name",
+            "projectPath",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "createSkill"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "content": {
+              "type": "string",
+              "maxLength": 500000
+            }
+          },
+          "required": [
+            "requestId",
+            "id",
+            "revision",
+            "name",
+            "projectId",
+            "source",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "importSkill"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "content": {
+              "type": "string",
+              "maxLength": 500000
+            }
+          },
+          "required": [
+            "requestId",
+            "id",
+            "revision",
+            "name",
+            "projectId",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "assignSkill"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "requestId",
+            "workerId",
+            "id",
+            "revision",
+            "projectId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "createIntegration"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "definition": {
+              "type": "object",
+              "maxProperties": 100
+            }
+          },
+          "required": [
+            "requestId",
+            "definition"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "integrations"
+        },
+        "action": {
+          "const": "connect"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "secret": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "connectionId",
+            "secret"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "integrations"
+        },
+        "action": {
+          "const": "check"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "connectionId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "integrations"
+        },
+        "action": {
+          "const": "disconnect"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "connectionId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "browser"
+        },
+        "action": {
+          "const": "open"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "workerId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "browser"
+        },
+        "action": {
+          "const": "close"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "workerId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "browser"
+        },
+        "action": {
+          "const": "command"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "command": {
+              "type": "object",
+              "maxProperties": 100
+            }
+          },
+          "required": [
+            "workerId",
+            "command"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

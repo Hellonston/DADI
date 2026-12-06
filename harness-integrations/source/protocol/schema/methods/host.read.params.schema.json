@@ -1,0 +1,418 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness.dev/schema/link-host.read-params-v1.json",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "presentation"
+        },
+        "action": {
+          "const": "get"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "host"
+        },
+        "action": {
+          "const": "status"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "host"
+        },
+        "action": {
+          "const": "devices"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "discovery"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "list"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "worker"
+        },
+        "action": {
+          "const": "view"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "workerId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "owner"
+        },
+        "action": {
+          "const": "discovery"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "owner"
+        },
+        "action": {
+          "const": "assignments"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "list"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "scheduler"
+        },
+        "action": {
+          "const": "occurrences"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "discovery"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "list"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "listIntegrations"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "capabilities"
+        },
+        "action": {
+          "const": "skillCreationTask"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "projectPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "requestId",
+            "name",
+            "projectPath"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "integrations"
+        },
+        "action": {
+          "const": "list"
+        },
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "const": "browser"
+        },
+        "action": {
+          "const": "frame"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "workerId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "domain",
+        "action",
+        "input"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

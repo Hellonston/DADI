@@ -1,0 +1,2054 @@
+diff --git a/desktop/scripts/prepare-worker-runtime.mjs b/desktop/scripts/prepare-worker-runtime.mjs
+index 3640c0b6..fbc02b05 100644
+--- a/desktop/scripts/prepare-worker-runtime.mjs
++++ b/desktop/scripts/prepare-worker-runtime.mjs
+@@ -126,7 +126,7 @@ async function populate(
+     join(repo, "desktop/scripts/WORKER-RUNTIME-NOTICES.txt"),
+     join(runtime, "THIRD-PARTY-NOTICES.txt"),
+   );
+-  for (const dir of ["bin", "src"])
++  for (const dir of ["bin", "src", "skills"])
+     await copyProduction(join(repo, "host", dir), join(runtime, "host", dir));
+   await copyProduction(
+     join(repo, "protocol/src"),
+diff --git a/desktop/src-tauri/src/control.rs b/desktop/src-tauri/src/control.rs
+index ce1ffc45..0b662252 100644
+--- a/desktop/src-tauri/src/control.rs
++++ b/desktop/src-tauri/src/control.rs
+@@ -365,6 +365,13 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
+                 request_grant(&host, &request.namespace, &request.token)?;
+             }
+             match request.action.as_str() {
++                "generation.catalog" | "generation.prepare" | "generation.start" => {
++                    return Ok(crate::creative::generation::link::handle(
++                        app,
++                        &request.action,
++                        request.input,
++                    ));
++                }
+                 "worker.background.install" => {
+                     if request.input != json!({}) {
+                         return Err("Invalid background input".into());
+diff --git a/desktop/src-tauri/src/creative/generation/engine.rs b/desktop/src-tauri/src/creative/generation/engine.rs
+index a1fb4849..987578f9 100644
+--- a/desktop/src-tauri/src/creative/generation/engine.rs
++++ b/desktop/src-tauri/src/creative/generation/engine.rs
+@@ -186,7 +186,21 @@ impl Engine {
+     /// Creates (or finds, by idempotency key) the job and queues it. The estimate is
+     /// checked against the allowance before anything can be sent.
+     pub fn start(&self, req: &JobRequest) -> Result<JobRecord> {
+-        let estimate = self.estimate(req)?;
++        self.enqueue_estimated(req, self.estimate(req)?)
++    }
++
++    pub fn start_confirmed(&self, req: &JobRequest, expected: Estimate) -> Result<JobRecord> {
++        let current = self.estimate(req)?;
++        if current != expected {
++            return Err(CreativeError::new(
++                "estimate_changed",
++                "The generation estimate changed. Prepare and confirm again.",
++            ));
++        }
++        self.enqueue_estimated(req, current)
++    }
++
++    fn enqueue_estimated(&self, req: &JobRequest, estimate: Estimate) -> Result<JobRecord> {
+         let (draft, created) = self.jobs.create(req, estimate)?;
+         if !created && draft.state != JobState::Draft {
+             return Ok(draft);
+diff --git a/desktop/src-tauri/src/creative/generation/mod.rs b/desktop/src-tauri/src/creative/generation/mod.rs
+index 6d5fd836..ee9141b0 100644
+--- a/desktop/src-tauri/src/creative/generation/mod.rs
++++ b/desktop/src-tauri/src/creative/generation/mod.rs
+@@ -10,6 +10,7 @@ pub mod engine;
+ #[cfg(any(test, debug_assertions))]
+ pub mod fake;
+ pub mod jobs;
++pub mod link;
+ pub mod magnific;
+ pub mod provider;
+ pub mod types;
+diff --git a/desktop/src-tauri/src/creative/generation/types.rs b/desktop/src-tauri/src/creative/generation/types.rs
+index b62cee50..a049898c 100644
+--- a/desktop/src-tauri/src/creative/generation/types.rs
++++ b/desktop/src-tauri/src/creative/generation/types.rs
+@@ -56,7 +56,7 @@ pub struct Reference {
+ }
+ 
+ /// What a caller supplies. `model` is always explicit; nothing is defaulted.
+-#[derive(Debug, Clone, Deserialize)]
++#[derive(Debug, Clone, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ pub struct JobRequest {
+     pub kind: String,
+diff --git a/desktop/src-tauri/src/creative/handoff.rs b/desktop/src-tauri/src/creative/handoff.rs
+index 15ebc021..6fcfced7 100644
+--- a/desktop/src-tauri/src/creative/handoff.rs
++++ b/desktop/src-tauri/src/creative/handoff.rs
+@@ -103,6 +103,20 @@ pub fn create(
+     selected: Option<&[String]>,
+     copy: &[String],
+ ) -> Result<HandoffPackage> {
++    create_with_request(store, brief_id, version, selected, copy, None)
++}
++
++pub fn create_with_request(
++    store: &ProjectStore,
++    brief_id: &str,
++    version: u32,
++    selected: Option<&[String]>,
++    copy: &[String],
++    request_id: Option<&str>,
++) -> Result<HandoffPackage> {
++    if request_id.is_some_and(|id| id.is_empty() || id.len() > 128) {
++        return Err(CreativeError::invalid("invalid handoff request id"));
++    }
+     let view = brief::get(store, brief_id)?;
+     let v = view
+         .brief
+@@ -178,7 +192,9 @@ pub fn create(
+         )));
+     }
+     let mut package = HandoffPackage {
+-        handoff_id: format!("h-{}", &uuid::Uuid::new_v4().simple().to_string()[..16]),
++        handoff_id: request_id
++            .map(|id| format!("h-{}", &hex(&Sha256::digest(id.as_bytes()))[..32]))
++            .unwrap_or_else(|| format!("h-{}", &uuid::Uuid::new_v4().simple().to_string()[..16])),
+         project_id: store.project_id().to_string(),
+         brief: BriefRef {
+             id: brief_id.to_string(),
+@@ -201,6 +217,18 @@ pub fn create(
+     package.sha256 = package_hash(&package);
+     let dir = dir(store);
+     fs::create_dir_all(&dir)?;
++    if request_id.is_some() && dir.join(format!("{}.json", package.handoff_id)).exists() {
++        let previous = get(store, &package.handoff_id)?;
++        package.created_at = previous.created_at;
++        package.sha256 = package_hash(&package);
++        if package != previous {
++            return Err(CreativeError::new(
++                "conflict",
++                "Handoff request id was already used for different input",
++            ));
++        }
++        return Ok(previous);
++    }
+     let mut file = fs::OpenOptions::new()
+         .write(true)
+         .create_new(true)
+diff --git a/desktop/src-tauri/src/worker_host/mod.rs b/desktop/src-tauri/src/worker_host/mod.rs
+index af2db1a4..161f5024 100644
+--- a/desktop/src-tauri/src/worker_host/mod.rs
++++ b/desktop/src-tauri/src/worker_host/mod.rs
+@@ -1,4 +1,5 @@
+ mod accounts;
++mod creator_owner;
+ pub mod credentials;
+ pub mod native_integration;
+ pub mod owner_cli;
+diff --git a/desktop/src-tauri/src/worker_host/owner_cli.rs b/desktop/src-tauri/src/worker_host/owner_cli.rs
+index a6a77d1e..f1f4e7d9 100644
+--- a/desktop/src-tauri/src/worker_host/owner_cli.rs
++++ b/desktop/src-tauri/src/worker_host/owner_cli.rs
+@@ -42,6 +42,7 @@ fn owner_discovery() -> Value {
+         vec!["integrationId", "accountId", "secretRef", "secret"],
+     );
+     json!({
++        "creator":super::creator_owner::discovery(),
+         "accounts.list":{"inputSchema":empty,"effect":"Read owned accounts and record initial bindings","readback":"Returns current account paths and markers","retry":"Safe to repeat"},
+         "assign":{"inputSchema":assign,"effect":"Set one owner assignment","readback":"Returns current assignments","retry":"Repeating the same input has the same effect"},
+         "assignments":{"inputSchema":empty,"effect":"Read current assignments without credentials","readback":"Returns assignments","retry":"Safe to repeat"},
+@@ -58,6 +59,7 @@ fn dispatch(
+     input: Value,
+ ) -> Result<Value, String> {
+     match action {
++        "creator" => super::creator_owner::request(app_data, input),
+         "discovery" => {
+             if input != json!({}) {
+                 return Err("Invalid input".into());
+diff --git a/desktop/src-tauri/src/worker_host/request.rs b/desktop/src-tauri/src/worker_host/request.rs
+index 4f45a12e..a9eb90bb 100644
+--- a/desktop/src-tauri/src/worker_host/request.rs
++++ b/desktop/src-tauri/src/worker_host/request.rs
+@@ -40,6 +40,16 @@ fn route(action: &str, value: Value) -> Result<Route, String> {
+             Value::Object(input),
+             false,
+         )
++    } else if let Some(action) = action.strip_prefix("integrations.") {
++        if !["list", "connect", "check", "disconnect"].contains(&action) {
++            return Err("Unknown integration action".into());
++        }
++        (
++            "POST",
++            format!("/api/integrations/{action}"),
++            Value::Object(input),
++            true,
++        )
+     } else if let Some(action) = action.strip_prefix("owner.") {
+         if !["assign", "assignments", "storeSecret"].contains(&action) {
+             return Err("Unknown owner action".into());
+diff --git a/desktop/src/app/App.tsx b/desktop/src/app/App.tsx
+index 162cda6f..cbe029ca 100644
+--- a/desktop/src/app/App.tsx
++++ b/desktop/src/app/App.tsx
+@@ -1,3 +1,5 @@
++import { ActionNotice } from "../shared/ui/ActionNotice";
++import { useIntegrationNavigation, selectIntegrationHost, type IntegrationNavigation } from "../features/connections/navigation";
+ import { requestCreatorNavigation } from "../features/creator/navigationGuard";
+ import { streamCursor } from "../integrations/harness/core/streamTap";
+ import { markTurnCancelled } from "../features/sessions/model/cancelTurn";
+@@ -10016,7 +10018,13 @@ export default function App({
+ 
+   const onOpenSettings = useCallback(() => openSettings(), [openSettings]);
+ 
+-  const [inboxRequestedView, setInboxRequestedView] = useState<{view:"integrations";requestId:number}>();
++  const [inboxRequestedView, setInboxRequestedView] = useState<{view:"integrations" | "messages";requestId:number;connectionId?:string;workerId?:string}>();
++  const onIntegrationNavigate = useCallback(async (target: IntegrationNavigation) => {
++    if (!await onOpenInbox()) return;
++    await selectIntegrationHost(target);
++    setInboxRequestedView({ ...target, requestId: Date.now() });
++  }, [onOpenInbox]);
++  const integrationNavigationError = useIntegrationNavigation(onIntegrationNavigate);
+   const onOpenConnections = useCallback(async () => {
+     if (await onOpenInbox()) setInboxRequestedView({view:"integrations",requestId:Date.now()});
+   }, [onOpenInbox]);
+@@ -10786,6 +10794,7 @@ export default function App({
+           className="flex h-full flex-col bg-background-base text-content"
+         >
+           {compactTitleBar ? workspaceTitleBar : null}
++          {integrationNavigationError && <ActionNotice message={integrationNavigationError} />}
+           <div className="flex min-h-0 min-w-0 flex-1">
+             <Sidebar
+               cwd={sidebarCwd}
+diff --git a/desktop/src/features/connections/Integrations.test.tsx b/desktop/src/features/connections/Integrations.test.tsx
+index 25178f74..a06158ba 100644
+--- a/desktop/src/features/connections/Integrations.test.tsx
++++ b/desktop/src/features/connections/Integrations.test.tsx
+@@ -253,3 +253,62 @@ it("waits for the scoped catalog and never reads local accounts for a remote com
+   expect(invoke).not.toHaveBeenCalled();
+   await act(async () => root.unmount());
+ });
++
++it.each(["cli", "mcp"] as const)(
++  "shows one checked %s connection when its catalog definition also exists",
++  async (driver) => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    const row = {
++      id: "connection",
++      hostId: "vps",
++      workerId: "agent",
++      integrationId: "custom",
++      revision: "v1",
++      name: "Custom tool",
++      state: "connected",
++      checkedAt: 1,
++      operations: ["read"],
++      setup: {
++        label: "API key",
++        guideUrl: "https://example.com/keys",
++        permissions: ["read"],
++      },
++      probeCost: "Free check",
++      actions: [],
++    };
++    vi.mocked(invoke).mockImplementation(async (_command, args) =>
++      (args as { action?: string })?.action === "integrations.list"
++        ? [row]
++        : [],
++    );
++    const node = document.createElement("div");
++    const root = createRoot(node);
++    await act(async () =>
++      root.render(
++        <Integrations
++          hostId="vps"
++          catalog={[
++            {
++              id: "custom",
++              revision: "v1",
++              name: "Custom tool",
++              category: "Work",
++              svg: "<svg/>",
++              driver,
++              executable: true,
++            },
++          ]}
++        />,
++      ),
++    );
++    await act(async () => {
++      await new Promise((resolve) => setTimeout(resolve, 20));
++    });
++    expect(node.querySelectorAll(".pi-integration")).toHaveLength(1);
++    expect(node.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
++      "Connected",
++    );
++    expect(node.textContent).not.toContain("account connection unknown");
++    await act(async () => root.unmount());
++  },
++);
+diff --git a/desktop/src/features/connections/Integrations.tsx b/desktop/src/features/connections/Integrations.tsx
+index 713b6b3a..1ac8d88b 100644
+--- a/desktop/src/features/connections/Integrations.tsx
++++ b/desktop/src/features/connections/Integrations.tsx
+@@ -1,3 +1,7 @@
++import {
++  ManagedConnections,
++  useManagedConnections,
++} from "./ManagedConnections";
+ import { useRef, useState } from "react";
+ import { IntegrationStatus, integrationStatus } from "./IntegrationStatus";
+ import { useOnlineStatus } from "../../shared/hooks/useOnlineStatus";
+@@ -25,14 +29,17 @@ function mergeCatalog(
+     records.map((record) => [record.id, record]),
+   );
+   for (const item of catalog) {
+-    if (!rows.has(item.id) && item.svg)
++    const existing = rows.get(item.id);
++    if (item.svg || existing)
+       rows.set(item.id, {
+         id: item.id,
+-        name: item.name,
+-        category: item.category ?? "",
+-        svg: item.svg,
+-        adapterId: item.adapterId ?? null,
+-        executable: item.driver === "http" && item.executable === true,
++        name: existing?.name ?? item.name,
++        category: existing?.category ?? item.category ?? "",
++        svg: existing?.svg ?? item.svg!,
++        adapterId: existing?.adapterId ?? item.adapterId ?? null,
++        executable:
++          ["http", "mcp", "cli"].includes(item.driver ?? "") &&
++          item.executable === true,
+       });
+   }
+   return [...rows.values()];
+@@ -44,12 +51,14 @@ export function Integrations({
+   hostId = null,
+   catalogState = { status: "ready" },
+   onRefresh,
++  selectedConnectionId,
+ }: {
+   onFixIntegration?: (issue: IntegrationIssue) => void | Promise<void>;
+   catalog?: CatalogItem[];
+   hostId?: string | null;
+   catalogState?: CatalogLoadState;
+   onRefresh?: () => Promise<void>;
++  selectedConnectionId?: string;
+ } = {}) {
+   const resource = useIntegrationResources(hostId);
+   const records = resource.data?.records ?? [];
+@@ -70,6 +79,13 @@ export function Integrations({
+   const loaded =
+     (hostId !== null || resource.data !== undefined) &&
+     catalogState.status !== "loading";
++  const managed = useManagedConnections(hostId, loaded);
++  const rows = mergeCatalog(records, catalog).filter(
++    (record) =>
++      !managed.data?.some(
++        (connection) => connection.integrationId === record.id,
++      ),
++  );
+   const refresh = async () => {
+     if (refreshing) return;
+     setRefreshing(true);
+@@ -122,6 +138,9 @@ export function Integrations({
+           <RefreshCw size={17} aria-hidden="true" />
+         </button>
+       </div>
++      {loaded && (
++        <ManagedConnections hostId={hostId} selectedId={selectedConnectionId} />
++      )}
+       {error && <ActionNotice message={error} />}
+       {!loaded && !readError && (
+         <PanelSkeleton label="Loading integrations" layout="list" />
+@@ -136,14 +155,14 @@ export function Integrations({
+           <button onClick={() => void refresh()}>Retry</button>
+         </IllustratedEmptyState>
+       )}
+-      {loaded && !readError && mergeCatalog(records, catalog).length === 0 && (
++      {loaded && !readError && rows.length === 0 && !managed.data?.length && (
+         <IllustratedEmptyState
+           compact
+           icon={Link}
+           title="No integrations yet"
+         />
+       )}
+-      {mergeCatalog(records, catalog).map((record) => {
++      {rows.map((record) => {
+         const connector = connectors.find(
+           (item) => item.id === record.adapterId,
+         );
+diff --git a/desktop/src/features/personal-inbox/InboxEntry.tsx b/desktop/src/features/personal-inbox/InboxEntry.tsx
+index d3d01737..ed9d6c19 100644
+--- a/desktop/src/features/personal-inbox/InboxEntry.tsx
++++ b/desktop/src/features/personal-inbox/InboxEntry.tsx
+@@ -11,7 +11,7 @@ export type InboxProps = {
+     prompt: string,
+     creationId: string,
+   ) => Promise<void>;
+-  requestedView?: { view: "integrations"; requestId: number };
++  requestedView?: { view: "integrations" | "messages"; requestId: number; connectionId?: string; workerId?: string };
+ };
+ 
+ export function InboxEntry({
+diff --git a/desktop/src/features/personal-inbox/WorkerInbox.tsx b/desktop/src/features/personal-inbox/WorkerInbox.tsx
+index c3ec0b2c..cf128dbd 100644
+--- a/desktop/src/features/personal-inbox/WorkerInbox.tsx
++++ b/desktop/src/features/personal-inbox/WorkerInbox.tsx
+@@ -1,3 +1,4 @@
++import { AgentMarkdown } from "../sessions/ui/AgentMarkdown";
+ import { useEffect, useMemo, useRef, useState } from "react";
+ import {
+   Plus,
+@@ -106,7 +107,7 @@ function ScopedWorkerInbox({
+     hostId,
+   );
+   useEffect(() => {
+-    if (requestedView) setView(requestedView.view);
++    if (requestedView) { setView(requestedView.view); if (requestedView.workerId) setSelected(requestedView.workerId); }
+   }, [requestedView?.requestId]);
+   const [editor, setEditor] = useState<Worker | "new" | null>(null);
+   const [drafts, setDrafts] = useState<Record<string, string>>({});
+@@ -509,7 +510,7 @@ function ScopedWorkerInbox({
+                                   ? "You"
+                                   : detail.worker.name}
+                               </strong>
+-                              <p>{message.content}</p>
++                              {message.role === "assistant" ? <AgentMarkdown text={message.content} /> : <p>{message.content}</p>}
+                             </article>
+                           ))}
+                           {detail.attempts
+@@ -539,7 +540,7 @@ function ScopedWorkerInbox({
+                                   aria-label="Response in progress"
+                                 >
+                                   <strong>{detail.worker.name}</strong>
+-                                  <p>{text}</p>
++                                  <AgentMarkdown text={text} streaming />
+                                 </article>
+                               ) : null;
+                             })}
+@@ -671,6 +672,7 @@ function ScopedWorkerInbox({
+           ))}
+         {view === "integrations" && (
+           <Integrations
++            selectedConnectionId={requestedView?.connectionId}
+             onFixIntegration={fixIntegration}
+             catalog={integrations}
+             hostId={hostId}
+diff --git a/desktop/src/features/sessions/ui/AgentMarkdown.test.ts b/desktop/src/features/sessions/ui/AgentMarkdown.test.ts
+index 194ab6e8..e8ec9bc3 100644
+--- a/desktop/src/features/sessions/ui/AgentMarkdown.test.ts
++++ b/desktop/src/features/sessions/ui/AgentMarkdown.test.ts
+@@ -4,6 +4,12 @@ import { describe, expect, it } from "vitest";
+ import { AgentMarkdown } from "./AgentMarkdown";
+ 
+ describe("AgentMarkdown text direction", () => {
++  it("renders integration action bullets as clickable app links", () => {
++    const markup = renderToStaticMarkup(createElement(AgentMarkdown, { text: "- [Enter your key](harness://integration?hostId=vps&connectionId=one)" }));
++    expect(markup).toContain("<ul");
++    expect(markup).toContain('href="harness://integration?hostId=vps&amp;connectionId=one"');
++    expect(markup).toContain("Enter your key");
++  });
+   it("detects direction independently for RTL and LTR blocks", () => {
+     const markup = renderToStaticMarkup(
+       createElement(AgentMarkdown, {
+diff --git a/desktop/src/features/sessions/ui/AgentMarkdown.tsx b/desktop/src/features/sessions/ui/AgentMarkdown.tsx
+index e799fc8e..44e4edbb 100644
+--- a/desktop/src/features/sessions/ui/AgentMarkdown.tsx
++++ b/desktop/src/features/sessions/ui/AgentMarkdown.tsx
+@@ -1,3 +1,4 @@
++import { harnessMarkdownLinks, appMarkdownHref } from "../../connections/markdownLinks";
+ import { code } from "@streamdown/code";
+ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+ import { openUrl } from "@tauri-apps/plugin-opener";
+@@ -64,6 +65,7 @@ const MARKDOWN_PLUGINS = { code, mermaid };
+ 
+ const MARKDOWN_REHYPE_PLUGINS: PluggableList = [
+   defaultRehypePlugins.raw,
++  harnessMarkdownLinks,
+   defaultRehypePlugins.sanitize,
+   [
+     harden,
+@@ -80,6 +82,7 @@ const MARKDOWN_REHYPE_PLUGINS: PluggableList = [
+ 
+ const INBOX_MEDIA_REHYPE_PLUGINS: PluggableList = [
+   defaultRehypePlugins.raw,
++  harnessMarkdownLinks,
+   defaultRehypePlugins.sanitize,
+   [
+     harden,
+@@ -211,7 +214,7 @@ const LANGUAGE_FILE_NAMES: Record<string, string> = {
+ type MarkdownLinkProps = ComponentProps<"a"> & { node?: unknown };
+ 
+ function MarkdownLink({
+-  href,
++  href: sourceHref,
+   children,
+   className,
+   node: _node,
+@@ -220,6 +223,7 @@ function MarkdownLink({
+   dir,
+   ...props
+ }: MarkdownLinkProps) {
++  const href = appMarkdownHref(sourceHref);
+   const allowRemoteMedia = useContext(RemoteMediaContext);
+   const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
+   const file = href ? resolveWorkspaceFileReference(href, cwd) : undefined;
+diff --git a/desktop/src/platform/tauri/workerHost.ts b/desktop/src/platform/tauri/workerHost.ts
+index a3609de0..9846a7be 100644
+--- a/desktop/src/platform/tauri/workerHost.ts
++++ b/desktop/src/platform/tauri/workerHost.ts
+@@ -77,7 +77,7 @@ export type CatalogItem = CapabilityRef & {
+   category?: string;
+   svg?: string;
+   executable?: boolean;
+-  driver?: "native" | "http";
++  driver?: "native" | "http" | "mcp" | "cli";
+   capabilities?: string[];
+   auth?: { vaultRef: string };
+ };
+diff --git a/desktop/src/test-support/ipcMocks.ts b/desktop/src/test-support/ipcMocks.ts
+index 518a6ea8..069adb8c 100644
+--- a/desktop/src/test-support/ipcMocks.ts
++++ b/desktop/src/test-support/ipcMocks.ts
+@@ -92,6 +92,7 @@ export function installIpcMocks(): void {
+       if (cmd in overrides) return structuredClone(overrides[cmd]);
+       if (cmd === "worker_host_request") {
+         const action = (args as { action?: string } | undefined)?.action;
++        if (action === "integrations.list") return [];
+         return action === "client.status" ? structuredClone(commandFixtures[cmd]) : null;
+       }
+       if (cmd in commandFixtures) return structuredClone(commandFixtures[cmd]);
+diff --git a/desktop/src-tauri/src/creative/generation/link.rs b/desktop/src-tauri/src/creative/generation/link.rs
+new file mode 100644
+index 00000000..948d402d
+--- /dev/null
++++ b/desktop/src-tauri/src/creative/generation/link.rs
+@@ -0,0 +1,583 @@
++use std::sync::Arc;
++
++use rusqlite::{params, Connection, OptionalExtension};
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Value};
++use sha2::{Digest, Sha256};
++
++use super::{
++    engine::Engine,
++    types::{canonical_json, Estimate, JobRecord, JobRequest, Reference},
++};
++use crate::creative::{
++    brief::hex,
++    handoff,
++    store::{now_millis, CreatedBy, CreativeError, ProjectStore, Result},
++};
++
++#[derive(Clone, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub struct LinkRequest {
++    kind: String,
++    prompt: String,
++    model: String,
++    #[serde(default)]
++    params: serde_json::Map<String, Value>,
++    #[serde(default)]
++    reference_asset_ids: Vec<String>,
++    #[serde(default)]
++    handoff_id: Option<String>,
++}
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub struct Mutation {
++    pub device_id: String,
++    pub idem: String,
++    pub project_id: String,
++    pub project_path: String,
++    request: LinkRequest,
++    references: Vec<Reference>,
++    #[serde(default)]
++    pub preparation_id: Option<String>,
++    #[serde(default)]
++    pub submission_id: Option<String>,
++}
++
++#[derive(Serialize, Deserialize)]
++struct Saved {
++    request_hash: String,
++    account: String,
++    estimate: Estimate,
++    prepared_at: i64,
++    expires_at: i64,
++}
++
++pub struct LinkGeneration {
++    assets: Arc<ProjectStore>,
++    engine: Arc<Engine>,
++    provider: String,
++    account: String,
++    database: Connection,
++}
++
++fn valid_ulid(value: &str) -> bool {
++    value.len() == 26
++        && value.as_bytes()[0] <= b'7'
++        && value
++            .bytes()
++            .all(|byte| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&byte))
++}
++
++fn refusal(reason: &'static str) -> CreativeError {
++    CreativeError::new(reason, "Prepare and confirm this generation again.")
++}
++
++impl LinkGeneration {
++    pub fn open(
++        assets: Arc<ProjectStore>,
++        engine: Arc<Engine>,
++        provider: &str,
++        account: &str,
++    ) -> Result<Self> {
++        let database = Connection::open(assets.dir().join("link-preparations.sqlite"))?;
++        database.busy_timeout(std::time::Duration::from_secs(5))?;
++        database.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS preparations(device_id TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(device_id,id));")?;
++        Ok(Self {
++            assets,
++            engine,
++            provider: provider.into(),
++            account: account.into(),
++            database,
++        })
++    }
++
++    fn resolve(&self, input: &Mutation) -> Result<(JobRequest, String)> {
++        let request = &input.request;
++        if input.device_id.is_empty()
++            || !valid_ulid(&input.idem)
++            || input
++                .submission_id
++                .as_deref()
++                .is_some_and(|id| !valid_ulid(id))
++            || request.prompt.trim().is_empty()
++            || request.prompt.len() > 20000
++            || !["image", "video"].contains(&request.kind.as_str())
++            || request.reference_asset_ids.len() > 16
++        {
++            return Err(refusal("preparation_mismatch"));
++        }
++        let mut references = Vec::new();
++        for id in &request.reference_asset_ids {
++            let asset = self
++                .assets
++                .get(id)
++                .map_err(|_| refusal("reference_rejected"))?;
++            references.push(Reference {
++                asset_id: id.clone(),
++                sha256: asset.sha256,
++            });
++        }
++        if references != input.references {
++            return Err(refusal("reference_changed"));
++        }
++        if let Some(id) = &request.handoff_id {
++            let package = handoff::get(&self.assets, id)?;
++            if references.iter().any(|reference| {
++                !package.assets.iter().any(|asset| {
++                    asset.asset_id == reference.asset_id && asset.sha256 == reference.sha256
++                })
++            }) {
++                return Err(refusal("reference_rejected"));
++            }
++        }
++        let mut public = json!({"projectId":input.project_id,"kind":request.kind,"prompt":request.prompt,"model":request.model,"params":request.params,"references":references});
++        if let Some(id) = &request.handoff_id {
++            public["handoffId"] = json!(id);
++        }
++        let hash = hex(&Sha256::digest(canonical_json(&public).as_bytes()));
++        let native = self.native_request(input, references);
++        Ok((native, hash))
++    }
++
++    fn native_request(&self, input: &Mutation, references: Vec<Reference>) -> JobRequest {
++        let request = &input.request;
++        JobRequest {
++            kind: request.kind.clone(),
++            prompt: request.prompt.clone(),
++            provider: self.provider.clone(),
++            model: request.model.clone(),
++            params: Value::Object(request.params.clone()),
++            references,
++            handoff_id: request.handoff_id.clone(),
++            idempotency_key: None,
++            created_by: CreatedBy::default(),
++        }
++    }
++
++    fn saved(&self, device: &str, id: &str) -> Result<Saved> {
++        let value: Option<String> = self
++            .database
++            .query_row(
++                "SELECT data FROM preparations WHERE device_id=?1 AND id=?2",
++                params![device, id],
++                |row| row.get(0),
++            )
++            .optional()?;
++        serde_json::from_str(&value.ok_or_else(|| refusal("preparation_expired"))?)
++            .map_err(|_| refusal("preparation_expired"))
++    }
++
++    pub fn prepare(&self, input: &Mutation, now: i64) -> Result<Value> {
++        let (request, hash) = self.resolve(input)?;
++        if let Ok(saved) = self.saved(&input.device_id, &input.idem) {
++            if saved.request_hash != hash || saved.account != self.account {
++                return Err(refusal("idempotency_mismatch"));
++            }
++            return Ok(public(&input.idem, &input.project_id, &saved));
++        }
++        let saved = Saved {
++            request_hash: hash,
++            account: self.account.clone(),
++            estimate: self.engine.estimate(&request)?,
++            prepared_at: now,
++            expires_at: now + 300000,
++        };
++        self.database.execute(
++            "INSERT INTO preparations(device_id,id,data) VALUES(?1,?2,?3)",
++            params![
++                input.device_id,
++                input.idem,
++                serde_json::to_string(&saved).map_err(|_| refusal("preparation_mismatch"))?
++            ],
++        )?;
++        Ok(public(&input.idem, &input.project_id, &saved))
++    }
++
++    pub fn start(&self, input: &Mutation, now: i64) -> Result<JobRecord> {
++        if input.device_id.is_empty()
++            || !valid_ulid(&input.idem)
++            || input
++                .submission_id
++                .as_deref()
++                .is_some_and(|id| !valid_ulid(id))
++        {
++            return Err(refusal("preparation_mismatch"));
++        }
++        let mut request = self.native_request(input, input.references.clone());
++        request.idempotency_key = Some(format!(
++            "link:{}:{}",
++            input.device_id,
++            input.submission_id.as_deref().unwrap_or(&input.idem)
++        ));
++        if let Some(previous) = self
++            .engine
++            .jobs()
++            .list()?
++            .into_iter()
++            .find(|job| Some(&job.idempotency_key) == request.idempotency_key.as_ref())
++        {
++            if previous.request_hash != super::types::request_hash(&request)
++                || previous.handoff_id != request.handoff_id
++            {
++                return Err(refusal("idempotency_mismatch"));
++            }
++            return Ok(previous);
++        }
++        let (mut resolved, hash) = self.resolve(input)?;
++        let saved = self.saved(
++            &input.device_id,
++            input
++                .preparation_id
++                .as_deref()
++                .ok_or_else(|| refusal("confirmation_required"))?,
++        )?;
++        if saved.request_hash != hash {
++            return Err(refusal("preparation_mismatch"));
++        }
++        resolved.idempotency_key = request.idempotency_key;
++        if now >= saved.expires_at {
++            return Err(refusal("preparation_expired"));
++        }
++        if self.account != saved.account {
++            return Err(refusal("account_changed"));
++        }
++        self.engine.start_confirmed(&resolved, saved.estimate)
++    }
++}
++
++fn public(id: &str, project_id: &str, saved: &Saved) -> Value {
++    let mut estimate = json!({"credits":saved.estimate.credits});
++    if let Some(duration) = saved.estimate.duration_ms {
++        estimate["durationMs"] = json!(duration);
++    }
++    json!({"preparation":{"id":id,"projectId":project_id,"requestHash":saved.request_hash,"estimate":estimate,"preparedAt":saved.prepared_at,"expiresAt":saved.expires_at}})
++}
++
++pub fn handle(app: &tauri::AppHandle, action: &str, input: Value) -> Value {
++    use tauri::Manager;
++    let result = (|| -> Result<Value> {
++        let state = app.state::<crate::connectors::ConnectorsState>();
++        if !crate::connectors::magnific::generation_available(&state) {
++            return Err(refusal("connector_unavailable"));
++        }
++        if action == "generation.catalog" {
++            #[derive(Deserialize)]
++            #[serde(rename_all = "camelCase", deny_unknown_fields)]
++            struct Catalog {
++                device_id: String,
++                project_id: String,
++                project_path: String,
++            }
++            let request: Catalog =
++                serde_json::from_value(input).map_err(|_| refusal("preparation_mismatch"))?;
++            if request.device_id.is_empty()
++                || request.project_id.is_empty()
++                || request.project_path.is_empty()
++            {
++                return Err(refusal("preparation_mismatch"));
++            }
++            let catalog = state
++                .magnific
++                .get()
++                .and_then(|adapter| adapter.catalog())
++                .ok_or_else(|| refusal("connector_unavailable"))?;
++            let models: Vec<Value> = catalog
++                .models
++                .iter()
++                .filter_map(|model| {
++                    let kind = match model.tool.as_str() {
++                        "images_generate" => "image",
++                        "video_generate" => "video",
++                        _ => return None,
++                    };
++                    let parameters: Vec<Value> = model
++                        .params
++                        .iter()
++                        .filter(|parameter| editable_parameter(&parameter.name))
++                        .map(|parameter| json!(parameter))
++                        .collect();
++                    Some(json!({"id":model.id,"kind":kind,"params":parameters}))
++                })
++                .collect();
++            return Ok(
++                json!({"catalog":{"fetchedAt":catalog.fetched_at,"fresh":true,"models":models}}),
++            );
++        }
++        let input: Mutation =
++            serde_json::from_value(input).map_err(|_| refusal("preparation_mismatch"))?;
++        let account = state
++            .registry
++            .list()
++            .into_iter()
++            .find(|view| view.id == crate::connectors::magnific::CONNECTOR_ID)
++            .and_then(|view| view.status.capabilities)
++            .map(|capabilities| capabilities.account_id)
++            .ok_or_else(|| refusal("account_changed"))?;
++        let assets = crate::creative::project(app, &input.project_path)?;
++        let engine = crate::creative::engine(app, &input.project_path)?;
++        let link = LinkGeneration::open(assets, engine.clone(), "magnific", &account)?;
++        match action {
++            "generation.prepare" => link.prepare(&input, now_millis()),
++            "generation.start" => {
++                let job = link.start(&input, now_millis())?;
++                if !job.state.is_terminal() {
++                    app.state::<super::GenerationRegistry>().spawn(
++                        &crate::creative::store::project_key(&input.project_path),
++                        engine,
++                        job.id.clone(),
++                    );
++                }
++                Ok(json!({"job":job}))
++            }
++            _ => Err(refusal("capability_unavailable")),
++        }
++    })();
++    match result {
++        Ok(value) => json!({"ok":true,"result":value}),
++        Err(error) => {
++            let reason = match error.code {
++                "preparation_expired"
++                | "confirmation_required"
++                | "preparation_mismatch"
++                | "idempotency_mismatch"
++                | "account_changed"
++                | "estimate_changed"
++                | "reference_rejected"
++                | "reference_changed"
++                | "credit_allowance_exceeded"
++                | "estimate_unknown"
++                | "connector_unavailable" => error.code,
++                "allowance_exceeded" => "credit_allowance_exceeded",
++                _ => "connector_unavailable",
++            };
++            json!({"ok":false,"code":"unavailable","error":{"message":"The generation could not start. Prepare and confirm again.","data":{"reason":reason}}})
++        }
++    }
++}
++
++fn editable_parameter(name: &str) -> bool {
++    let lower = name.to_lowercase();
++    ![
++        "client_ref",
++        "folder_id",
++        "model",
++        "mode",
++        "slug",
++        "references",
++        "reference_images",
++        "reference_ids",
++        "reference_creation_ids",
++        "image_references",
++    ]
++    .contains(&lower.as_str())
++        && ![
++            "key",
++            "token",
++            "secret",
++            "password",
++            "credential",
++            "authorization",
++            "account",
++        ]
++        .iter()
++        .any(|word| lower.contains(word))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{
++        engine::{EngineConfig, Providers},
++        fake::{FakeProvider, Faults},
++        jobs::JobStore,
++    };
++    use super::*;
++
++    struct Fixture {
++        _root: tempfile::TempDir,
++        assets: Arc<ProjectStore>,
++        engine: Arc<Engine>,
++    }
++
++    impl Fixture {
++        fn new() -> Self {
++            let root = tempfile::tempdir().unwrap();
++            let project = root.path().join("project");
++            std::fs::create_dir(&project).unwrap();
++            let assets = Arc::new(
++                ProjectStore::open_with(
++                    &root.path().join("store"),
++                    &project.to_string_lossy(),
++                    Box::new(|| None),
++                )
++                .unwrap(),
++            );
++            let jobs = Arc::new(JobStore::open(assets.dir(), assets.project_id()).unwrap());
++            let providers = Arc::new(Providers::default());
++            providers.register(Arc::new(FakeProvider::new(
++                &root.path().join("remote"),
++                Faults::default(),
++            )));
++            let engine = Arc::new(Engine::new(
++                jobs,
++                assets.clone(),
++                providers,
++                EngineConfig::default(),
++            ));
++            Self {
++                _root: root,
++                assets,
++                engine,
++            }
++        }
++        fn link(&self, account: &str) -> LinkGeneration {
++            LinkGeneration::open(self.assets.clone(), self.engine.clone(), "fake", account).unwrap()
++        }
++        fn input() -> Mutation {
++            serde_json::from_value(json!({"deviceId":"phone","idem":"00000000000000000000000031","projectId":"project","projectPath":"project","request":{"kind":"image","prompt":"A fox","model":"fake-1"},"references":[]})).unwrap()
++        }
++    }
++
++    #[test]
++    fn preparation_survives_reopen_and_one_confirmation_creates_one_queued_job() {
++        let fixture = Fixture::new();
++        let mut input = Fixture::input();
++        let first = fixture.link("account").prepare(&input, 1000).unwrap();
++        assert_eq!(
++            first,
++            fixture.link("account").prepare(&input, 2000).unwrap()
++        );
++        assert!(fixture.engine.jobs().list().unwrap().is_empty());
++        input.preparation_id = Some(input.idem.clone());
++        input.idem = "00000000000000000000000032".into();
++        let job = fixture.link("account").start(&input, 3000).unwrap();
++        assert_eq!(
++            job.id,
++            fixture.link("account").start(&input, 400000).unwrap().id
++        );
++        assert_eq!(fixture.engine.jobs().list().unwrap().len(), 1);
++        assert_eq!(
++            first["preparation"]["estimate"]["credits"],
++            json!(job.estimate.credits)
++        );
++    }
++
++    #[test]
++    fn expired_changed_or_foreign_confirmations_queue_no_work() {
++        let fixture = Fixture::new();
++        let mut input = Fixture::input();
++        fixture.link("account").prepare(&input, 1000).unwrap();
++        input.preparation_id = Some(input.idem.clone());
++        input.idem = "00000000000000000000000032".into();
++        assert_eq!(
++            fixture
++                .link("account")
++                .start(&input, 301000)
++                .unwrap_err()
++                .code,
++            "preparation_expired"
++        );
++        assert_eq!(
++            fixture
++                .link("other-account")
++                .start(&input, 2000)
++                .unwrap_err()
++                .code,
++            "account_changed"
++        );
++        input.request.prompt = "Changed request".into();
++        assert_eq!(
++            fixture
++                .link("account")
++                .start(&input, 2000)
++                .unwrap_err()
++                .code,
++            "preparation_mismatch"
++        );
++        input.request.prompt = "A fox".into();
++        input.device_id = "other-phone".into();
++        assert_eq!(
++            fixture
++                .link("account")
++                .start(&input, 2000)
++                .unwrap_err()
++                .code,
++            "preparation_expired"
++        );
++        assert!(fixture.engine.jobs().list().unwrap().is_empty());
++    }
++
++    #[test]
++    fn refreshing_an_estimate_keeps_one_business_submission_identity() {
++        let fixture = Fixture::new();
++        let mut input = Fixture::input();
++        fixture.link("account").prepare(&input, 1000).unwrap();
++        input.preparation_id = Some(input.idem.clone());
++        input.idem = "00000000000000000000000032".into();
++        input.submission_id = Some("00000000000000000000000039".into());
++        let first = fixture.link("account").start(&input, 2000).unwrap();
++        input.idem = "00000000000000000000000033".into();
++        fixture.link("account").prepare(&input, 302000).unwrap();
++        input.preparation_id = Some(input.idem.clone());
++        input.idem = "00000000000000000000000034".into();
++        assert_eq!(
++            fixture.link("account").start(&input, 303000).unwrap().id,
++            first.id
++        );
++        assert_eq!(fixture.engine.jobs().list().unwrap().len(), 1);
++        input.request.prompt = "Different work".into();
++        input.idem = "00000000000000000000000035".into();
++        fixture.link("account").prepare(&input, 304000).unwrap();
++        input.preparation_id = Some(input.idem.clone());
++        input.idem = "00000000000000000000000036".into();
++        assert_eq!(
++            fixture
++                .link("account")
++                .start(&input, 305000)
++                .unwrap_err()
++                .code,
++            "idempotency_mismatch"
++        );
++        assert_eq!(fixture.engine.jobs().list().unwrap().len(), 1);
++    }
++
++    #[test]
++    fn native_request_hash_matches_the_shared_phone_protocol_vector() {
++        let fixture = Fixture::new();
++        let vector: Value = serde_json::from_str(include_str!(concat!(
++            env!("CARGO_MANIFEST_DIR"),
++            "/../../protocol/vectors/generation-submission.json"
++        )))
++        .unwrap();
++        let mut raw = vector["videoRequest"].clone();
++        let project = raw.as_object_mut().unwrap().remove("projectId").unwrap();
++        let mut input = Fixture::input();
++        input.project_id = project.as_str().unwrap().into();
++        input.request = serde_json::from_value(raw).unwrap();
++        let (_, hash) = fixture.link("account").resolve(&input).unwrap();
++        assert_eq!(
++            hash,
++            vector["videoPreparation"]["preparation"]["requestHash"]
++                .as_str()
++                .unwrap()
++        );
++    }
++
++    #[test]
++    fn engine_requires_the_estimate_the_owner_confirmed() {
++        let fixture = Fixture::new();
++        let input = Fixture::input();
++        let (request, _) = fixture.link("account").resolve(&input).unwrap();
++        let mut estimate = fixture.engine.estimate(&request).unwrap();
++        estimate.credits = Some(999999.0);
++        assert_eq!(
++            fixture
++                .engine
++                .start_confirmed(&request, estimate)
++                .unwrap_err()
++                .code,
++            "estimate_changed"
++        );
++        assert!(fixture.engine.jobs().list().unwrap().is_empty());
++    }
++}
+diff --git a/desktop/src-tauri/src/worker_host/creator_owner.rs b/desktop/src-tauri/src/worker_host/creator_owner.rs
+new file mode 100644
+index 00000000..ee487e79
+--- /dev/null
++++ b/desktop/src-tauri/src/worker_host/creator_owner.rs
+@@ -0,0 +1,295 @@
++use std::path::{Path, PathBuf};
++
++use serde::Deserialize;
++use serde_json::{json, Value};
++
++use crate::creative::{
++    brief, handoff,
++    store::{ImportOptions, StoreRegistry, VersionRequest},
++};
++
++#[derive(Deserialize)]
++#[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
++enum Operation {
++    Assets,
++    Import {
++        path: PathBuf,
++        version: Option<VersionRequest>,
++    },
++    Briefs,
++    Brief {
++        id: String,
++    },
++    Handoffs,
++    Handoff {
++        id: String,
++        version: u32,
++        selected: Vec<String>,
++        copy: Vec<String>,
++        #[serde(rename = "requestId")]
++        request_id: String,
++    },
++    Submit {
++        id: String,
++        version: u32,
++    },
++    Approve {
++        id: String,
++        version: u32,
++        sha256: String,
++    },
++}
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct Request {
++    project_path: PathBuf,
++    command: Operation,
++}
++
++pub(super) fn request(app_data: &Path, input: Value) -> Result<Value, String> {
++    let request: Request = serde_json::from_value(input).map_err(|_| "Invalid Creator input")?;
++    let canonical =
++        std::fs::canonicalize(&request.project_path).map_err(|_| "Project is unavailable")?;
++    if !canonical.is_dir() {
++        return Err("Choose a project folder".into());
++    }
++    let registry = StoreRegistry::default();
++    let project = registry
++        .project(&app_data.join("creative"), &canonical.to_string_lossy())
++        .map_err(|error| error.to_string())?;
++    let result = match request.command {
++        Operation::Assets => json!(project.list(None).map_err(|error| error.to_string())?),
++        Operation::Import { path, version } => {
++            if !path.is_absolute() {
++                return Err("Choose an uploaded file".into());
++            }
++            let options = ImportOptions {
++                source_kind: Some(
++                    if version.is_some() {
++                        "export"
++                    } else {
++                        "upload"
++                    }
++                    .into(),
++                ),
++                parent_asset_ids: version
++                    .as_ref()
++                    .map(|version| vec![version.base_asset_id.clone()])
++                    .unwrap_or_default(),
++                version,
++                ..Default::default()
++            };
++            json!(project
++                .import_file(&path, options)
++                .map_err(|error| error.to_string())?)
++        }
++        Operation::Briefs => json!(brief::list(&project).map_err(|error| error.to_string())?),
++        Operation::Brief { id } => {
++            json!(brief::get(&project, &id).map_err(|error| error.to_string())?)
++        }
++        Operation::Handoffs => json!(handoff::list(&project)),
++        Operation::Handoff {
++            id,
++            version,
++            selected,
++            copy,
++            request_id,
++        } => json!(handoff::create_with_request(
++            &project,
++            &id,
++            version,
++            Some(&selected),
++            &copy,
++            Some(&request_id)
++        )
++        .map_err(|error| error.to_string())?),
++        Operation::Submit { id, version } => {
++            let view = brief::get(&project, &id).map_err(|error| error.to_string())?;
++            let current = view
++                .brief
++                .versions
++                .iter()
++                .find(|entry| entry.version == version)
++                .ok_or("Brief version unavailable")?;
++            if !view.intact {
++                return Err("The brief failed its integrity check".into());
++            }
++            if current.state == "inReview" || current.state == "approved" {
++                json!(current)
++            } else {
++                json!(
++                    brief::submit_for_review(&project, &brief::Actor::User, &id, version)
++                        .map_err(|error| error.to_string())?
++                )
++            }
++        }
++        Operation::Approve {
++            id,
++            version,
++            sha256,
++        } => {
++            let view = brief::get(&project, &id).map_err(|error| error.to_string())?;
++            let current = view
++                .brief
++                .versions
++                .iter()
++                .find(|entry| entry.version == version)
++                .ok_or("Brief version unavailable")?;
++            if !view.intact || current.sha256 != sha256 {
++                return Err("The reviewed brief changed".into());
++            }
++            if current.state == "approved" {
++                json!(current)
++            } else {
++                json!(
++                    brief::approve(&project, &brief::Actor::User, &id, version, &sha256)
++                        .map_err(|error| error.to_string())?
++                )
++            }
++        }
++    };
++    Ok(result)
++}
++
++pub(super) fn discovery() -> Value {
++    json!({
++        "effect":"Read project media and briefs, or import uploaded media through the canonical Creator store",
++        "inputSchema":{"type":"object","required":["projectPath","command"],"properties":{
++            "projectPath":{"type":"string"},
++            "command":{"oneOf":[
++                {"type":"object","required":["operation"],"properties":{"operation":{"enum":["assets","briefs","handoffs"]}},"additionalProperties":false},
++                {"type":"object","required":["operation","id"],"properties":{"operation":{"const":"brief"},"id":{"type":"string"}},"additionalProperties":false},
++                {"type":"object","required":["operation","id","version"],"properties":{"operation":{"const":"submit"},"id":{"type":"string"},"version":{"type":"integer","minimum":1}},"additionalProperties":false},
++                {"type":"object","required":["operation","id","version","sha256"],"properties":{"operation":{"const":"approve"},"id":{"type":"string"},"version":{"type":"integer","minimum":1},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"additionalProperties":false},
++                {"type":"object","required":["operation","id","version","selected","copy","requestId"],"properties":{"operation":{"const":"handoff"},"id":{"type":"string"},"version":{"type":"integer","minimum":1},"selected":{"type":"array","items":{"type":"string"},"minItems":1},"copy":{"type":"array","items":{"type":"string"},"maxItems":20},"requestId":{"type":"string","minLength":1,"maxLength":128}},"additionalProperties":false},
++                {"type":"object","required":["operation","path"],"properties":{"operation":{"const":"import"},"path":{"type":"string"},"version":{"type":"object","required":["operationId","operation","baseAssetId","baseSha256"],"properties":{"operationId":{"type":"string","minLength":1,"maxLength":128},"operation":{"type":"string","minLength":1,"maxLength":128},"baseAssetId":{"type":"string"},"baseSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"jobId":{"type":["string","null"]}},"additionalProperties":false}},"additionalProperties":false}
++            ]}
++        },"additionalProperties":false},
++        "readback":"Read assets, briefs or handoffs for the same project",
++        "retry":"Derived assets use the canonical version operation ID. Repeated unchanged imports reuse the content identity."
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn brief_approval_pins_the_reviewed_hash_and_replays_without_a_second_effect() {
++        let root = tempfile::tempdir().unwrap();
++        let project = root.path().join("project");
++        let app_data = root.path().join("data");
++        std::fs::create_dir(&project).unwrap();
++        let registry = StoreRegistry::default();
++        let store = registry
++            .project(&app_data.join("creative"), &project.to_string_lossy())
++            .unwrap();
++        let input = serde_json::from_value(
++            json!({"title":"Release","deliverable":{"aspectRatio":"16:9","durationMs":1000}}),
++        )
++        .unwrap();
++        let saved = brief::write_version(&store, &brief::Actor::User, None, input).unwrap();
++        let submit = json!({"projectPath":project,"command":{"operation":"submit","id":saved.brief_id,"version":saved.version}});
++        assert_eq!(
++            request(&app_data, submit.clone()).unwrap(),
++            request(&app_data, submit).unwrap()
++        );
++        let approve = json!({"projectPath":project,"command":{"operation":"approve","id":saved.brief_id,"version":saved.version,"sha256":saved.sha256}});
++        let mut wrong = approve.clone();
++        wrong["command"]["sha256"] = json!("0".repeat(64));
++        assert!(request(&app_data, wrong).is_err());
++        let first = request(&app_data, approve.clone()).unwrap();
++        assert_eq!(first["state"], "approved");
++        assert_eq!(first, request(&app_data, approve).unwrap());
++        assert!(discovery()["inputSchema"]["properties"]["command"]["oneOf"]
++            .as_array()
++            .unwrap()
++            .iter()
++            .any(|schema| schema["required"]
++                .as_array()
++                .unwrap()
++                .contains(&json!("sha256"))));
++    }
++
++    #[test]
++    fn an_approved_handoff_replays_one_package_and_rejects_changed_copy() {
++        let root = tempfile::tempdir().unwrap();
++        let project = root.path().join("project");
++        let app_data = root.path().join("data");
++        std::fs::create_dir(&project).unwrap();
++        let file = root.path().join("reference.txt");
++        std::fs::write(&file, "Reference notes").unwrap();
++        let imported = request(
++            &app_data,
++            json!({"projectPath":project,"command":{"operation":"import","path":file}}),
++        )
++        .unwrap();
++        let asset = imported["asset"]["id"].as_str().unwrap();
++        let registry = StoreRegistry::default();
++        let store = registry
++            .project(&app_data.join("creative"), &project.to_string_lossy())
++            .unwrap();
++        let input = serde_json::from_value(json!({"title":"Launch","sources":[asset],"deliverable":{"aspectRatio":"16:9","durationMs":1000}})).unwrap();
++        let saved = brief::write_version(&store, &brief::Actor::User, None, input).unwrap();
++        brief::submit_for_review(&store, &brief::Actor::User, &saved.brief_id, saved.version)
++            .unwrap();
++        brief::approve(
++            &store,
++            &brief::Actor::User,
++            &saved.brief_id,
++            saved.version,
++            &saved.sha256,
++        )
++        .unwrap();
++        let input = json!({"projectPath":project,"command":{"operation":"handoff","id":saved.brief_id,"version":saved.version,"selected":[asset],"copy":["Create the launch"],"requestId":"handoff-one"}});
++        let package = request(&app_data, input.clone()).unwrap();
++        assert_eq!(package, request(&app_data, input.clone()).unwrap());
++        assert_eq!(handoff::list(&store).len(), 1);
++        let mut changed = input;
++        changed["command"]["copy"] = json!(["Different copy"]);
++        assert!(request(&app_data, changed).is_err());
++        assert_eq!(handoff::list(&store).len(), 1);
++    }
++
++    #[test]
++    fn imports_share_the_desktop_store_and_versions_keep_originals() {
++        let root = tempfile::tempdir().unwrap();
++        let project = root.path().join("project");
++        let app_data = root.path().join("data");
++        std::fs::create_dir(&project).unwrap();
++        let file = root.path().join("notes.txt");
++        std::fs::write(&file, "original").unwrap();
++        let first = request(
++            &app_data,
++            json!({"projectPath":project,"command":{"operation":"import","path":file}}),
++        )
++        .unwrap();
++        let asset = &first["asset"];
++        let version = json!({"operationId":"edit-one","operation":"edit-content","baseAssetId":asset["id"],"baseSha256":asset["sha256"]});
++        std::fs::write(&file, "edited").unwrap();
++        let input = json!({"projectPath":project,"command":{"operation":"import","path":file,"version":version}});
++        let saved = request(&app_data, input.clone()).unwrap();
++        assert_eq!(
++            request(&app_data, input).unwrap()["asset"]["id"],
++            saved["asset"]["id"]
++        );
++        let assets = request(
++            &app_data,
++            json!({"projectPath":project,"command":{"operation":"assets"}}),
++        )
++        .unwrap();
++        assert_eq!(assets.as_array().unwrap().len(), 2);
++        assert_eq!(saved["asset"]["parentAssetIds"], json!([asset["id"]]));
++        let registry = StoreRegistry::default();
++        let desktop = registry
++            .project(&app_data.join("creative"), &project.to_string_lossy())
++            .unwrap();
++        assert_eq!(desktop.list(None).unwrap().len(), 2);
++        assert!(request(
++            &app_data,
++            json!({"projectPath":project,"command":{"operation":"assets"},"token":"forged"})
++        )
++        .is_err());
++    }
++}
+diff --git a/desktop/src/features/connections/ManagedConnections.test.tsx b/desktop/src/features/connections/ManagedConnections.test.tsx
+new file mode 100644
+index 00000000..99b10b7e
+--- /dev/null
++++ b/desktop/src/features/connections/ManagedConnections.test.tsx
+@@ -0,0 +1,96 @@
++// @vitest-environment happy-dom
++import { act } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, expect, it, vi } from "vitest";
++import { invoke } from "@tauri-apps/api/core";
++import { ManagedConnections } from "./ManagedConnections";
++import { serverQueryClient } from "../../shared/data/serverQueries";
++import type { ManagedConnection } from "./managed";
++
++vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
++vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
++afterEach(() => {
++  serverQueryClient.clear();
++  vi.clearAllMocks();
++  vi.unstubAllGlobals();
++});
++
++it("requests the key on the selected host, shows action links, and clears the protected field on submit", async () => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const row: ManagedConnection = {
++    id: "connection-one",
++    hostId: "vps",
++    workerId: "sofia",
++    integrationId: "fixture",
++    revision: "v1",
++    name: "Fixture provider",
++    state: "needsKey",
++    checkedAt: null,
++    operations: ["search"],
++    setup: {
++      label: "API key",
++      guideUrl: "https://example.com/keys",
++      permissions: ["search.read"],
++    },
++    probeCost: "One fixture request",
++    actions: [
++      {
++        label: "Continue with your agent",
++        url: "harness://agent?hostId=vps&workerId=sofia",
++      },
++    ],
++  };
++  let release: (value: ManagedConnection) => void = () => {};
++  vi.mocked(invoke).mockImplementation(async (_command, args) => {
++    if ((args as { action: string }).action === "integrations.list")
++      return [row];
++    return new Promise((resolve) => {
++      release = resolve as (value: ManagedConnection) => void;
++    });
++  });
++  const node = document.createElement("div");
++  const root = createRoot(node);
++  await act(async () => {
++    root.render(<ManagedConnections hostId="vps" />);
++    await new Promise((resolve) => setTimeout(resolve, 10));
++  });
++  await act(async () => {
++    await new Promise((resolve) => setTimeout(resolve, 10));
++  });
++  expect(
++    node.querySelector('a[href="https://example.com/keys"]')?.textContent,
++  ).toBe("Create your key");
++  expect(
++    node.querySelector('a[href="harness://agent?hostId=vps&workerId=sofia"]'),
++  ).not.toBeNull();
++  const input = node.querySelector("input")!;
++  expect(input.type).toBe("password");
++  await act(async () => {
++    Object.getOwnPropertyDescriptor(
++      HTMLInputElement.prototype,
++      "value",
++    )!.set!.call(input, "fixture-private-key");
++    input.dispatchEvent(new Event("input", { bubbles: true }));
++    input.dispatchEvent(new Event("change", { bubbles: true }));
++  });
++  await act(async () => {
++    node
++      .querySelector("form")!
++      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
++  });
++  expect(invoke).toHaveBeenCalledWith("worker_host_request", {
++    action: "integrations.connect",
++    expectedHostId: "vps",
++    input: {
++      connectionId: "connection-one",
++      secret: "fixture-private-key",
++      requestId: expect.any(String),
++    },
++  });
++  expect(input.value).toBe("");
++  expect(node.textContent).not.toContain("fixture-private-key");
++  await act(async () => {
++    release({ ...row, state: "connected" });
++  });
++  await act(async () => root.unmount());
++});
+diff --git a/desktop/src/features/connections/ManagedConnections.tsx b/desktop/src/features/connections/ManagedConnections.tsx
+new file mode 100644
+index 00000000..442789c9
+--- /dev/null
++++ b/desktop/src/features/connections/ManagedConnections.tsx
+@@ -0,0 +1,190 @@
++import { useEffect, useState } from "react";
++import { useQuery } from "@tanstack/react-query";
++import { openUrl } from "@tauri-apps/plugin-opener";
++import { serverKeys, serverQueryClient } from "../../shared/data/serverQueries";
++import { managedConnections, type ManagedConnection } from "./managed";
++import { IntegrationStatus } from "./IntegrationStatus";
++
++const labels = {
++  needsKey: "Enter your key to continue.",
++  checking: "Checking access…",
++  connected: "Connected",
++  disconnected: "Disconnected",
++  expired: "Replace the expired key.",
++  scopeDenied: "Check the key's permissions.",
++  quotaReached: "Check your provider quota, then retry.",
++  unavailable: "Check your key and provider connection, then retry.",
++};
++
++export function useManagedConnections(hostId: string | null, enabled = true) {
++  return useQuery(
++    {
++      queryKey: serverKeys.host(hostId, "integration-connections"),
++      queryFn: () => managedConnections(hostId, "list", {}),
++      enabled,
++      refetchInterval: enabled ? 3000 : false,
++    },
++    serverQueryClient,
++  );
++}
++
++export function ManagedConnections({
++  hostId,
++  selectedId,
++}: {
++  hostId: string | null;
++  selectedId?: string;
++}) {
++  const resource = useManagedConnections(hostId);
++  useEffect(() => {
++    if (selectedId && resource.data?.some((row) => row.id === selectedId))
++      document
++        .getElementById(`connection-${selectedId}`)
++        ?.scrollIntoView({ block: "center" });
++  }, [selectedId, resource.data]);
++  if (!resource.data?.length)
++    return resource.isError ? (
++      <p role="status">
++        Could not check integration requests.{" "}
++        <button onClick={() => void resource.refetch()}>Retry</button>
++      </p>
++    ) : null;
++  return (
++    <section aria-label="Agent integration requests">
++      {resource.data.map((row) => (
++        <Connection
++          key={row.id}
++          row={row}
++          hostId={hostId}
++          onChanged={() => void resource.refetch()}
++        />
++      ))}
++    </section>
++  );
++}
++
++function Connection({
++  row,
++  hostId,
++  onChanged,
++}: {
++  row: ManagedConnection;
++  hostId: string | null;
++  onChanged: () => void;
++}) {
++  const [key, setKey] = useState("");
++  const [pending, setPending] = useState(false);
++  const [error, setError] = useState("");
++  const act = async (action: "connect" | "check" | "disconnect") => {
++    if (pending) return;
++    setPending(true);
++    setError("");
++    const secret = key;
++    setKey("");
++    try {
++      await managedConnections(hostId, action, {
++        connectionId: row.id,
++        ...(action === "connect" ? { secret } : {}),
++      });
++      onChanged();
++    } catch {
++      setError(
++        "Could not complete this action. Check the connection and try again.",
++      );
++    } finally {
++      setPending(false);
++    }
++  };
++  return (
++    <article
++      id={`connection-${row.id}`}
++      className="pi-integration"
++      aria-label={`${row.name} connection`}
++    >
++      <div className="pi-integration-row">
++        <strong>{row.name}</strong>
++        <IntegrationStatus
++          status={
++            row.state === "needsKey" || row.state === "disconnected"
++              ? "unconfigured"
++              : row.state === "checking"
++                ? "connecting"
++                : row.state
++          }
++        />
++      </div>
++      <p role="status">{labels[row.state]}</p>
++      {row.checkedAt && (
++        <small>Last checked: {new Date(row.checkedAt).toLocaleString()}</small>
++      )}
++      <ul>
++        <li>
++          Required access:{" "}
++          {row.setup.permissions.join(", ") || row.operations.join(", ")}.
++        </li>
++        {row.state !== "connected" && (
++          <li>
++            <a
++              href={row.setup.guideUrl}
++              onClick={(event) => {
++                event.preventDefault();
++                void openUrl(row.setup.guideUrl);
++              }}
++            >
++              Create your key
++            </a>{" "}
++            on the provider website.
++          </li>
++        )}
++        <li>Connection check: {row.probeCost}</li>
++      </ul>
++      {row.state !== "connected" && (
++        <form
++          onSubmit={(event) => {
++            event.preventDefault();
++            void act("connect");
++          }}
++        >
++          <label>
++            {row.setup.label}
++            <input
++              type="password"
++              autoComplete="off"
++              value={key}
++              onChange={(event) => setKey(event.target.value)}
++              disabled={pending}
++            />
++          </label>
++          <button type="submit" disabled={!key.trim() || pending}>
++            Connect and continue
++          </button>
++        </form>
++      )}
++      {["unavailable", "quotaReached", "scopeDenied"].includes(row.state) && (
++        <button disabled={pending} onClick={() => void act("check")}>
++          Retry connection check
++        </button>
++      )}
++      {row.state === "connected" && (
++        <>
++          <button disabled={pending} onClick={() => void act("check")}>
++            Check connection
++          </button>
++          <button disabled={pending} onClick={() => void act("disconnect")}>
++            Disconnect
++          </button>
++        </>
++      )}
++      <ul>
++        {row.actions
++          .filter((action) => action.label === "Continue with your agent")
++          .map((action) => (
++            <li key={action.url}>
++              <a href={action.url}>{action.label}</a>
++            </li>
++          ))}
++      </ul>
++      {error && <p role="alert">{error}</p>}
++    </article>
++  );
++}
+diff --git a/desktop/src/features/connections/managed.ts b/desktop/src/features/connections/managed.ts
+new file mode 100644
+index 00000000..82f08964
+--- /dev/null
++++ b/desktop/src/features/connections/managed.ts
+@@ -0,0 +1,83 @@
++import { invoke } from "@tauri-apps/api/core";
++
++export type ManagedConnection = {
++  id: string;
++  hostId: string;
++  workerId: string;
++  integrationId: string;
++  revision: string;
++  name: string;
++  state:
++    | "needsKey"
++    | "checking"
++    | "connected"
++    | "disconnected"
++    | "expired"
++    | "scopeDenied"
++    | "quotaReached"
++    | "unavailable";
++  checkedAt: number | null;
++  operations: string[];
++  setup: { label: string; guideUrl: string; permissions: string[] };
++  probeCost: string;
++  actions: { label: string; url: string }[];
++};
++
++export async function managedConnections(
++  hostId: string | null,
++  action: "list",
++  input: Record<string, never>,
++): Promise<ManagedConnection[]>;
++export async function managedConnections(
++  hostId: string | null,
++  action: "connect" | "check" | "disconnect",
++  input: { connectionId: string; secret?: string; requestId?: string },
++): Promise<ManagedConnection>;
++export async function managedConnections(
++  hostId: string | null,
++  action: string,
++  input: object,
++): Promise<ManagedConnection[] | ManagedConnection> {
++  const value: unknown = await invoke("worker_host_request", {
++    action: `integrations.${action}`,
++    input:
++      action === "list" ? input : { requestId: crypto.randomUUID(), ...input },
++    expectedHostId: hostId ?? "local",
++  });
++  const valid = (entry: unknown): entry is ManagedConnection => {
++    if (!entry || typeof entry !== "object") return false;
++    const row = entry as ManagedConnection;
++    return (
++      typeof row.id === "string" &&
++      typeof row.hostId === "string" &&
++      (hostId === null || row.hostId === hostId) &&
++      typeof row.integrationId === "string" &&
++      typeof row.name === "string" &&
++      [
++        "needsKey",
++        "checking",
++        "connected",
++        "disconnected",
++        "expired",
++        "scopeDenied",
++        "quotaReached",
++        "unavailable",
++      ].includes(row.state) &&
++      Array.isArray(row.operations) &&
++      row.operations.every((item) => typeof item === "string") &&
++      typeof row.setup?.label === "string" &&
++      typeof row.setup.guideUrl === "string" &&
++      Array.isArray(row.setup.permissions) &&
++      typeof row.probeCost === "string" &&
++      Array.isArray(row.actions) &&
++      row.actions.every(
++        (item) =>
++          typeof item.label === "string" && typeof item.url === "string",
++      )
++    );
++  };
++  if (action === "list" && Array.isArray(value) && value.every(valid))
++    return value;
++  if (action !== "list" && valid(value)) return value;
++  throw new Error("Invalid integration connection response");
++}
+diff --git a/desktop/src/features/connections/markdownLinks.ts b/desktop/src/features/connections/markdownLinks.ts
+new file mode 100644
+index 00000000..33983d43
+--- /dev/null
++++ b/desktop/src/features/connections/markdownLinks.ts
+@@ -0,0 +1,35 @@
++import { parseIntegrationLink } from "./navigationTarget";
++
++const prefix = "#harness-action=";
++type Node = {
++  tagName?: string;
++  properties?: Record<string, unknown>;
++  children?: Node[];
++};
++
++// Preserve validated app links through the existing Markdown URL sanitizer.
++export function harnessMarkdownLinks() {
++  return (tree: Node) => {
++    const visit = (node: Node) => {
++      const href = node.properties?.href;
++      if (
++        node.tagName === "a" &&
++        typeof href === "string" &&
++        parseIntegrationLink(href)
++      )
++        node.properties!.href = `${prefix}${encodeURIComponent(href)}`;
++      node.children?.forEach(visit);
++    };
++    visit(tree);
++  };
++}
++
++export function appMarkdownHref(href: string | undefined) {
++  if (!href?.startsWith(prefix)) return href;
++  try {
++    const url = decodeURIComponent(href.slice(prefix.length));
++    return parseIntegrationLink(url) ? url : undefined;
++  } catch {
++    return undefined;
++  }
++}
+diff --git a/desktop/src/features/connections/navigation.test.ts b/desktop/src/features/connections/navigation.test.ts
+new file mode 100644
+index 00000000..6a28bbe6
+--- /dev/null
++++ b/desktop/src/features/connections/navigation.test.ts
+@@ -0,0 +1,30 @@
++import { describe, expect, it } from "vitest";
++import { parseIntegrationLink } from "./navigation";
++
++describe("integration navigation", () => {
++  it("keeps the host and integration identities together", () => {
++    expect(
++      parseIntegrationLink(
++        "harness://integration?hostId=vps&connectionId=connection-one",
++      ),
++    ).toEqual({
++      hostId: "vps",
++      view: "integrations",
++      connectionId: "connection-one",
++    });
++    expect(
++      parseIntegrationLink("harness://agent?hostId=vps&workerId=sofia"),
++    ).toEqual({ hostId: "vps", view: "messages", workerId: "sofia" });
++  });
++  it("rejects duplicate identity, credential parameters and other destinations", () => {
++    for (const value of [
++      "harness://integration?hostId=vps&hostId=mac&connectionId=one",
++      "harness://integration?hostId=vps&connectionId=one&secret=private",
++      "https://example.com?hostId=vps&connectionId=one",
++      "harness://integration/other?hostId=vps&connectionId=one",
++      "harness://integration?hostId=vps&connectionId=../other",
++      "harness://agent?hostId=vps&connectionId=one",
++    ])
++      expect(parseIntegrationLink(value)).toBeNull();
++  });
++});
+diff --git a/desktop/src/features/connections/navigation.ts b/desktop/src/features/connections/navigation.ts
+new file mode 100644
+index 00000000..d7379627
+--- /dev/null
++++ b/desktop/src/features/connections/navigation.ts
+@@ -0,0 +1,55 @@
++import { useEffect, useState } from "react";
++import { invoke } from "@tauri-apps/api/core";
++import { hostConnections } from "../../platform/tauri/hostConnections";
++import { setHostCatalog } from "../devices/hostCatalog";
++
++export {
++  parseIntegrationLink,
++  type IntegrationNavigation,
++} from "./navigationTarget";
++import {
++  parseIntegrationLink,
++  type IntegrationNavigation,
++} from "./navigationTarget";
++
++export async function selectIntegrationHost(
++  destination: IntegrationNavigation,
++) {
++  const hosts = await hostConnections("status", {});
++  const local = await invoke<{ hostId: string }>("worker_host_request", {
++    action: "host.status",
++    input: {},
++    expectedHostId: "local",
++  });
++  const hostId =
++    destination.hostId === local.hostId ? null : destination.hostId;
++  if (hostId !== null && !hosts.hosts.some((host) => host.id === hostId))
++    throw new Error("This computer is not connected");
++  if (hosts.selectedHostId !== hostId)
++    setHostCatalog(await hostConnections("select", { hostId }));
++}
++
++export function useIntegrationNavigation(
++  navigate: (target: IntegrationNavigation) => Promise<void>,
++) {
++  const [error, setError] = useState<string>();
++  useEffect(() => {
++    const click = (event: MouseEvent) => {
++      const target =
++        event.target instanceof Element ? event.target.closest("a") : null;
++      if (!target?.href.startsWith("harness:")) return;
++      const destination = parseIntegrationLink(target.href);
++      if (!destination) return;
++      event.preventDefault();
++      setError(undefined);
++      void navigate(destination).catch(() =>
++        setError(
++          "Could not open this link. Check that its computer is connected.",
++        ),
++      );
++    };
++    document.addEventListener("click", click, true);
++    return () => document.removeEventListener("click", click, true);
++  }, [navigate]);
++  return error;
++}
+diff --git a/desktop/src/features/connections/navigationTarget.ts b/desktop/src/features/connections/navigationTarget.ts
+new file mode 100644
+index 00000000..63cecc96
+--- /dev/null
++++ b/desktop/src/features/connections/navigationTarget.ts
+@@ -0,0 +1,39 @@
++export type IntegrationNavigation = {
++  hostId: string;
++  view: "integrations" | "messages";
++  connectionId?: string;
++  workerId?: string;
++};
++export function parseIntegrationLink(
++  value: string,
++): IntegrationNavigation | null {
++  try {
++    const url = new URL(value);
++    if (
++      url.protocol !== "harness:" ||
++      !["integration", "agent"].includes(url.hostname) ||
++      url.username ||
++      url.password ||
++      url.port ||
++      url.hash ||
++      url.pathname
++    )
++      return null;
++    const hostId = url.searchParams.get("hostId");
++    const field = url.hostname === "integration" ? "connectionId" : "workerId";
++    const id = url.searchParams.get(field);
++    if (
++      [...url.searchParams.keys()].length !== 2 ||
++      !/^[A-Za-z0-9_-]{1,128}$/.test(hostId ?? "") ||
++      !/^[A-Za-z0-9_-]{1,128}$/.test(id ?? "")
++    )
++      return null;
++    return {
++      hostId: hostId!,
++      view: url.hostname === "integration" ? "integrations" : "messages",
++      [field]: id!,
++    };
++  } catch {
++    return null;
++  }
++}
+diff --git a/desktop/tests/ui/managed-integrations.spec.ts b/desktop/tests/ui/managed-integrations.spec.ts
+new file mode 100644
+index 00000000..a8f40f7b
+--- /dev/null
++++ b/desktop/tests/ui/managed-integrations.spec.ts
+@@ -0,0 +1,66 @@
++import { test, expect } from "./fixtures";
++
++test("agent-created connection requests a protected key in Integrations and provides host-specific links", async ({
++  page,
++}) => {
++  await page.addInitScript(() => {
++    let connected = false;
++    const row = () => ({
++      id: "fixture-connection",
++      hostId: "fixture-vps",
++      workerId: "fixture-agent",
++      integrationId: "unknown-provider",
++      revision: "v1",
++      name: "Unknown provider",
++      state: connected ? "connected" : "needsKey",
++      checkedAt: connected ? 1 : null,
++      operations: ["read"],
++      setup: {
++        label: "Provider API key",
++        guideUrl: "https://example.com/account/keys",
++        permissions: ["read"],
++      },
++      probeCost: "Free fixture request",
++      actions: [
++        {
++          label: "Continue with your agent",
++          url: "harness://agent?hostId=fixture-vps&workerId=fixture-agent",
++        },
++      ],
++    });
++    window.__HARNESS_IPC_HANDLERS__ = {
++      worker_host_request: (input: { action: string }) => {
++        if (input.action === "integrations.list") return [row()];
++        if (input.action === "integrations.connect") {
++          connected = true;
++          return row();
++        }
++        return [];
++      },
++    };
++  });
++  await page.goto("/");
++  await page
++    .getByRole("navigation", { name: "Projects" })
++    .getByRole("button", { name: "Inbox", exact: true })
++    .click();
++  const hub = page.getByTestId("personal-inbox");
++  await hub.getByRole("button", { name: "Integrations", exact: true }).click();
++  const row = hub.getByRole("article", { name: "Unknown provider connection" });
++  await expect(
++    row.getByRole("link", { name: "Create your key" }),
++  ).toHaveAttribute("href", "https://example.com/account/keys");
++  await expect(
++    row.getByRole("link", { name: "Continue with your agent" }),
++  ).toHaveAttribute(
++    "href",
++    "harness://agent?hostId=fixture-vps&workerId=fixture-agent",
++  );
++  const key = row.getByLabel("Provider API key");
++  await expect(key).toHaveAttribute("type", "password");
++  await key.fill("fixture-private-key");
++  await row.getByRole("button", { name: "Connect and continue" }).click();
++  await expect(row.getByRole("status")).toHaveText("Connected");
++  await expect(key).toHaveCount(0);
++  await expect(hub).not.toContainText("fixture-private-key");
++});

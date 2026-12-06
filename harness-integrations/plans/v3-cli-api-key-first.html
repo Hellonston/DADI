@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent Built Integrations</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: sticky contents rail on the left, one reading column on the right. Figures are the only cards. Light theme only, by decision. */
+:root {
+  color-scheme: light;
+  --bg: #eef1f5;
+  --surface: #fcfcfb;
+  --surface-2: #f1f3f6;
+  --ink: #14181f;
+  --ink-2: #434b59;
+  --ink-3: #69717f;
+  --line: #d9dee6;
+  --grid: #e6e9ee;
+  --accent: #2a78d6;
+  --accent-ink: #1c5cab;
+  --accent-soft: #e3edfa;
+  --on-accent: #ffffff;
+  --s1: #2a78d6;
+  --good: #0ca30c;
+  --serious: #ec835a;
+  --crit: #d03b3b;
+  --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px/1.6 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+a { color: var(--accent-ink); text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--surface-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+p { margin: 0; max-width: 66ch; }
+
+.shell {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  gap: 56px;
+  max-width: 1160px;
+  margin-inline: auto;
+  padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 44px 96px;
+}
+.rail { position: sticky; top: 32px; align-self: start; display: flex; flex-direction: column; gap: 28px; min-width: 0; }
+.rail ul { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--line); }
+.rail a { display: block; padding: 5px 0 5px 14px; margin-left: -1px; border-left: 2px solid transparent; color: var(--ink-2); text-decoration: none; font-size: 14px; }
+.rail a:hover { color: var(--ink); border-left-color: var(--accent); }
+.rail-note { font-size: 13px; color: var(--ink-3); line-height: 1.5; }
+.rail-note b { color: var(--ink-2); font-weight: 600; }
+main { display: flex; flex-direction: column; gap: 64px; min-width: 0; }
+section { display: flex; flex-direction: column; gap: 22px; scroll-margin-top: 28px; min-width: 0; }
+
+.eyebrow { font: 500 11.5px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); margin: 0; }
+h1 { font-size: clamp(32px, 5vw, 50px); line-height: 1.08; font-weight: 700; letter-spacing: -0.022em; }
+h2 { font-size: clamp(23px, 2.8vw, 28px); line-height: 1.2; font-weight: 600; letter-spacing: -0.012em; }
+h3 { font-size: 17px; line-height: 1.35; font-weight: 600; }
+.lede { font-size: 18px; line-height: 1.55; color: var(--ink-2); }
+
+/* Header */
+.head { display: flex; flex-direction: column; gap: 20px; padding-bottom: 36px; border-bottom: 1px solid var(--line); }
+.head-top { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.label { display: inline-flex; align-items: center; gap: 7px; font: 500 12px/1 var(--font-mono); padding: 6px 11px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
+.label svg { flex: none; }
+.label.rec { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* Decision box */
+.ask { display: flex; flex-direction: column; gap: 6px; padding: 20px 22px; background: var(--accent-soft); border-radius: 10px; }
+.ask .eyebrow { color: var(--accent-ink); }
+.ask p { color: var(--ink); max-width: 70ch; }
+
+/* Stat strip */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-block: 1px solid var(--line); }
+.stat { padding: 18px 16px 18px 0; display: flex; flex-direction: column; gap: 2px; }
+.stat + .stat { padding-left: 20px; border-left: 1px solid var(--line); }
+.stat b { font: 600 34px/1.15 var(--font-body); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--ink-3); }
+@media (max-width: 640px) {
+  .stats { grid-template-columns: 1fr 1fr; }
+  .stat:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+}
+
+/* Figures */
+.fig { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.fig-scroll { overflow-x: auto; min-width: 0; }
+.fig svg { display: block; width: 100%; height: auto; color: var(--ink-3); }
+.fig figcaption { font-size: 14px; color: var(--ink-2); max-width: 72ch; }
+.fig figcaption b { color: var(--ink); font-weight: 600; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; margin-right: 8px; }
+
+svg .ttl { font: 600 13px var(--font-body); fill: var(--ink); }
+svg .sub { font: 400 11px var(--font-mono); fill: var(--ink-3); }
+svg .lbl { font: 500 12px var(--font-mono); fill: var(--ink-2); }
+svg .tick { font: 400 11.5px var(--font-mono); fill: var(--ink-3); }
+svg .lane { font: 500 11px var(--font-mono); fill: var(--ink-3); letter-spacing: 0.1em; }
+svg .zone { font: 500 11px var(--font-mono); fill: var(--accent-ink); letter-spacing: 0.08em; }
+svg .barlbl { font: 500 12px var(--font-mono); fill: var(--on-accent); }
+svg .mk { font: 700 11.5px var(--font-body); fill: var(--surface); }
+svg .node { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.5; }
+svg .node.new { fill: var(--accent-soft); stroke: var(--accent); }
+svg .grid { stroke: var(--grid); stroke-width: 1; }
+svg .axis { stroke: var(--line); stroke-width: 1.5; }
+svg .flow { stroke: var(--ink-3); stroke-width: 1.5; fill: none; }
+svg .flow.back { stroke-dasharray: 5 4; }
+
+/* Tables */
+.tbl { overflow-x: auto; min-width: 0; }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14.5px; }
+th { font: 500 11px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); text-align: left; padding: 0 14px 10px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 13px 14px 13px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th:first-child, td:first-child { padding-left: 12px; }
+td.num, th.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+tr.rec td { background: var(--accent-soft); }
+tr.rec .label.rec, .opt.rec .label.rec { background: var(--surface); }
+td .name { font-weight: 600; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+
+/* Risks */
+.risk-wrap { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.risk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.risk-list li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 14px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.risk-list li:first-child { padding-top: 0; }
+.rid { width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--surface); font: 600 11.5px/28px var(--font-body); text-align: center; }
+.risk-list .what { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-weight: 600; }
+.risk-list .fix { grid-column: 2; color: var(--ink-2); font-size: 14.5px; }
+@media (max-width: 860px) { .risk-wrap { grid-template-columns: 1fr; } }
+
+/* Decisions */
+.settled { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 32px; }
+.settled div { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 12px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.settled svg { grid-row: 1 / span 2; margin-top: 2px; color: var(--good); }
+.settled dt { font-weight: 600; }
+.settled dd { margin: 0; color: var(--ink-2); font-size: 14.5px; }
+.decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.decision { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.decision p { font-size: 14.5px; color: var(--ink-2); }
+.opts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.opt { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14.5px; }
+.opt .radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--ink-3); margin-top: 3px; }
+.opt.rec { border-color: var(--accent); background: var(--accent-soft); }
+.opt.rec .radio { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 4px, transparent 4.5px); }
+.opt b { font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.opt span.why { grid-column: 2; color: var(--ink-2); font-size: 13.5px; }
+
+/* Checklist and parts */
+.done { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 32px; }
+.done li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.done svg { margin-top: 2px; color: var(--ink-3); }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 32px; margin: 0; }
+.parts div { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.parts dt { font-weight: 600; }
+.parts dd { margin: 2px 0 0; color: var(--ink-2); font-size: 14.5px; }
+.foot { font-size: 13px; color: var(--ink-3); padding-top: 20px; border-top: 1px solid var(--line); max-width: none; }
+
+@media (max-width: 960px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 28px 72px; }
+  .rail { position: static; gap: 14px; }
+  .rail ul { flex-direction: row; flex-wrap: wrap; border-left: 0; gap: 6px; margin-top: 10px; }
+  .rail a { padding: 6px 12px; margin: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+  .rail a:hover { border-color: var(--accent); }
+  .rail-note { display: none; }
+  main { gap: 52px; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <aside class="rail">
+    <nav aria-label="Contents">
+      <p class="eyebrow">Contents</p>
+      <ul>
+        <li><a href="#summary">What changes</a></li>
+        <li><a href="#ownership">Who creates each part</a></li>
+        <li><a href="#flow">How an integration reaches Harness</a></li>
+        <li><a href="#contract">The package contract</a></li>
+        <li><a href="#runtime">Reusable Harness support</a></li>
+        <li><a href="#decisions">Decisions</a></li>
+        <li><a href="#verification">Verification and acceptance</a></li>
+        <li><a href="#evidence">Evidence and draft</a></li>
+      </ul>
+    </nav>
+    
+  </aside>
+
+  <main>
+
+    <header class="head">
+      <div class="head-top">
+        <p class="eyebrow">Plan · Draft 3 · 2026-11-08</p>
+        <span class="label">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5.5"/><path d="M7 4v3.2l2 1.3"/></svg>
+          Awaiting approval
+        </span>
+      </div>
+      <h1>Agent Built Integrations</h1>
+      <p class="lede">Agents choose the simplest supported setup and create each integration flow. Users enter missing API keys in the Integrations tab.</p>
+    </header>
+
+<section id="summary" aria-labelledby="h-summary">
+<h2 id="h-summary">What changes</h2>
+<p>Agents research, create, register, test, and maintain integration flows. Harness supplies the reusable execution and authentication interface.</p>
+<p>Prefer the simplest supported CLI setup with an API key when it provides the requested access. Request missing keys in the Integrations tab.</p>
+<p>A new integration arrives as a versioned package. The package defines its connection flow, tools, permissions, probes, and recovery behavior.</p>
+<div class="ask"><p class="eyebrow">Your decision</p><p>Approve the shared interface, agent skill, package contract, client support, and verification below.</p><p>Approval includes delivery to main, updated Mac and iOS packages, and deployment to the dedicated Harness VPS identity.</p></div>
+<p>Exa and GitHub are acceptance cases. Their flows must use the same package interface available to future agents.</p>
+</section>
+<section id="ownership" aria-labelledby="h-ownership"><h2 id="h-ownership">Who creates each part</h2>
+<div class="tbl"><table><thead><tr><th>Owner</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td>Harness</td><td>Provide host discovery, package registration, credential storage, consent presentation, callback delivery, scoped execution, durable state, and receipts.</td></tr>
+<tr><td>Agent</td><td>Research the requested provider. Create the integration package and its flow. Register the package through discovery. Test actual tools and recovery.</td></tr>
+<tr><td>User</td><td>Enter keys in Integrations or provide provider consent when required. Choose requested access. Test GitHub from zero after delivery.</td></tr>
+<tr><td>Shared skill</td><td>Teach machine ownership, package creation, registration, authentication, testing, and evidence. Load these instructions for every agent provider.</td></tr>
+</tbody></table></div>
+<p>Adding a provider must not require a new Harness provider branch, custom screen, or application rebuild.</p>
+</section>
+<section id="flow" aria-labelledby="h-flow"><h2 id="h-flow">How an integration reaches Harness</h2>
+<figure class="fig">
+<div class="fig-scroll">
+<svg viewBox="0 0 960 278" style="min-width:760px" role="img" aria-label="The agent creates a versioned integration package. Harness registers the package and manages its execution on the owning host.">
+<defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text class="lane" x="20" y="24">AGENT CREATES</text>
+<rect class="node" x="20" y="42" width="170" height="56" rx="8"/>
+<text class="ttl" x="36" y="67">Provider docs</text>
+<text class="sub" x="36" y="85">Methods and scopes</text>
+<rect class="node new" x="270" y="42" width="170" height="56" rx="8"/>
+<text class="ttl" x="286" y="67">Agent builds</text>
+<text class="sub" x="286" y="85">Flow, tools, tests</text>
+<rect class="node new" x="520" y="42" width="170" height="56" rx="8"/>
+<text class="ttl" x="536" y="67">Versioned package</text>
+<text class="sub" x="536" y="85">Stored in project</text>
+<rect class="node" x="770" y="42" width="170" height="56" rx="8"/>
+<text class="ttl" x="786" y="67">Host registration</text>
+<text class="sub" x="786" y="85">Validate and install</text>
+<g class="flow">
+<line x1="196" y1="70" x2="264" y2="70" marker-end="url(#ah1)"/>
+<line x1="446" y1="70" x2="514" y2="70" marker-end="url(#ah1)"/>
+<line x1="696" y1="70" x2="764" y2="70" marker-end="url(#ah1)"/>
+</g>
+<text class="lbl" x="230" y="60" text-anchor="middle">researches</text>
+<text class="lbl" x="480" y="60" text-anchor="middle">produces</text>
+<text class="lbl" x="730" y="60" text-anchor="middle">registers</text>
+<text class="lane" x="20" y="184">HARNESS EXECUTES</text>
+<rect class="node" x="20" y="202" width="170" height="56" rx="8"/>
+<text class="ttl" x="36" y="227">User device</text>
+<text class="sub" x="36" y="245">Consent or key input</text>
+<rect class="node" x="270" y="202" width="170" height="56" rx="8"/>
+<text class="ttl" x="286" y="227">Owning host</text>
+<text class="sub" x="286" y="245">Flow and credential</text>
+<rect class="node" x="520" y="202" width="170" height="56" rx="8"/>
+<text class="ttl" x="536" y="227">Scoped broker</text>
+<text class="sub" x="536" y="245">Tools and grants</text>
+<rect class="node" x="770" y="202" width="170" height="56" rx="8"/>
+<text class="ttl" x="786" y="227">Agent result</text>
+<text class="sub" x="786" y="245">Verified receipt</text>
+<g class="flow">
+<line x1="196" y1="230" x2="264" y2="230" marker-end="url(#ah1)"/>
+<line x1="446" y1="230" x2="514" y2="230" marker-end="url(#ah1)"/>
+<line x1="696" y1="230" x2="764" y2="230" marker-end="url(#ah1)"/>
+</g>
+<text class="lbl" x="230" y="220" text-anchor="middle">secure Link</text>
+<text class="lbl" x="480" y="220" text-anchor="middle">authorizes</text>
+<text class="lbl" x="730" y="220" text-anchor="middle">executes</text>
+</svg>
+</div>
+<figcaption><b>Fig. 1</b>The agent defines provider behavior. Harness owns credentials, machine routing, permissions, and durable execution.</figcaption>
+</figure>
+</section>
+<section id="contract" aria-labelledby="h-contract"><h2 id="h-contract">The package contract</h2>
+<div class="tbl"><table><thead><tr><th>Package content</th><th>Required behavior</th></tr></thead><tbody>
+<tr><td>Identity and source</td><td>Record contract version, integration ID, revision, documentation, source, dependencies, and host compatibility.</td></tr>
+<tr><td>Transport</td><td>Describe HTTP, remote MCP, or an approved local process. MCP means Model Context Protocol.</td></tr>
+<tr><td>Connection flow</td><td>Prefer the simplest supported CLI setup. Declare credential input in Integrations, authentication steps, credential binding, connection checks, and recovery.</td></tr>
+<tr><td>Credential request</td><td>Describe protected fields, required access, and the official key creation link. Bind each request to its integration and owning host.</td></tr>
+<tr><td>Provider logic</td><td>Keep provider details inside the package. Use declarative definitions when sufficient. Support versioned adapter entry points when custom code is necessary.</td></tr>
+<tr><td>Tools and effects</td><td>Declare input schemas, output schemas, permissions, external effects, deadlines, and retry guarantees.</td></tr>
+<tr><td>Discovery and recovery</td><td>Declare a live probe, probe cost, credential renewal, transport recovery, and outcome checks.</td></tr>
+<tr><td>Verification</td><td>Include behavior tests and an acceptance operation. Record package revision, host identity, grants, and results.</td></tr>
+</tbody></table></div>
+<p>The host checks packages before activation. Generated code receives only the permissions granted through the existing broker.</p>
+<p>Use an existing CLI or MCP setup when sufficient. Agent packages can describe that setup without custom provider code.</p>
+<p>Credentials remain behind host credential references. A package cannot grant itself additional access.</p>
+<p>A missing provider requirement produces a precise blocker. An agent must not invent application credentials or unsupported redirect addresses.</p>
+</section>
+<section id="runtime" aria-labelledby="h-runtime"><h2 id="h-runtime">Reusable Harness support</h2>
+<ul><li>Extend the existing capability catalog and broker with package lifecycle commands and typed discovery.</li><li>Keep definition, connection, credential reference, grants, tools, and receipt identities consistent.</li><li>Bind authentication to the owning host, integration, account, flow, state, and expiry.</li><li>Request missing keys in the Integrations tab. Store them on the owning host and resume the saved flow.</li><li>Use OAuth or a device flow when required, explicitly requested, or simpler for the requested access.</li><li>Present required provider consent on the user device. Deliver supported callbacks to the owning host.</li><li>Persist connection state and supported credential renewal. Reconnect transport sessions with bounded retries.</li><li>Render progress, credential prompts, status, and recovery from the package contract on desktop and iOS.</li></ul>
+<p>API keys do not enter chat, agent arguments, logs, or receipts. The agent receives a credential reference and connection result.</p>
+<p>Show missing keys, invalid credentials, and required permissions in the selected integration view.</p>
+<p>Use generic authentication and transport methods. Keep provider names and custom request logic inside integration packages.</p>
+<p>A loopback callback resolves on the user device. Use a supported helper or secure submission when the owning host differs.</p>
+<p>Do not replay an uncertain mutation without a provider guarantee or outcome check.</p>
+</section>
+<section id="decisions" aria-labelledby="h-decisions"><h2 id="h-decisions">Decisions</h2>
+<div class="decisions"><article class="decision"><h3>How do agents add providers?</h3><ul class="opts"><li class="opt rec"><span class="radio"></span><b>Register versioned integration packages <span class="label rec">Recommended</span></b><span class="why">Agents create flows, adapters, and tests in the owning project. The running host loads supported packages without application changes.</span></li><li class="opt"><span class="radio"></span><b>Generate a Harness patch for every provider</b><span class="why">Each integration requires a platform release. This does not meet the requested independent creation workflow.</span></li></ul></article>
+<article class="decision"><h3>Where does the skill belong?</h3><ul class="opts"><li class="opt rec"><span class="radio"></span><b>Shared guidance plus project procedures <span class="label rec">Recommended</span></b><span class="why">General machine guidance stays at user scope. Harness procedures live in <code>.agents/skills/harness-integrations/</code> and reach every worker.</span></li><li class="opt"><span class="radio"></span><b>Project procedures only</b><span class="why">Harness workers receive the guidance. Agents outside this project receive no shared machine guidance.</span></li></ul></article>
+<article class="decision"><h3>What does approval authorize?</h3><ul class="opts"><li class="opt rec"><span class="radio"></span><b>Tested delivery to the existing installation <span class="label rec">Recommended</span></b><span class="why">Merge source and deliver packages and the dedicated VPS update after required checks and independent review. Preserve pairing and conversations.</span></li><li class="opt"><span class="radio"></span><b>Reviewable branch only</b><span class="why">Create the implementation and evidence. Keep installed clients and the VPS unchanged.</span></li></ul></article></div>
+<p>GitHub key entry or required provider consent remains your action during the later test. Live acceptance permits one bounded Exa search and GitHub identity and repository reads.</p>
+<p>Exa can charge for its search. Approval does not authorize publishing content or changing repositories through GitHub.</p>
+</section>
+<section id="verification" aria-labelledby="h-verification"><h2 id="h-verification">Verification and acceptance</h2>
+<p>Extend <code>.agents/verification.yaml</code> with these journeys. Preserve existing blocking gates and trust rules.</p>
+<ul class="done">
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>A fresh agent reads the skill and creates an integration package from provider documentation.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>The agent registers the package through Harness. No engineer adds a provider branch or changes the application.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>An agent creates the Exa package with the simplest supported CLI setup and imports the existing credential.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>Sofia completes a search through Harness. The app shows the same verified connection.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>Your GitHub test starts with no installed GitHub package or saved Harness GitHub credentials.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>The agent creates and registers GitHub support. Key entry or required consent completes in Integrations, and access reaches the VPS worker.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>An API-key test requests the key in Integrations. The agent continues without a browser authorization flow.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>Invalid keys produce an actionable error in Integrations. Replacing the key resumes the same saved flow.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>A separate test uses an additional provider fixture that the runtime implementation did not anticipate.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>The additional package works without changes to Harness core. Package tests cover its actual operation.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>Access survives a new agent session, client reconnect, and controlled host restart.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>Wrong callbacks, replay, cancellation, expiry, missing scopes, quotas, transport failure, and revoked grants produce explicit outcomes.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/></svg><span>The same package works through Codex, Claude, and OMP. Another project or host cannot use it without permission.</span></li>
+</ul>
+<p>Run the applicable Node, Rust, TypeScript, Swift, client, and compatibility checks at the delivered revision.</p>
+<p>Use isolated profiles for automated tests. Record native iOS evidence through device tools.</p>
+<p>Require independent behavior and maintainability review before publication. Record missing credentials, devices, or checks as explicit blockers.</p>
+</section>
+<section id="evidence" aria-labelledby="h-evidence"><h2 id="h-evidence">Evidence and draft</h2>
+<p>Sofia configured Exa in the VPS Codex account. The Harness capability catalog remained empty, and Sofia had no integration grants.</p>
+<p>The earlier OAuth flow returned to a loopback address on a different device. The shared machine and callback support addresses this failure.</p>
+<p><a href="https://github.com/pingdotgg/t3code/blob/4549bee918ec8bb877f1e21a82c51d562b178406/packages/shared/src/codexAuthHandoff.ts">T3 callback handoff</a> binds a flow to its environment and checks its redirect.</p>
+<p><a href="https://github.com/pingdotgg/t3code/blob/4549bee918ec8bb877f1e21a82c51d562b178406/docs/orchestration-v2/orchestrator-mcp-server.md">T3 agent tools</a> use an app-owned endpoint and scoped session credentials.</p>
+<p><a href="https://github.com/pingdotgg/t3code/blob/4549bee918ec8bb877f1e21a82c51d562b178406/docs/internals/connection-runtime.md">T3 connection runtime</a> centralizes connection recovery. These sources inform the shared machinery.</p>
+<p>The skill draft is <code>/tmp/harness-integrations-20261108/harness-integrations.skill-draft.md</code>. The package outline is <code>/tmp/harness-integrations-20261108/package-contract-draft.json</code>.</p>
+<p>Both drafts describe proposed interfaces. They are not installed or executable contracts.</p>
+</section>
+
+  </main>
+</div>
+</body>
+</html>
