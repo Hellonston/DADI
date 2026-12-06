@@ -132,6 +132,17 @@ def expected_actions(gold):
     return list(groups.values())
 
 
+def form_identity(url, method, base=""):
+    try:
+        target = urlsplit(urljoin(base, url))
+        if target.scheme not in ("http", "https") or not target.hostname or not method:
+            return None
+        port = target.port or (443 if target.scheme == "https" else 80)
+        return (target.scheme, target.hostname, port, method.upper(), target.path or "/")
+    except ValueError:
+        return None
+
+
 def catalog_evidence(entries, mapping):
     """Collect request and redirect matches by catalog action verb, workflow references, and step paths."""
     indices, destinations, preserved, paths = set(), set(), set(), set()
@@ -151,18 +162,24 @@ def catalog_evidence(entries, mapping):
         verb = action.get("verb")
         for step in action.get("steps") or []:
             index = step.get("har_index")
-            request = entries[index]["request"] if type(index) is int and 0 <= index < len(entries) else {}
+            entry = entries[index] if type(index) is int and 0 <= index < len(entries) else {}
+            request = entry.get("request", {})
             recorded = request.get("url", "")
             if recorded:
                 indices.add((index, verb))
             source = step.get("recorded_url") or recorded or step.get("url") or step.get("path_template") or ""
             method = step.get("method") or request.get("method")
-            if source and method:
-                paths.add((method.upper(), urlsplit(source).path or "/"))
+            identity = form_identity(source, method, recorded)
+            if identity:
+                paths.add(identity)
             for dependency in step.get("depends_on") or []:
                 preserved.add(dependency.get("from_har_index"))
-            location = (step.get("response") or {}).get("location")
-            if location:
+            response = step.get("response") or {}
+            captured = entry.get("response") or {}
+            status = captured.get("status", response.get("status"))
+            location = next((h["value"] for h in captured.get("headers", []) if h["name"].lower() == "location"),
+                            response.get("location"))
+            if isinstance(status, int) and 300 <= status < 400 and isinstance(location, str) and location.strip():
                 preserved.add(index)
                 destinations.add((urldefrag(urljoin(source, location)).url, verb))
     return indices, destinations, preserved, paths
@@ -229,7 +246,11 @@ def score_capture(har_entries, gold, decisions, mapping=None):
     if mapping is not None:
         indices, destinations, preserved, paths = catalog_evidence(har_entries, mapping)
         preserved_count = sum(key in workflow and i in preserved for i, key in enumerate(ids))
-        leaked = sum((form["method"].upper(), urlsplit(form["action"]).path or "/") in paths for form in forms)
+        origins = {identity[:3]: entry["request"]["url"] for entry in har_entries
+                   if (identity := form_identity(entry["request"]["url"], "GET"))}
+        base = next(iter(origins.values())) if len(origins) == 1 else ""
+        leaked = sum(form_identity(form["action"], form["method"], form.get("page") or base) in paths
+                     for form in forms)
         for action in expected:
             verb = action["verb"]
             if not any((i, verb) in indices or (urldefrag(entry["request"]["url"]).url, verb) in destinations

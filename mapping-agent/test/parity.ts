@@ -25,6 +25,7 @@ const CASES = [
   { name: "shared-label", files: [], task: "Search regulations and view records", actions: "search regulations,view record" },
   { name: "filter-result", files: [], task: "Consult editions by date and search rates" },
   { name: "mapper-regressions", files: [], task: "Check account balance" },
+  { name: "generalist-results", files: [], task: "Show both the default and adjusted results" },
   { name: "selection-trigger", files: ["network.har", "actions.jsonl"].map(f =>
     [join(M, "eval", "captures", "pensiones_filters", f), f]), task: readFileSync(join(M, "eval", "captures", "pensiones_filters", "task.md"), "utf8") },
 ] as { name: string; files: string[][]; site?: string; taskFile?: string; task?: string; actions?: string }[];
@@ -160,7 +161,7 @@ function writeMapperRegressions(dir: string) {
     { method: "GET", path: "/download?report=annual", mimeType: "text/html", text: "", location: "/artifact/opaque" },
     { method: "GET", path: "/artifact/opaque", mimeType: "application/pdf", text: "" },
     { method: "GET", path: "/lookup?id=89", mimeType: "text/html",
-      text: '<form><input name="search"><input type="hidden" name="csrf" value="nonce123"><p>Account balance is 42.</p></form>' },
+      text: '<form><input name="search"><input type="hidden" name="csrf" value="nonce123"><p>Account balance is <output>42</output>.</p></form>' },
     { method: "POST", path: "/lookup", postData: { mimeType: form,
       text: "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample" },
       mimeType: "application/xml", text: "<partial-response/>" },
@@ -177,6 +178,48 @@ function writeMapperRegressions(dir: string) {
   writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));
 }
 
+function writeGeneralistResults(dir: string) {
+  const site = "https://example.test", start = Date.parse("2026-01-01T00:00:00Z");
+  const html = "text/html", json = "application/json", form = "application/x-www-form-urlencoded";
+  const content = (option: string, result: number) =>
+    `<form><select name="period"><option value="red" ${option === "red" ? "selected" : ""}>Red</option>
+    <option value="blue" ${option === "blue" ? "selected" : ""}>Blue</option></select>
+    <button name="apply" value="submit-variant">Afficher</button></form>
+    <table><tr><th>Name</th><th>Count</th></tr><tr><td>Sample</td><td>${result}</td></tr></table>`;
+  type Recorded = [number, string, string, number, string, string, string?, number?, string?, Record<string, string>?];
+  const rows: Recorded[] = [
+    [0, "POST", "/entry", 303, html, "", "key=%3Csecret%3E", 0, undefined, { Location: "/home" }],
+    [1, "GET", "/home", 200, html, "", undefined, 0, "document"],
+    [30, "GET", "/widget", 200, json, "{}", undefined, 0, "xhr"],
+    [31, "GET", "/status?k=42", 200, html, '<p>Results for 42 unavailable</p><a href="/">Return</a>', undefined, 1, "document"],
+    [32, "GET", "/failed?k=42", 500, html, "<output>42</output>", undefined, 1, "document"],
+    [33, "GET", "/records", 200, html, content("red", 30), undefined, 1, "document"],
+    [34, "POST", "/records", 200, html, content("blue", 17), "period=blue&apply=submit-variant", 3, "document"],
+    [35, "GET", "/export?variant=complete", 302, html, "", undefined, 4, "document", { Location: "/objects" }],
+    [36, "GET", "/unrelated", 200, json, "{}"],
+    [37, "GET", "/objects", 200, "application/zip", "", undefined, undefined, "document",
+      { "Content-Type": "Application/ZIP; name=bundle" }],
+  ];
+  const entries = rows.map(([seconds, method, path, status, mimeType, text, body, action, resource, headers]) => ({
+    _dadiAction: action, _resourceType: resource, startedDateTime: new Date(start + seconds * 1000).toISOString(),
+    request: { method, url: site + path, headers: (path === "/widget" || method === "POST" && path === "/records") ?
+      [{ name: "Referer", value: site + (path === "/widget" ? "/home" : "/records") }] : [],
+      ...(body ? { postData: { mimeType: form, text: body } } : {}) },
+    response: { status, headers: Object.entries(headers || {}).map(([name, value]) => ({ name, value })),
+      content: { mimeType, text } },
+  }));
+  const actions = [
+    { t: start + 29000, kind: "click", page: site + "/home", el: { tag: "button", text: "Submit" } },
+    { t: start + 31000, kind: "click", page: site + "/home", el: { tag: "a", href: "/other" } },
+    { t: start + 34000, kind: "click", page: site + "/records",
+      el: { tag: "button", type: "submit", form: "/records", name: "apply", text: "Afficher" } },
+    { t: start + 34001, kind: "submit", page: site + "/records", el: { tag: "form" } },
+    { t: start + 35000, kind: "click", page: site + "/records", el: { tag: "a", href: "/export?variant=complete" } },
+  ];
+  writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
+  writeFileSync(join(dir, "actions.jsonl"), actions.map((action, i) => JSON.stringify({ ...action, i })).join("\n"));
+}
+
 for (const c of CASES) {
   if (c.files.some(([src]) => !existsSync(src))) { console.log(`${c.name}: capture missing, skipped`); continue; }
   const task = c.taskFile ? readFileSync(c.taskFile, "utf8") : c.task;
@@ -190,6 +233,7 @@ for (const c of CASES) {
     if (c.name === "filter-result") writeFilterResult(dir);
     if (c.name === "sibling-routes") writeSiblingRoutes(dir);
     if (c.name === "mapper-regressions") writeMapperRegressions(dir);
+    if (c.name === "generalist-results") writeGeneralistResults(dir);
     const registry = join(base, impl, "registry.json");
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
@@ -268,15 +312,35 @@ for (const c of CASES) {
     if (c.name === "selection-trigger" && f === "decisions_per_request.json") {
       for (const rows of [a, b]) {
         assert.deepEqual([0, 20, 40, 60].map(i => [rows[i].role, rows[i].verb, rows[i].critical]),
-          [["form_page", "read", false], ["business_read", "read", true],
-            ["form_page", "read", false], ["business_read", "read", true]]);
+          [["business_read", "read", true], ["business_read", "read", true],
+            ["business_read", "read", true], ["business_read", "read", true]]);
       }
     }
     if (c.name === "selection-trigger" && f === "handoff.json") {
       for (const handoff of [a, b]) {
         const requests = handoff.actions.flatMap((action: any) => action.requests).filter((r: any) => r.har_index != null);
-        assert.deepEqual(requests.map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
+        assert.deepEqual(requests.filter((r: any) => [20, 60].includes(r.har_index))
+          .map((r: any) => [r.har_index, r.trigger.action_index, r.trigger.source, r.trigger.control.label]),
           [[20, 6, "submit_control", "Buscar"], [60, 14, "submit_control", "Buscar"]]);
+      }
+    }
+    if (c.name === "generalist-results" && f === "decisions_per_request.json") {
+      for (const rows of [a, b]) {
+        assert.deepEqual([2, 3, 4, 5, 6, 7].map(i => rows[i].role),
+          ["ui_support", "form_page", "form_page", "business_read", "business_read", "business_read"]);
+        assert.equal(rows[2].trigger.source, "recorded");
+        assert.equal(rows[3].trigger, undefined);
+        assert.equal(rows[6].trigger.source, "submit_control");
+      }
+    }
+    if (c.name === "generalist-results" && f === "replay.json") {
+      for (const replay of [a, b]) {
+        const operations: any[] = Object.values(replay.operations);
+        assert.ok(operations.some(op => op.steps.map((s: any) => s.har_index).join() === "5"));
+        assert.ok(operations.some(op => op.steps.map((s: any) => s.har_index).join() === "6"));
+        const download = operations.find(op => op.steps[0]?.har_index === 7);
+        assert.equal(download.steps[0].response.mime, "application/zip");
+        assert.ok(!operations.some(op => op.steps.some((step: any) => step.har_index === 9)));
       }
     }
     if (f === "decisions_per_request.json" && (c.name === "operator" || c.name === "admissions")) {

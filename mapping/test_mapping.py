@@ -25,6 +25,8 @@ class MappingTests(unittest.TestCase):
             entry["request"]["url"] = "https://example.com/data"
             entry["_initiator"] = {"type": "script", "url": page}
             self.assertEqual(mapper.request_trigger(entry, None, actions, None, t, 3000)["source"], "initiator")
+        with self.subTest(source="contradictory target"):
+            self.assertIsNone(mapper.request_trigger(entry, click, [click], page, t, 3000))
         with self.subTest(source="different pass"):
             self.assertIsNone(mapper.request_trigger(dict(entry, _dadiPass="other"), submit, actions, page, t, 3000))
         with self.subTest(source="out of window"):
@@ -33,43 +35,51 @@ class MappingTests(unittest.TestCase):
             self.assertIsNone(mapper.request_trigger(dict(entry, _initiator={"type": "parser", "url": page}),
                                                      submit, actions, page, t, 3000))
 
-    def test_selection_query_requires_a_task_value_and_a_read_submitter(self):
+    def test_selection_query_uses_changed_results_and_keeps_the_default_read(self):
         form = ('<select name="year"><option value="2025">2025</option>'
                 '<option value="2026" selected>2026</option></select>')
         returned = form.replace(' selected', '').replace('value="2025"', 'value="2025" selected')
         results = '<table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>42</td></tr></table>'
         page = {"run": 0, "capture_pass": "setup", "url": "https://example.com/rates", "method": "GET", "status": 200,
-                "res_mime": "text/html", "res_text": form, "ui_filter": False}
-        for label, task, expected in (("Search", "Show the results for 2025", True),
-                                      ("Save", "Show the results for 2025", False),
-                                      ("Search", "Show the results for 2026", False)):
-            with self.subTest(label=label, task=task):
+                "res_mime": "text/html", "res_text": form + results, "ui_filter": False}
+        for label, body, expected in (("Search", results.replace("42", "12"), True),
+                                      ("Rechercher", results.replace("42", "12"), True),
+                                      ("Search", results, False)):
+            with self.subTest(label=label, expected=expected):
                 before = dict(page)
-                post = {"run": 0, "capture_pass": "trial", "referer": page["url"], "method": "POST", "status": 200,
-                        "res_mime": "text/html", "res_text": returned + results, "req_body": {"year": "2025", "go": label},
-                        "trigger": {"source": "submit_control", "control": {"name": "go", "label": label}}}
-                mapper.mark_selection_queries([before, post], task)
+                post = dict(page, capture_pass="trial", referer=page["url"], method="POST",
+                            res_text=returned + body, req_body={"year": "2025", "go": "apply"},
+                            trigger={"source": "submit_control", "control": {"name": "go", "label": label}})
+                mapper.mark_selection_queries([before, post])
                 self.assertEqual(bool(post.get("selection_query")), expected)
-                self.assertEqual(bool(before.get("selection_prep")), expected)
+                self.assertEqual(bool(before.get("selection_default")), expected)
+                if expected:
+                    common = dict(polling=False, sends_secret=False, res_hdr={}, res_json=None, ui_action=None, req_body=None)
+                    self.assertEqual(mapper.baseline(dict(common, **before), [])["role"], "business_read")
+                    self.assertEqual(mapper.baseline(dict(common, **post), [])["role"], "business_read")
 
-    def test_login_bootstrap_keeps_task_reads_and_dependency_providers(self):
+    def test_login_bootstrap_follows_the_landing_document_not_the_last_control(self):
         host = "example.com"
         scope = {"run": 0, "capture_pass": None, "host": host}
         landing_url = f"https://{host}/home"
-        login = dict(scope, sends_secret=True, status=303, res_hdr={"location": "/home"}, target_links={landing_url},
+        login = dict(scope, sends_secret=True, url=f"https://{host}/submit", method="POST", status=303, res_hdr={"location": "/home"},
                      depends_on=[])
         landing = dict(scope, sends_secret=False, method="GET", status=200, res_mime="text/html", t=1,
                        url=landing_url, depends_on=[])
         widget = dict(scope, sends_secret=False, method="GET", status=200, res_mime="application/json",
-                      t=50, referer=landing_url, url=f"https://{host}/data", res_json={}, res_text="{}",
-                      trigger=None, ui_action=None, resource_type="xhr", req_headers={}, depends_on=[])
-        task_read = dict(widget, res_text='{"rates":[42]}')
+                      t=60000, referer=landing_url, url=f"https://{host}/data", res_json={}, res_text="{}",
+                      trigger={"source": "recorded"}, ui_action="asynchronous context", resource_type="xhr",
+                      req_headers={}, depends_on=[])
+        task_read = dict(widget, trigger={"source": "target"})
         provider = dict(widget)
         consumer = dict(widget, method="POST", depends_on=[{"from_call": 4}])
-        mapper.mark_login_bootstrap([login, landing, widget, task_read, provider, consumer], ["read rates"], 3000)
+        other_document = dict(landing, url=f"https://{host}/elsewhere")
+        after_navigation = dict(widget)
+        mapper.mark_login_bootstrap([login, landing, widget, task_read, provider, consumer, other_document, after_navigation])
         self.assertTrue(widget["login_bootstrap"])
         self.assertNotIn("login_bootstrap", task_read)
         self.assertNotIn("login_bootstrap", provider)
+        self.assertNotIn("login_bootstrap", after_navigation)
 
     def map_fixture(self, requests, task="", actions=()):
         import json, subprocess, sys
@@ -110,21 +120,24 @@ class MappingTests(unittest.TestCase):
     def test_parameterized_redirect_keeps_the_input_to_a_captured_download(self):
         requests = [
             ("GET", "/download?report=annual", None, 302, "text/html", "", {"Location": "/artifact/opaque"}, 0),
-            ("GET", "/artifact/opaque", None, 200, "application/pdf", "", {}, 1),
+            ("GET", "/data", None, 200, "application/json", "{}", {}, None),
+            ("GET", "/artifact/opaque", None, 307, "text/html", "", {"Location": "/archive"}, None),
+            ("GET", "/archive", None, 200, "application/zip", "", {"Content-Type": "Application/Zip; x=y"}, 1),
         ]
         events = [{"i": i, "t": 1767225600000 + i * 1000, "kind": "click", "el": {"tag": "a", "text": text}}
                   for i, text in enumerate(("Download", "Open file"))]
         replay, decisions = self.map_fixture(requests, actions=events)
         self.assertEqual((decisions[0]["role"], decisions[0]["critical"]), ("business_read", True))
-        op, = (op for op in replay["operations"].values() if op["steps"])
+        op, = (op for op in replay["operations"].values() if op["steps"] and "report" in op["inputs"])
         self.assertIn("report", op["inputs"])
         step, = op["steps"]
-        self.assertEqual((step["har_index"], step["response"]["mime"]), (0, "application/pdf"))
+        self.assertEqual((step["har_index"], step["response"]["mime"]), (0, "application/zip"))
+        self.assertFalse(any(s["har_index"] == 3 for op in replay["operations"].values() for s in op["steps"]))
 
     def test_lookup_text_is_a_result_even_when_autocomplete_consumes_hidden_state(self):
         form = '<form><input name="search"><input type="hidden" name="csrf" value="nonce123">'
         requests = [
-            ("GET", "/lookup?id=89", None, 200, "text/html", form + "<p>Account balance is 42.</p></form>", {}, None),
+            ("GET", "/lookup?id=89", None, 200, "text/html", form + "<p>Account balance: <output>42</output></p></form>", {}, None),
             ("POST", "/lookup", ("application/x-www-form-urlencoded",
              "csrf=nonce123&javax.faces.source=search&javax.faces.partial.ajax=true&javax.faces.partial.render=search&search_query=sample"),
              200, "application/xml", "<partial-response/>", {}, None),
@@ -149,7 +162,7 @@ class MappingTests(unittest.TestCase):
                     res_mime="text/html", res_json=None, polling=False, sends_secret=False,
                     ui_action=None, req_body=None)
         form = '<form><input name="term"><input type="hidden" name="state" value="nonce"></form>'
-        for response, role in ((form, "form_page"), (form + "<p>Record 89</p>", "business_read")):
+        for response, role in ((form, "form_page"), (form + '<p>Record <data value="89">89</data></p>', "business_read")):
             call["res_text"] = response
             call["html_evidence"] = mapper.html_evidence(call, "Find records")
             self.assertFalse(mapper.form_state_only(call, {"unrelated"}))
@@ -161,13 +174,27 @@ class MappingTests(unittest.TestCase):
         call = dict(method="GET", url="https://example.com/records?id=89", status=200, res_hdr={},
                     res_mime="text/html", res_json=None, polling=False, sends_secret=False,
                     ui_action=None, req_body=None, targeted_ui=True)
-        for body, role in (("<p>Temporarily unavailable.</p>", "form_page"),
-                           ("<p>The account balance is 42.</p>", "business_read"),
-                           ("<p>Entry 89</p>", "business_read")):
+        for status, body, role in ((200, "<p>Temporarily unavailable.</p>", "form_page"),
+                                   (200, '<a href="/">Return</a><p>Account balance for entry 89 unavailable.</p>', "form_page"),
+                                   (200, "<p>The account balance is <output>42</output>.</p>", "business_read"),
+                                   (200, "<span>2025</span><span>42</span>", "business_read"),
+                                   (500, "<p>The account balance is <output>42</output>.</p>", "form_page"),
+                                   (200, "<p>Entry 89</p>", "form_page")):
+            call["status"] = status
             call["res_text"] = "<title>Records</title><h1>Records</h1>" + body
             call["html_evidence"] = mapper.html_evidence(call, "Check the account balance")
             with self.subTest(body=body):
                 self.assertEqual(mapper.baseline(call, [])["role"], role)
+
+    def test_sibling_record_links_support_a_selected_document_with_a_record_heading(self):
+        requests = [
+            ("GET", "/directory", None, 200, "text/html",
+             '<a href="/details?id=1">Record A</a><a href="/details?id=2">Record B</a>', {}, None),
+            ("GET", "/details?id=1", None, 200, "text/html", "<main><h2>Record A</h2></main>", {}, None),
+            ("GET", "/details?id=2", None, 200, "text/html", '<main><h2>Unavailable</h2><a href="/">Return</a></main>', {}, None),
+        ]
+        _, rows = self.map_fixture(requests)
+        self.assertEqual([row["role"] for row in rows], ["form_page", "business_read", "form_page"])
 
     def test_sibling_routes_require_matching_action_schema_and_distinct_data(self):
         def call(path, body, action="list reports"):

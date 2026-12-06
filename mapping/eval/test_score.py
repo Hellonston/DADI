@@ -72,6 +72,7 @@ class ScoreTests(unittest.TestCase):
 
     def test_workflow_preservation_and_hard_negative_business_false_positives(self):
         entries = [entry(f"https://example.test/{i}") for i in range(7)]
+        entries[2]["response"] = {"status": 303}
         ids = request_ids(entries)
         gold = {
             "request_set_sha256": digest(sorted(ids)),
@@ -104,13 +105,14 @@ class ScoreTests(unittest.TestCase):
         })
         self.assertIsNone(score_capture(entries, gold, rows)["workflow_steps"]["preserved_in_mapping"])
 
-    def test_unsubmitted_form_leaks_only_when_method_and_path_match_a_catalog_step(self):
+    def test_unsubmitted_form_leaks_only_when_origin_method_and_path_match_a_catalog_step(self):
         entries = [entry("https://example.test/search?q=1")]
         gold = {
             "request_set_sha256": digest(sorted(request_ids(entries))),
             "actions": {},
             "unsubmitted_forms": [
                 {"method": "POST", "action": "https://example.test/search?mode=form", "note": "Not submitted"},
+                {"method": "POST", "action": "https://other.example.test/search", "note": "Not submitted"},
                 {"method": "POST", "action": "/save", "note": "Not submitted"},
             ],
         }
@@ -121,7 +123,7 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(score_capture(entries, gold, [], mapping)["hard_negatives"]["unsubmitted_forms_leaked"], 0)
         mapping["actions"]["query"]["steps"][1]["method"] = "post"
         report = score_capture(entries, gold, [], mapping)
-        self.assertEqual(report["hard_negatives"]["unsubmitted_forms_total"], 2)
+        self.assertEqual(report["hard_negatives"]["unsubmitted_forms_total"], 3)
         self.assertEqual(report["hard_negatives"]["unsubmitted_forms_leaked"], 1)
         self.assertIsNone(score_capture(entries, gold, [])["hard_negatives"]["unsubmitted_forms_leaked"])
         self.assertIsNone(report["discovery"]["discovery_recall"])
@@ -144,6 +146,7 @@ class ScoreTests(unittest.TestCase):
         entries = [entry("https://example.test/calendar/index.php" + query) for query in (
             "?date=1", "?date=1&edition=42", "?date=1&edition=43", "?date=2&edition=44",
         )]
+        entries[0]["response"] = {"status": 302}
         ids = request_ids(entries)
         gold = {
             "request_set_sha256": digest(sorted(ids)),
@@ -165,6 +168,9 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(score_capture(entries, gold, decisions)["discovery"], {
             "expected": 3, "discovered": 1, "discovery_recall": 1 / 3, "missed_actions": ["redirected", "direct"],
         })
+        entries[0]["response"]["status"] = 200
+        self.assertEqual(score_capture(entries, gold, decisions, mapping)["discovery"]["missed_actions"],
+                         ["redirected", "wrong-query"])
         mapping["actions"]["query"]["verb"] = "create"
         self.assertEqual(score_capture(entries, gold, decisions, mapping)["discovery"]["missed_actions"],
                          ["redirected", "wrong-query", "direct"])
