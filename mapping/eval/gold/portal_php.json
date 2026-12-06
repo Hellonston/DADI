@@ -1,0 +1,31 @@
+{
+  "har": "connector/catalog/portal_php/network.har",
+  "request_set_sha256": "ead8f468bd05220700f66520d44b4deeef2bdd449ab793392bf2c57a49c7b71f",
+  "actions": {
+    "GET /buscar.php @7b1b05efa0a13f94 #1": {
+      "verb": "read",
+      "action": "search customers"
+    },
+    "GET /clientes.php @3905687e006e9f64 #1": {
+      "verb": "read",
+      "action": "list customers"
+    },
+    "GET /cliente.php @3d388e94d616fd3f #1": {
+      "verb": "read",
+      "action": "view customer detail"
+    },
+    "GET /cliente.php @d2cff80b6e935396 #1": {
+      "verb": "read",
+      "action": "view customer detail"
+    },
+    "GET /cliente.php @670628898a46f897 #1": {
+      "verb": "read",
+      "action": "view customer detail"
+    }
+  },
+  "uncertain": {
+    "GET /api/saldo.php @3d388e94d616fd3f #1": "Background balance lookup returns domain data, but the capture does not show whether it is displayed or only preloaded.",
+    "GET /api/saldo.php @d2cff80b6e935396 #1": "Background balance lookup returns domain data, but the capture does not show whether it is displayed or only preloaded.",
+    "GET /api/saldo.php @670628898a46f897 #1": "Background balance lookup returns domain data, but the capture does not show whether it is displayed or only preloaded."
+  }
+}

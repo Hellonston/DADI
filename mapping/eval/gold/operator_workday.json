@@ -1,0 +1,79 @@
+{
+  "har": "mapping/dataset/operator_workday.har",
+  "task_file": "mapping/dataset/task_operator.md",
+  "request_set_sha256": "ece84cd5fc2be35d73c4e79465c995a977d2deb62fb2b982a21a2cfa68f03cae",
+  "actions": {
+    "POST /SGT/OT/BuscarOT.aspx @72898a3d20f696d9 #1": {
+      "verb": "read",
+      "action": "search transport order"
+    },
+    "GET /SGT/OT/DetalleOT.aspx @d4a1bc2eb7c41012 #1": {
+      "verb": "read",
+      "action": "view transport order detail"
+    },
+    "POST /SGT/Servicios/Clientes.asmx/BuscarPorRut @2a3ea65109b97e4c #1": {
+      "verb": "read",
+      "action": "search customer by RUT"
+    },
+    "GET /SGT/Handlers/Tarifas.ashx @87abf3c17a9abeef #1": {
+      "verb": "read",
+      "action": "check rate"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @a0b7d17d2392988a #1": {
+      "verb": "create",
+      "action": "add item to guide"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @4eb21165b92b72e1 #1": {
+      "verb": "create",
+      "action": "add item to guide"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @d66eed87be54385a #1": {
+      "verb": "create",
+      "action": "add item to guide"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @edcdda0b7837cc33 #1": {
+      "verb": "update",
+      "action": "edit guide item"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @26ee97fa253a320e #1": {
+      "verb": "delete",
+      "action": "delete guide item"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @3a88ec46532d964f #1": {
+      "verb": "create",
+      "action": "attach document"
+    },
+    "POST /SGT/Guias/NuevaGuia.aspx @a4ed07488b616e98 #1": {
+      "verb": "create",
+      "action": "create dispatch guide"
+    },
+    "GET /SGT/Guias/DetalleGuia.aspx @098e14d3e2ae509f #1": {
+      "verb": "read",
+      "action": "view guide detail"
+    },
+    "GET /SGT/Reportes/GuiaPDF.ashx @9d2539cb198efc5d #1": {
+      "verb": "read",
+      "action": "print guide"
+    },
+    "POST /SGT/Guias/DetalleGuia.aspx @78160f8e762edf2c #1": {
+      "verb": "update",
+      "action": "change guide status"
+    },
+    "POST /SGT/Guias/BuscarGuia.aspx @bdddea5ae9de34a7 #1": {
+      "verb": "read",
+      "action": "search guide"
+    },
+    "GET /SGT/Guias/DetalleGuia.aspx @5e487492f3123929 #1": {
+      "verb": "read",
+      "action": "view guide detail"
+    },
+    "POST /SGT/Guias/DetalleGuia.aspx @a40b83182bc3cfb3 #1": {
+      "verb": "delete",
+      "action": "void guide"
+    },
+    "POST /SGT/Reportes/ReporteGuias.aspx @3cdcc6bf82eb0d1d #1": {
+      "verb": "read",
+      "action": "export guides report"
+    }
+  }
+}

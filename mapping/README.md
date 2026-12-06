@@ -143,6 +143,63 @@ python3 ../mapper.py cap --site intranet.transportes-ejemplo.cl --task-file task
 python3 ../evaluate.py cap/decisions_per_request.json labels.json
 ```
 
+## Request-level business action accuracy
+
+From the repository root, run the offline rules baseline or compare a decider:
+
+```bash
+python3 mapping/eval/score.py > rules-eval.json
+python3 mapping/eval/score.py --decider openai > openai-eval.json  # or --decider jev
+python3 mapping/eval/score.py --min-f1 0.50                       # exit 1 below the micro F1 threshold
+python3 mapping/eval/score.py --gold mapping/eval/gold/portal_php.json \
+  --decisions connector/catalog/portal_php/decisions_per_request.json
+python3 -m unittest discover -s mapping/eval -v
+```
+
+The JSON report gives per-capture and micro-averaged precision, recall, F1 and
+verb accuracy, plus false positives, misses, verb errors and uncertain labels
+per capture. A predicted business action is a request the mapper marked both
+critical (after dependency closure) and `business_read` or `business_write`.
+Missing (filtered) requests count as negative predictions. Auth, navigation
+and dependency-only steps are not gold business actions; this is not a test of
+workflow replayability, catalog grouping, or action IDs. Verb accuracy is over
+matched actions only (`null` if there are no matches). Uncertain requests are
+excluded from all metrics.
+
+Rules baseline (250 requests, 3 uncertain):
+
+| Capture | TP / FP / FN | Precision | Recall | F1 | Verb accuracy |
+|---|---:|---:|---:|---:|---:|
+| Operator workday | 18 / 12 / 0 | 0.600 | 1.000 | 0.750 | 0.611 |
+| Admissions workday | 15 / 18 / 0 | 0.455 | 1.000 | 0.625 | 0.733 |
+| PHP portal | 4 / 0 / 1 | 1.000 | 0.800 | 0.889 | 1.000 |
+| Aggregate | 37 / 30 / 1 | 0.552 | 0.974 | 0.705 | 0.703 |
+
+The gold files cover the two synthetic workdays and the PHP portal HAR. The
+synthetic labels use the existing datasets' action annotations, checked against
+the captured requests/responses, with business verbs added. The PHP capture was
+labeled from its responses: customer list/search/detail are reads, the order
+form was never submitted, and the background balance lookups are uncertain.
+All other requests in a reviewed capture are negatives. No CMF HAR is checked
+in, so it is not included in this baseline.
+
+Gold keys use HTTP method, normalized URL path, a signature of the host and
+canonical query/body, and an occurrence number for repeated signatures. The
+request-set digest guards against scoring a changed capture without review.
+Precomputed decisions must come from the exact same single HAR in its original
+entry order, since the mapper only writes entry indices. When running the mapper,
+the scorer stages the HAR and any related action log/forms in a temporary
+directory and uses a temporary registry. For API deciders, check the report's
+`decision_sources` counts: polling and full-request API fallbacks can be tagged
+`baseline`; per-question fallbacks are not broken out.
+
+To add a capture, use `request_ids(entries)` and `digest(sorted(ids))` from
+`mapping.eval.score` on the HAR's `log.entries`. Use those IDs as keys in
+`actions` (business verb and action name) or `uncertain` (reason), and the
+digest as `request_set_sha256`. The `har` and optional `task_file` paths are
+relative to the repo root (or absolute for local captures). Use `--gold` to
+score a local label file.
+
 ## Files
 - `dadi`: CLI `./dadi map <url>` (explore + map).
 - `explore.js`: safe automatic explorer.
