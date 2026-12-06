@@ -36,14 +36,11 @@ const SAFE_FORM = /\b(?:search|buscar|busca|query|filt(?:er|r)\w*|consult\w*|fin
 const SEARCH_FIELD = /^(q|query|search|buscar|keywords?|palabras?([_-]?clave)?|term|termino|término)$/i;
 const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b/i;
 // Language switches: the same site again in another language
-const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang/i; // path-style switches
+const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b/i;
 // a language kept in the query is a switch only when it differs from the page's own language: many portals keep ?lang=es on every link
 const LANG_QUERY = /^(languageId|lang|language|locale|lng|hl|culture|idioma)$/i;
 const LANG_NAME = /^(english|espa[ñn]ol|spanish|portugu[eê]s|fran[cç]ais|deutsch|italiano|en|es|pt|fr|de|it|eng|esp)$/i;
 const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
-// Where the data and the forms usually are, versus institutional pages (any site, Spanish or English)
-const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
-const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
@@ -68,17 +65,19 @@ const normUrl = u => { try { const x = new URL(u); x.hash = ''; return x.toStrin
 
 const SUBMIT = 'button[type=submit],input[type=submit],button:not([type]),input[type=image]';
 
-function linkScore(url, link, source, depth, task) {
-  const u = new URL(url), from = new URL(source);
-  const plain = tokens(link.text), route = tokens(u.pathname);
+function taskOverlap(words, task) {
   const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
   const terms = new Set(task.filter(t => t.length >= 2 && !stop.test(t)).map(t => t.slice(0, 5)));
-  const overlap = words => new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+  return new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+}
+
+function linkScore(url, link, source, depth, task) {
+  const u = new URL(url), from = new URL(source);
+  const plain = taskOverlap(tokens(link.text), task), route = taskOverlap(tokens(u.pathname), task);
   const common = u.pathname.split('/').filter(Boolean).findIndex((part, i) => part !== from.pathname.split('/').filter(Boolean)[i]);
   const affinity = u.origin === from.origin ? Math.min(3, common < 0 ? u.pathname.split('/').filter(Boolean).length : common) : 0;
-  return 5 * Math.min(3, overlap(plain)) + 2 * Math.min(2, overlap(route)) + 2 * affinity -
-    2 * depth - (link.global ? 8 : 0) +
-    (DATA_HINT.test(link.text) ? 2 : 0) - (INSTITUTIONAL.test(link.text) ? 3 : 0);
+  return 5 * Math.min(3, plain) + 2 * Math.min(2, route) + 2 * affinity -
+    2 * depth - (link.global ? 8 : 0);
 }
 
 function selectSubmit(form, start, writes = false) {
