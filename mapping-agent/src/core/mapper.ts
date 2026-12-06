@@ -230,6 +230,8 @@ export type Call = {
   ui_filter?: boolean;
   capture_pass?: string | null; resource_type?: string | null; targeted_ui?: boolean;
   html_evidence?: ReturnType<typeof htmlEvidence>; target_links?: Set<string>;
+  form_state_only?: boolean;
+  download_redirect_to?: number; download_redirect_from?: number;
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
@@ -356,6 +358,8 @@ function hasResultRows(html: string) {
 function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
   title: string; tables: number; lists: number; has_form: boolean; task_terms: string[];
   targeted_ui: boolean; record_selector: boolean; document_index: boolean; task_result: boolean; filter_result: boolean;
+  ungrounded_query: boolean;
+  payload_matches_task: boolean;
 }> {
   if ((c.method !== "GET" && !c.ui_filter) || !c.res_mime.toLowerCase().includes("html") || !(c.status >= 200 && c.status < 300)) return {};
   const html = c.res_text.replace(/<(script|style|nav|footer|header)\b[^>]*>.*?<\/\1>/gis, " ");
@@ -405,8 +409,13 @@ function htmlEvidence(c: Call, task: string, actions: string[]): Partial<{
   const task_result = !!(filter_result || (structured && matched.length && (!["fetch", "xhr"].includes(c.resource_type || "") || matching(context).length)) ||
     (targeted && matched.length && !(has_form && !structured)) ||
     (!task.trim() && !actions.length && c.resource_type === "document" && ((structured && title) || record_selector)) || document_index);
+  const payload = html.replace(/<(head|h[1-6])\b[^>]*>.*?<\/\1>/gis, " ");
+  const visible = decodeHTML(payload.replace(/<[^>]+>/g, " "));
+  const payload_matches_task = !!matching(visible).length;
+  const ungrounded_query = !!Object.keys(query).length && !(task_result || structured || has_form || payload_matches_task ||
+    /<a\b[^>]*\bhref\s*=/i.test(payload) || echoesQuery(visible, Object.values(query)));
   return { title, tables: tables.length, lists: lists.length, has_form, task_terms: matched, targeted_ui: targeted, record_selector, document_index, task_result,
-    ...(filter_result ? { filter_result: true } : {}) };
+    ungrounded_query, payload_matches_task, ...(filter_result ? { filter_result: true } : {}) };
 }
 
 function incidentalForm(f: any, task: string) {
@@ -519,6 +528,51 @@ function commandEffect(c: Call): string | undefined {
   if (["create", "add", "crear", "agregar", "register", "registrar", "upload", "subir"].includes(verb)) return "create";
 }
 
+function readRedirect(c: Call) {
+  return ["GET", "HEAD"].includes(c.method) && [301, 302, 303, 307, 308].includes(c.status) && !!c.res_hdr?.location?.trim();
+}
+
+function fileResponse(c: Call) {
+  return (c.res_hdr["content-disposition"] || "").includes("attachment") ||
+    /pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream/.test(c.res_mime);
+}
+
+function markDownloadRedirects(calls: Call[]) {
+  for (let i = 0; i + 1 < calls.length; i++) {
+    const [source, dest] = [calls[i], calls[i + 1]];
+    const target = withoutFragment(decodeHTML(source.res_hdr.location || ""), source.url);
+    const followMethod = [307, 308].includes(source.status) ? source.method : "GET";
+    if (readRedirect(source) && parseQsl(urlsplit(source.url).query).length &&
+        source.run === dest.run && source.capture_pass === dest.capture_pass &&
+        source.host === dest.host && dest.method === followMethod && dest.status >= 200 && dest.status < 300 &&
+        target !== null && target === withoutFragment(dest.url) &&
+        !dest.depends_on?.some((d) => d.from_call === i && d.from_response_path.startsWith("location.")) && fileResponse(dest)) {
+      source.download_redirect_to = i + 1;
+      dest.download_redirect_from = i;
+    }
+  }
+}
+
+function echoesQuery(text: string, values: string[]) {
+  return values.some((value) => {
+    if (!value) return false;
+    const literal = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("(?<![\\p{L}\\p{N}_])" + literal + "(?![\\p{L}\\p{N}_])", "u").test(text);
+  });
+}
+
+function formStateOnly(c: Call, consumed: Set<string>) {
+  const evidence = c.html_evidence;
+  if (!evidence?.has_form || evidence.task_result || evidence.tables || evidence.lists || evidence.payload_matches_task) return false;
+  const queryValues = parseQsl(urlsplit(c.url).query).map(([, value]) => value);
+  const controls = U.parseControls(c.res_text);
+  if (!controls.some((x) => x.type === "hidden" && consumed.has(x.name)) ||
+      !controls.some((x) => x.type !== "hidden" && !BUTTON_TYPES.includes(x.type))) return false;
+  const text = c.res_text.replace(/<(head|script|style)\b[^>]*>.*?<\/\1>/gis, " ");
+  const visible = decodeHTML(text.replace(/<[^>]+>/g, " "));
+  return !controls.some((x) => x.value !== null && queryValues.includes(x.value)) && !echoesQuery(visible, queryValues);
+}
+
 /** Universal HTTP rules only. This is the baseline the deciders are compared against. */
 export function baseline(c: Call, businessActions: string[]) {
   const m = c.method, path = urlsplit(c.url).path.toLowerCase();
@@ -526,6 +580,8 @@ export function baseline(c: Call, businessActions: string[]) {
   let role: string, verb: string;
   if (c.polling) [role, verb] = ["noise", "none"];
   else if (/login|logout|signin|signout|auth|session|token|ingreso|salir/.test(path) || c.sends_secret) [role, verb] = ["auth", "auth"];
+  else if (c.download_redirect_to !== undefined) [role, verb] = ["business_read", "read"];
+  else if (readRedirect(c) || c.form_state_only) [role, verb] = ["form_page", "read"];
   else if (m === "DELETE") [role, verb] = ["business_write", "delete"];
   else if (m === "PUT" || m === "PATCH") [role, verb] = ["business_write", "update"];
   else if (c.partial_interaction || (m === "POST" && (SUGGEST.test(path) || bodyKeys(c).some((k) => SUGGEST.test(k))))) [role, verb] = ["ui_support", "none"];
@@ -535,10 +591,9 @@ export function baseline(c: Call, businessActions: string[]) {
     [role, verb] = ["business_read", "read"];
   else if (m === "POST" && (c.ui_effect === "read" || imagePostback(c))) [role, verb] = ["business_read", "read"]; // filters/navigation, not writes
   else if (m === "POST") [role, verb] = ["business_write", "create"];
-  else if ((c.res_json !== null && c.res_json !== undefined) || (c.res_hdr["content-disposition"] || "").includes("attachment") ||
-    /pdf|excel|spreadsheet|csv|msword|officedocument|octet-stream/.test(c.res_mime)) [role, verb] = ["business_read", "read"];
+  else if ((c.res_json !== null && c.res_json !== undefined) || fileResponse(c)) [role, verb] = ["business_read", "read"];
   else if (c.html_evidence?.task_result) [role, verb] = ["business_read", "read"];
-  else if (c.res_mime.includes("html") && urlsplit(c.url).query) [role, verb] = ["business_read", "read"];
+  else if (c.res_mime.includes("html") && urlsplit(c.url).query && !c.html_evidence?.ungrounded_query) [role, verb] = ["business_read", "read"];
   else if (c.res_mime.includes("html")) [role, verb] = ["form_page", "read"];
   else [role, verb] = ["noise", "none"];
   const text = [c.ui_action, c.url, truthy(c.req_body) ? pyDumps(c.req_body, { ensureAscii: false }) : ""].filter(Boolean).join(" ");
@@ -583,8 +638,9 @@ function fallback(c: Call, actions: string[], reason: string) {
 }
 
 export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
-  const out = fallback(c, businessActions, c.polling ? "polling" : "rules_requested");
-  if (decider === "rules" || c.polling) return out;
+  const reason = c.polling ? "polling" : readRedirect(c) ? "read_redirect" : c.form_state_only ? "form_state_only" : null;
+  const out = fallback(c, businessActions, reason || "rules_requested");
+  if (decider === "rules" || reason) return out;
   const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site, cacheDir);
   const evidence = c.html_evidence || {};
   const ungroundedNavigation = !!(evidence.title !== undefined && !evidence.task_result && !urlsplit(c.url).query &&
@@ -809,11 +865,12 @@ export function sessionInfo(entries: Entry[], site: string) {
   return { cookies: [...names].filter((n) => !waf.has(n)).sort(cmp), anti_bot: [...waf].sort(cmp) };
 }
 
-const sigOf = (c: Call) => {
+const requestShape = (c: Call) => {
   const bk = isDict(c.req_body) ? Object.keys(c.req_body).sort() : [];
   const qk = parseQsl(urlsplit(c.url).query).map(([k]) => k).sort();
-  return JSON.stringify([c.method, c.host, c.path, bk, qk]);
+  return [c.method, c.host, c.path, bk, qk];
 };
+const sigOf = (c: Call) => JSON.stringify([...requestShape(c), c.req_kind]);
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
 export function inferSiblingRoutes(calls: Call[]) {
@@ -904,14 +961,19 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
   const instances: { action: string; ids: number[]; named_by: string }[] = [];
   calls.forEach((c, i) => {
     if (!c.critical || loginIds.has(i) || c.decision.role === "auth") return;
+    if (c.download_redirect_from !== undefined && instances.at(-1)?.ids.at(-1) === c.download_redirect_from) return;
     const namedBy = c.decision.business_action ? "business_action" : c.ui_action ? "ui" : "request";
     const name = c.decision.business_action || c.ui_action || `${c.decision.verb} ${c.path}`;
     const first = instances.length ? calls[instances[instances.length - 1].ids[0]] : null;
     // the same action again from a new UI event that repeats its first request (e.g. opening one detail page after
     // another) is a new occurrence of the action, not one more step of it
-    const repeat = !!first && c.ui_event !== null && c.ui_event !== first.ui_event && sigOf(c) === sigOf(first);
     const previousIds = instances.at(-1)?.ids || [];
     const previous = previousIds.length ? calls[previousIds[previousIds.length - 1]] : null;
+    const differentEvent = first !== null && c.ui_event !== null && c.ui_event !== first.ui_event;
+    const repeat = differentEvent && (sigOf(c) === sigOf(first) || (
+      c.decision.role === "business_write" && first.decision.role === "business_write" &&
+      JSON.stringify(requestShape(c)) === JSON.stringify(requestShape(first)) &&
+      !c.depends_on?.some((d) => previousIds.includes(d.from_call))));
     const separate = previous && preparation(previous) !== preparation(c) &&
       !c.depends_on?.some((d) => previousIds.includes(d.from_call));
     if (!instances.length || instances[instances.length - 1].action !== name || repeat || separate || c.route_sibling || previous?.route_sibling)
@@ -922,9 +984,12 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
   const byAction = new Map<string, typeof instances>();
   for (const inst of instances) (byAction.get(inst.action) || byAction.set(inst.action, []).get(inst.action)!).push(inst);
 
-  // one business label can cover different routes (the decider gave two listings the same action): the most frequent
-  // sequence is the action, a sequence that reaches a route it does not carry is kept as its own action, never dropped
-  const routeOf = (i: number) => JSON.stringify([calls[i].method, calls[i].host, calls[i].path]);
+  // The most frequent sequence represents the action. Keep variants that cover another route
+  // or a different write request shape at the same route.
+  const routeOf = (i: number) => {
+    const c = calls[i];
+    return c.decision.role === "business_write" ? sigOf(c) : JSON.stringify([c.method, c.host, c.path]);
+  };
   const seqOf = (inst: (typeof instances)[number]) => JSON.stringify(inst.ids.map((i) => sigOf(calls[i])));
   const variants: { name: string; insts: typeof instances; ids: number[]; variantOf: string | null }[] = [];
   for (const [name, insts] of byAction) {
@@ -989,7 +1054,7 @@ export function buildMapping(calls: Call[], site: string, dropped: Record<string
         verb: c.decision.verb, role: c.decision.role, p_critical: round3(c.decision.critical),
         decided_by: c.decision.source, critical_reason: c.critical_reason ?? null,
         body: redact(c.req_body), ui_trigger: c.ui_action,
-        status: c.status, response: responseEvidence(c, fields),
+        status: c.status, response: responseEvidence(calls[c.download_redirect_to ?? i], fields),
         fields,
         depends_on: (c.depends_on || []).map((d) => ({ field: d.field, from_har_index: calls[d.from_call].idx, response_path: d.from_response_path,
           in_operation: opIds.has(d.from_call) })),
@@ -1193,6 +1258,18 @@ export async function mapCapture(o: MapOptions) {
     c.next = i + 1 < calls.length && calls[i + 1].run === c.run ? `${calls[i + 1].method} ${calls[i + 1].path}` : null;
   });
   findDependencies(calls);
+  markDownloadRedirects(calls);
+
+  const stateProviders = new Map<number, Set<string>>();
+  for (const c of calls) {
+    for (const d of c.depends_on || []) {
+      const prefix = "html.input.";
+      if (!d.from_response_path.startsWith(prefix)) continue;
+      if (!stateProviders.has(d.from_call)) stateProviders.set(d.from_call, new Set());
+      stateProviders.get(d.from_call)!.add(d.from_response_path.slice(prefix.length));
+    }
+  }
+  for (const [i, fields] of stateProviders) calls[i].form_state_only = formStateOnly(calls[i], fields);
 
   const decider = D.pick(o.decider);
   if (o.dump) {

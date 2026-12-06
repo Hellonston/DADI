@@ -1,6 +1,39 @@
 {
   "har": "connector/catalog/portal_php/network.har",
   "request_set_sha256": "ead8f468bd05220700f66520d44b4deeef2bdd449ab793392bf2c57a49c7b71f",
+  "portal": "portal_php",
+  "split": "dev",
+  "workflow_steps": {
+    "GET / @3905687e006e9f64 #1": {
+      "kind": "auth",
+      "note": "Initial login form."
+    },
+    "POST /login.php @cba3ccdab32021ea #1": {
+      "kind": "auth",
+      "note": "Credential submission establishes PHPSESSID."
+    },
+    "GET /index.php @3905687e006e9f64 #1": {
+      "kind": "redirect",
+      "note": "Home page reached after login."
+    },
+    "GET /buscar.php @3905687e006e9f64 #1": {
+      "kind": "form_prep",
+      "note": "Opens the customer search form before the query."
+    }
+  },
+  "hard_negatives": {},
+  "unsubmitted_forms": [
+    {
+      "method": "POST",
+      "action": "http://127.0.0.1:8770/guardar_cliente.php",
+      "note": "Edit-customer form was not submitted."
+    },
+    {
+      "method": "POST",
+      "action": "http://127.0.0.1:8770/guardar_pedido.php",
+      "note": "New-order form was not submitted."
+    }
+  ],
   "actions": {
     "GET /buscar.php @7b1b05efa0a13f94 #1": {
       "verb": "read",

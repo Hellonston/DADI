@@ -1,0 +1,6 @@
+{"kind":"start","t":1796553102051,"page":"https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php","i":0,"pass":"setup"}
+{"kind":"navigate","t":1796553102873,"page":"https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php","i":1,"pass":"setup"}
+{"kind":"navigate","t":1796553104246,"page":"https://www.spensiones.cl/apps/valoresCuotaFondo/calculaCuofon.php","i":2,"pass":"setup"}
+{"kind":"pass","t":1796553105220,"intent":"error1","i":3,"pass":"error1"}
+{"kind":"navigate","t":1796553105461,"page":"https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php?tf=Z","i":4,"pass":"error1"}
+{"kind":"navigate","t":1796553106309,"page":"https://homer.sii.cl/errorp.html","i":5,"pass":"error1"}

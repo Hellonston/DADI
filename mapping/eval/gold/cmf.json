@@ -1,6 +1,10 @@
 {
   "har": "mapping/eval/captures/cmf/network.har",
   "request_set_sha256": "31181a3d01d5854cc2347a4abd183bf4fbe4770588e9d3aef9ac52f5c3feade0",
+  "portal": "cmf",
+  "split": "dev",
+  "workflow_steps": {},
+  "hard_negatives": {},
   "actions": {
     "GET /institucional/sanciones/sanciones_cursadas_mes.php @757d64f5f825a0f2 #1": {
       "verb": "read",

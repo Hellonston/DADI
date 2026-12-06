@@ -1,0 +1,28 @@
+{
+  "har": "mapping/eval/captures/diario_oficial_no_edition/network.har",
+  "request_set_sha256": "7919f2156f45e2d28b510a535dbbe18e6efee1cb712f0a53aff15ae1c26ff1dc",
+  "portal": "diario_oficial",
+  "split": "holdout",
+  "workflow_steps": {
+    "GET /edicionelectronica/index.php @3fc1ad5c96f3eb81 #1": {
+      "kind": "form_prep",
+      "note": "Opens the public edition calendar."
+    }
+  },
+  "hard_negatives": {},
+  "actions": {
+    "GET /edicionelectronica/index.php @534266d21f88250c #1": {
+      "verb": "read",
+      "action": "query_diario_oficial_no_edition"
+    }
+  },
+  "expected_actions": [
+    {
+      "id": "query_diario_oficial_no_edition",
+      "verb": "read",
+      "request_ids": [
+        "GET /edicionelectronica/index.php @534266d21f88250c #1"
+      ]
+    }
+  ]
+}

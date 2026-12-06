@@ -1,0 +1,6 @@
+{"kind":"start","t":1796552934932,"page":"https://www.sii.cl/valores_y_fechas/uf/uf2025.htm","i":0,"pass":"setup"}
+{"kind":"navigate","t":1796552935816,"page":"https://www.sii.cl/valores_y_fechas/uf/uf2025.htm","i":1,"pass":"setup"}
+{"kind":"pass","t":1796552938762,"intent":"pass1","i":2,"pass":"pass1"}
+{"kind":"change","t":1796552938792,"page":"https://www.sii.cl/valores_y_fechas/uf/uf2025.htm","el":{"tag":"select","type":"select-one","text":"","name":null,"id":"sel_anyo","field_label":null,"placeholder":null,"form":null},"value":"2024","i":3,"pass":"pass1"}
+{"kind":"navigate","t":1796552939016,"page":"https://www.sii.cl/valores_y_fechas/uf/uf2024.htm","i":4,"pass":"pass1"}
+{"kind":"navigate","t":1796552939602,"page":"https://www.sii.cl/valores_y_fechas/utm/utm2026.htm","i":5,"pass":"pass1"}

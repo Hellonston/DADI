@@ -1,0 +1,77 @@
+[
+  {
+    "page": "https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php",
+    "page_title": "Superintendencia de Pensiones - Valores de Cuota y del Patrimonio Fondo Tipo A",
+    "method": "POST",
+    "action": "https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php?tf=A",
+    "id": "",
+    "submits": [
+      "<<",
+      "Buscar",
+      ">>"
+    ],
+    "fields": [
+      {
+        "name": "btn",
+        "type": "submit",
+        "label": ""
+      },
+      {
+        "name": "aaaa",
+        "type": "select-one",
+        "label": ""
+      },
+      {
+        "name": "mm",
+        "type": "select-one",
+        "label": ""
+      },
+      {
+        "name": "dd",
+        "type": "select-one",
+        "label": ""
+      },
+      {
+        "name": "btn",
+        "type": "submit",
+        "label": ""
+      },
+      {
+        "name": "btn",
+        "type": "submit",
+        "label": ""
+      }
+    ],
+    "hidden_fields": [],
+    "executed": false
+  },
+  {
+    "page": "https://www.spensiones.cl/apps/valoresCuotaFondo/calculaCuofon.php",
+    "page_title": "Superintendencia de Pensiones - Determinación del Valor Cuota",
+    "method": "POST",
+    "action": "https://www.spensiones.cl/apps/valoresCuotaFondo/desplegar_cuofon.php",
+    "id": "frm_datos",
+    "submits": [
+      "Enviar"
+    ],
+    "fields": [
+      {
+        "name": "idu",
+        "type": "select-one",
+        "label": ""
+      },
+      {
+        "name": "codfdo",
+        "type": "select-one",
+        "label": ""
+      },
+      {
+        "name": "fecha",
+        "type": "text",
+        "label": ""
+      }
+    ],
+    "hidden_fields": [],
+    "executed": false
+  }
+]

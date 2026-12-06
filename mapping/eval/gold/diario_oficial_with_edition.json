@@ -1,0 +1,32 @@
+{
+  "har": "mapping/eval/captures/diario_oficial_with_edition/network.har",
+  "request_set_sha256": "0f4aa32993d2a733b7bd9a682b4766f6986e8704c47e46fda3592c48c7096ec7",
+  "portal": "diario_oficial",
+  "split": "dev",
+  "workflow_steps": {
+    "GET /edicionelectronica/index.php @3fc1ad5c96f3eb81 #1": {
+      "kind": "form_prep",
+      "note": "Opens the public edition calendar."
+    },
+    "GET /edicionelectronica/index.php @8f4595edd01bdda4 #1": {
+      "kind": "redirect",
+      "note": "Date-only lookup derives edition=44613 in Location."
+    }
+  },
+  "hard_negatives": {},
+  "actions": {
+    "GET /edicionelectronica/index.php @3fbcb5a232722e3d #1": {
+      "verb": "read",
+      "action": "read_diario_oficial_edition"
+    }
+  },
+  "expected_actions": [
+    {
+      "id": "read_diario_oficial_edition",
+      "verb": "read",
+      "request_ids": [
+        "GET /edicionelectronica/index.php @3fbcb5a232722e3d #1"
+      ]
+    }
+  ]
+}
