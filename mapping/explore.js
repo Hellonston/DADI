@@ -58,7 +58,8 @@ function linkScore(url, link, source, depth, task) {
   const overlap = words => new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
   const common = u.pathname.split('/').filter(Boolean).findIndex((part, i) => part !== from.pathname.split('/').filter(Boolean)[i]);
   const affinity = u.origin === from.origin ? Math.min(3, common < 0 ? u.pathname.split('/').filter(Boolean).length : common) : 0;
-  return 5 * Math.min(3, overlap(plain)) + 2 * Math.min(2, overlap(route)) + 2 * affinity -
+  const contextualQuery = u.search && !link.global && overlap(plain) > 0 ? 7 : 0;
+  return 5 * Math.min(3, overlap(plain)) + 2 * Math.min(2, overlap(route)) + 2 * affinity + contextualQuery -
     2 * depth - (link.global ? 8 : 0) +
     (DATA_HINT.test(link.text) ? 2 : 0) - (INSTITUTIONAL.test(link.text) ? 3 : 0);
 }
@@ -102,7 +103,7 @@ async function describeForms(page) {
   }), SUBMIT);
 }
 
-async function fillAndSubmit(page, form, button, blocked) {
+async function fillAndSubmit(page, form, button, blocked, beforeClick) {
   const loc = page.locator('form').nth(form.index);
   const btn = loc.locator(SUBMIT).nth(button.index);
   if (!(await btn.isVisible()) || await blocked()) return false;
@@ -112,21 +113,76 @@ async function fillAndSubmit(page, form, button, blocked) {
     try {
       if (await blocked()) return false;
       if (f.tag === 'select') {
-        const vals = await el.locator('option').evaluateAll(os => os.map(o => o.value).filter(v => v !== ''));
-        if (vals.length) await el.selectOption(vals[Math.min(1, vals.length - 1)], { timeout: 1500 });
+        const opts = await el.locator('option').evaluateAll(os => os.filter(o => o.value && !o.matches(':disabled')).map(o => ({ value: o.value, text: o.text, selected: o.selected })));
+        const value = selectValue(opts);
+        if (value != null) await el.selectOption(value, { timeout: 1500 });
       } else if (f.type === 'checkbox' || f.type === 'radio') {
         await el.check({ timeout: 1500 });
       } else if (await el.isVisible()) {
-        await el.fill('', { timeout: 1500 });
-        await el.pressSequentially(dummyValue(f), { delay: 70, timeout: 1500 });
+        if (f.type === 'date') {
+          const bounds = await el.evaluate(e => ({ value: e.value, min: e.min, max: e.max }));
+          await el.fill(recentDate(bounds), { timeout: 1500 });
+        } else {
+          await el.fill('', { timeout: 1500 });
+          await el.pressSequentially(dummyValue(f), { delay: 70, timeout: 1500 });
+        }
       }
     } catch { /* field not interactable: skipped */ }
   }
   await pause(page);
   if (await blocked()) return false;
+  beforeClick();
   await btn.click({ timeout: 3000 });
   await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
   await pause(page);
+  return true;
+}
+
+function recentDate({ value, min, max }, now = new Date()) {
+  const prior = new Date(now);
+  prior.setUTCDate(prior.getUTCDate() - 1);
+  const day = prior.toISOString().slice(0, 10);
+  if (value && value <= day) return value;
+  return min && day < min ? min : max && day > max ? max : day;
+}
+
+function selectValue(options) {
+  const dated = options.length > 1 && options.every(o => /^(?:\d{4}|\d{4}-\d{2}-\d{2})$/.test(o.text.trim()));
+  if (!dated) return options[Math.min(1, options.length - 1)]?.value;
+  const ordered = [...options].sort((a, b) => b.text.trim().localeCompare(a.text.trim()));
+  const today = new Date().toISOString().slice(0, 10);
+  const past = ordered.filter(o => o.text.trim() <= today);
+  return (past.find(o => !o.selected) || past[0] || ordered.at(-1))?.value;
+}
+
+async function selectCalendar(page, blocked, task) {
+  const dateWords = /\b(?:fecha|date|calendar\w*|edici[oó]n|ediciones|editions?|histor\w*)\b/i;
+  if (!dateWords.test(task)) return false;
+  const toggles = page.locator('button:visible,[role=button]:visible,a:visible').filter({ hasText: dateWords, hasNotText: WRITE_LABEL });
+  const i = await toggles.evaluateAll((nodes, dangerous) => nodes.findIndex(e => {
+    const href = e.getAttribute('href') || '';
+    const interactive = /^\s*(?:#|javascript:void\(0\);?)?\s*$/i.test(href);
+    const label = (e.innerText || '').trim();
+    return label.length > 0 && label.length < 70 && !new RegExp(dangerous, 'i').test(label) &&
+      interactive && !e.closest('form') &&
+      (e.matches('[aria-haspopup=dialog],[aria-controls]') || e.querySelector('[class*="calendar"],[data-icon="calendar"]'));
+  }), DANGEROUS.source);
+  if (i === -1 || await blocked()) return false;
+  await toggles.nth(i).click({ timeout: 3000 });
+  await pause(page);
+  if (await blocked()) return false;
+  const days = page.locator('.ui-datepicker:visible td[data-year][data-month] a:visible,[role=dialog]:visible button[data-date]:visible:enabled');
+  const today = new Date().toISOString().slice(0, 10);
+  const choices = await days.evaluateAll(nodes => nodes.map((e, index) => {
+    const data = e.closest('td')?.dataset;
+    const pad = n => String(n).padStart(2, '0');
+    return { index, date: e.dataset.date || (data && `${data.year}-${pad(Number(data.month) + 1)}-${pad(e.textContent.trim())}`) };
+  }));
+  const selected = choices.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date < today).sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (!selected) return false;
+  intent('filter by calendar date', { effect: 'read', calendar_date: selected.date, page: page.url() });
+  await days.nth(selected.index).click({ timeout: 3000 });
+  await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
   return true;
 }
 
@@ -209,6 +265,7 @@ async function explore() {
   // words of the person's task (--task) count, and no section is explored too deeply before the others.
   const startLang = (new URL(startUrl).pathname.split('/')[1] || '');
   const queue = [], queued = new Set(), visited = new Set(), formsDone = new Set(), sections = new Map();
+  const calendarTried = new Set();
   let order = 0;
   const section = u => { const p = new URL(u).pathname.split('/').filter(Boolean); return new URL(u).host + '/' + p.slice(0, 2).join('/'); };
   const push = (u, sc, depth) => {
@@ -253,7 +310,16 @@ async function explore() {
           (!a.target || a.target === '_self') && !a.hasAttribute('download')), url).catch(() => -1);
       let resp;
       if (idx >= 0) {
-        await link.nth(idx).click({ timeout: 3000 });
+        const anchor = link.nth(idx);
+        if (u0.search) {
+          try {
+            await anchor.click({ trial: true, timeout: 1500 });
+          } catch (error) {
+            if (error.name !== 'TimeoutError' || await inspectBlock()) throw error;
+            resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+          }
+        }
+        if (!resp && !(await inspectBlock())) await anchor.click({ timeout: 3000 });
         await page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => {});
       } else {
         resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -281,6 +347,17 @@ async function explore() {
             && !isLanguageLink(n, l.text, l.hreflang, pageLang)) push(n, linkScore(n, l, page.url(), depth + 1, taskWords), depth + 1);
       }
 
+      const calendarSurface = new URL(page.url()).pathname;
+      if (!calendarTried.size) {
+        calendarTried.add(calendarSurface);
+        const selected = await selectCalendar(page, inspectBlock, opt('task', ''));
+        if (await inspectBlock()) break;
+        if (selected) {
+          continue;
+        }
+        calendarTried.delete(calendarSurface);
+      }
+
       for (const form of forms) {
         if (await inspectBlock()) break;
         const sig = `${form.method} ${form.action.split('?')[0]} ${form.fields.map(f => f.name).sort().join(',')}`;
@@ -294,10 +371,12 @@ async function explore() {
                          hidden_fields: form.fields.filter(f => f.hidden).map(f => f.name), executed: false };
         formsSeen.push(record);
         if (button) {
-          intent(`form "${button.label || form.id || 'unnamed'}" ${button.method} ${new URL(button.action).pathname}`, safe ? { effect: 'read' } : {});
           try {
-            allowedFormAction = button.method === 'POST' ? normUrl(button.action) : null;
-            record.executed = await fillAndSubmit(page, form, button, inspectBlock);
+            record.executed = await fillAndSubmit(page, form, button, inspectBlock, () => {
+              intent(`form "${button.label || form.id || 'unnamed'}" ${button.method} ${new URL(button.action).pathname}`,
+                safe ? { effect: 'read', form_method: button.method, form_action: button.action } : {});
+              allowedFormAction = button.method === 'POST' ? normUrl(button.action) : null;
+            });
             if (record.executed) Object.assign(record, { action: button.action, method: button.method });
           } finally {
             allowedFormAction = null;
@@ -318,5 +397,5 @@ async function explore() {
   console.log(`Done: ${visited.size} pages, ${formsSeen.length} forms (${writes} write forms not submitted, see forms.json) -> ${outDir}`);
 }
 
-module.exports = { linkScore, selectSubmit, tokens };
+module.exports = { linkScore, recentDate, selectSubmit, selectValue, tokens };
 if (require.main === module) explore().catch(error => { console.error(error); process.exitCode = 1; });

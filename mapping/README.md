@@ -115,6 +115,8 @@ Decider payloads include capture and result structure and identify any consumed 
 
 This way a POST to the same URL in ASP.NET WebForms, JSF or PHP is told apart by what it really does, without per-framework rules.
 
+A successful HTML response to an observed read-only filter is kept as critical when it contains result rows or a result list. The explorer records the form target at the click so an unrelated request does not inherit this evidence. For date-based tasks it can also use a visible calendar, choosing a recent enabled past date via the UI; the resulting date query value is available as a replay input.
+
 The baseline (no decider) also knows these universal HTTP facts: a POST that only suggests while typing (`suggest`, `autocomplete`, `typeahead`) is `ui_support`; a POST that searches, filters, queries, calculates, simulates or quotes (by its path or by a body key such as `q`, `query`, `searchText`), and a Liferay resource request (`p_p_lifecycle=2`), are `business_read`, not writes.
 
 ## Usage
