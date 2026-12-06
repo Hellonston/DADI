@@ -222,12 +222,12 @@ class MappingTests(unittest.TestCase):
         page = {"run": 0, "capture_pass": "setup", "url": "https://example.com/rates", "method": "GET", "status": 200,
                 "res_mime": "text/html", "res_text": form + results, "ui_filter": False,
                 "trigger": {"source": "target", "kind": "click"}}
-        for label, body, ui_filter, expected in (("Search", results.replace("42", "12"), True, True),
-                ("Rechercher", results.replace("42", "12"), True, True),
-                ("Search", results, True, False), ("Commit", results.replace("42", "12"), False, False)):
+        for label, body, expected in (("Search", results.replace("42", "12"), True),
+                                      ("Rechercher", results.replace("42", "12"), True),
+                                      ("Search", results, False)):
             with self.subTest(label=label, expected=expected):
                 before = dict(page)
-                post = dict(page, capture_pass="trial", referer=page["url"], method="POST", ui_filter=ui_filter,
+                post = dict(page, capture_pass="trial", referer=page["url"], method="POST",
                             res_text=returned + body, req_body={"year": "2025", "go": "apply"},
                             trigger={"source": "submit_control", "control": {"name": "go", "label": label}})
                 mapper.mark_selection_queries([before, post])
@@ -241,9 +241,6 @@ class MappingTests(unittest.TestCase):
                         incidental = dict(page, trigger=trigger, html_evidence={"task_result": True})
                         mapper.mark_selection_queries([incidental, post])
                         self.assertEqual(mapper.baseline(dict(common, **incidental), [])["role"], "form_page")
-                elif not ui_filter:
-                    self.assertEqual(mapper.baseline(dict(post, polling=False, sends_secret=False, res_json=None,
-                                                          ui_action=None), [])["role"], "business_write")
 
     def test_login_bootstrap_follows_the_landing_document_not_the_last_control(self):
         host = "example.com"

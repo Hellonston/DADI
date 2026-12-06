@@ -843,7 +843,7 @@ function markSelectionQueries(calls: Call[]) {
     const { name } = c.trigger?.control || {};
     const body = c.req_body;
     const page = pages.get(pageKey(c.referer));
-    if (c.method !== "POST" || !c.ui_filter || c.trigger?.source !== "submit_control" ||
+    if (c.method !== "POST" || c.trigger?.source !== "submit_control" ||
         !isDict(body) || !name || !Object.hasOwn(body, name) || !page) continue;
     const selected = (x: Call) => new Map(U.parseControls(x.res_text).filter(k => k.type === "select").map(k => [k.name, k.value]));
     const before = selected(page), after = selected(c);
