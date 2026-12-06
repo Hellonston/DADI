@@ -7,7 +7,8 @@ import {
 } from './rules.ts';
 import { encodings, canon, escapeRe, caseLike, mapDigits } from './textcodec.ts';
 
-interface Entry { cat: Category; key: string; original: string; n: number; placeholder: string; fake?: string }
+// `src` says where a value was learned (a field name or a detector, never the value), for the report.
+interface Entry { cat: Category; key: string; original: string; n: number; placeholder: string; fake?: string; src: string; hits: number; pinned?: boolean }
 type RutFmt = 'dotted-dash' | 'dash' | 'nodash' | 'body' | 'dotted-body';
 interface TextVariant { e: Entry; fmt?: RutFmt }
 
@@ -32,39 +33,50 @@ export class Registry {
   private longSecrets: Entry[] = [];
   private textRe: RegExp | null = null;
   private textVariants = new Map<string, TextVariant>();
+  readonly dropped: string[] = [];          // sources of name tokens dropped as site vocabulary
   readonly occurrences = new Map<Category, number>();
   readonly locations = new Map<string, number>();
+  // Site vocabulary: URL path segments, host labels, parameter, JSON, cookie and input names. A word the site uses
+  // as a route or a field name is structure, not a person, so it never becomes a Name<n> (unless the person listed it).
+  private vocab = new Set<string>();
+  private quiet = false;
 
   // ---------------- registration (pass 1) ----------------
-  private add(cat: Category, key: string, original: string): Entry {
+  private add(cat: Category, key: string, original: string, src = 'detector'): Entry {
     const id = `${cat}|${key}`;
     let e = this.entries.get(id);
     if (!e) {
       const n = (this.counters.get(cat) || 0) + 1; this.counters.set(cat, n);
-      e = { cat, key, original, n, placeholder: '' };
+      e = { cat, key, original, n, placeholder: '', src, hits: 0 };
       this.entries.set(id, e);
       if (this.frozen) this.assign(e);
     }
     return e;
   }
+  structural(word: string): void {
+    if (this.frozen || !word || word.length < 3 || word.length > 60 || this.vocab.size > 100_000) return;
+    this.vocab.add(canon(word));
+  }
   find(cat: Category, key: string): Entry | undefined { return this.entries.get(`${cat}|${key}`); }
 
-  secret(cat: Category, value: string): Entry { return this.add(cat, value, value); }
-  rut(body: string): Entry { const b = body.replace(/^0+/, ''); this.originals.rut.add(b); return this.add('RUT', b, b); }
-  email(v: string): Entry { const k = canon(v); return this.add('EMAIL', k, k); }
-  phone(v: string): Entry | null {
+  secret(cat: Category, value: string, src?: string): Entry { return this.add(cat, value, value, src); }
+  rut(body: string, src?: string): Entry { const b = body.replace(/^0+/, ''); this.originals.rut.add(b); return this.add('RUT', b, b, src); }
+  email(v: string, src?: string): Entry { const k = canon(v); return this.add('EMAIL', k, k, src); }
+  phone(v: string, src?: string): Entry | null {
     let d = digitsOf(v); if (d.length === 11 && d.startsWith('56')) d = d.slice(2);
     if (d.length !== 9) return null;
-    this.originals.phone.add(d); return this.add('PHONE', d, d);
+    this.originals.phone.add(d); return this.add('PHONE', d, d, src);
   }
-  amount(v: string): Entry | null {
+  amount(v: string, src?: string): Entry | null {
     const d = digitsOf(v.split(',')[0]).replace(/^0+/, '');
     if (d.length < 4) return null;
-    this.originals.amount.add(d); return this.add('AMOUNT', d, d);
+    this.originals.amount.add(d); return this.add('AMOUNT', d, d, src);
   }
-  name(v: string): void { for (const t of nameTokens(v)) this.add('NAME', canon(t), t); }
-  address(v: string): void { const k = canon(v); if (k.length >= 5) this.add('ADDRESS', k, v.trim()); }
-  typed(v: string): void { const k = canon(v); if (k.length >= 3) this.add('TYPED', k, v.trim()); }
+  name(v: string, src?: string, pinned = false): void {
+    for (const t of nameTokens(v)) { const e = this.add('NAME', canon(t), t, src); if (pinned) e.pinned = true; }
+  }
+  address(v: string, src?: string): void { const k = canon(v); if (k.length >= 5) this.add('ADDRESS', k, v.trim(), src); }
+  typed(v: string, src?: string): void { const k = canon(v); if (k.length >= 3) this.add('TYPED', k, v.trim(), src); }
 
   // ---------------- placeholders ----------------
   private assign(e: Entry): void {
@@ -105,6 +117,14 @@ export class Registry {
 
   // Called once pass 1 is done: assign placeholders and compile the matchers.
   freeze(): void {
+    // Drop name tokens that are the site's own vocabulary, then number the rest in order.
+    let n = 0;
+    for (const [id, e] of [...this.entries]) {
+      if (e.cat !== 'NAME') continue;
+      if (!e.pinned && this.vocab.has(e.key)) { this.entries.delete(id); this.dropped.push(e.src); continue; }
+      e.n = ++n;
+    }
+    this.counters.set('NAME', n);
     for (const e of this.entries.values()) this.assign(e);
     this.frozen = true;
     this.compile();
@@ -161,13 +181,15 @@ export class Registry {
   }
 
   // ---------------- rendering ----------------
-  count(cat: Category, loc: string): void {
+  count(cat: Category, loc: string, e?: Entry): void {
+    if (this.quiet) return;
+    if (e) e.hits++;
     this.occurrences.set(cat, (this.occurrences.get(cat) || 0) + 1);
     const k = `${loc} ${cat}`; this.locations.set(k, (this.locations.get(k) || 0) + 1);
   }
   placeholderFor(cat: Category, value: string, loc: string): string {
     const e = this.secret(cat, value); if (!e.placeholder) this.assign(e);
-    this.count(cat, loc); return e.placeholder;
+    this.count(cat, loc, e); return e.placeholder;
   }
   renderRut(e: Entry, sample: string, fmt?: RutFmt): string {
     const f = e.fake!, dv = rutDv(f);
@@ -191,7 +213,7 @@ export class Registry {
   }
   rutValue(body: string, sample: string, loc: string): string {
     const e = this.rut(body); if (!e.fake) this.assign(e);
-    this.count('RUT', loc); return this.renderRut(e, sample.trim());
+    this.count('RUT', loc, e); return this.renderRut(e, sample.trim());
   }
   fakeDvFor(origBody: string): string | null {
     const e = this.find('RUT', origBody.replace(/^0+/, '')); return e?.fake ? rutDv(e.fake) : null;
@@ -214,11 +236,11 @@ export class Registry {
   sweep(text: string, kind: Kind, loc: string): string {
     if (!text) return text;
     let t = text;
-    if (this.secretRe) t = t.replace(this.secretRe, m => { const e = this.secretVariants.get(m); if (!e) return m; this.count(e.cat, loc); return e.placeholder; });
-    for (const e of this.longSecrets) if (t.includes(e.original)) { t = t.split(e.original).join(e.placeholder); this.count(e.cat, loc); }
+    if (this.secretRe) t = t.replace(this.secretRe, m => { const e = this.secretVariants.get(m); if (!e) return m; this.count(e.cat, loc, e); return e.placeholder; });
+    for (const e of this.longSecrets) if (t.includes(e.original)) { t = t.split(e.original).join(e.placeholder); this.count(e.cat, loc, e); }
     if (this.textRe) t = t.replace(this.textRe, m => {
       const v = this.textVariants.get(canon(m)) ?? this.textVariants.get(canon(m, true));
-      if (!v) return m; this.count(v.e.cat, loc); return this.renderText(v, m);
+      if (!v) return m; this.count(v.e.cat, loc, v.e); return this.renderText(v, m);
     });
     t = t.replace(JWT_RE, m => this.placeholderFor('TOKEN', m, loc));
     t = t.replace(RUT_RE, (m, body: string, dv: string) => {
@@ -229,14 +251,14 @@ export class Registry {
     t = t.replace(EMAIL_RE, (m, tld: string) => {
       if (!isEmailMatch(m, tld) || /^user\d+(@|%40)example\.com$/i.test(m)) return m;
       const e = this.email(m); if (!e.placeholder) this.assign(e);
-      this.count('EMAIL', loc); return /%40/i.test(m) ? e.placeholder.replace('@', '%40') : e.placeholder;
+      this.count('EMAIL', loc, e); return /%40/i.test(m) ? e.placeholder.replace('@', '%40') : e.placeholder;
     });
     const phone = (m: string, onlyKnown: boolean) => {
       let d = digitsOf(m); if (d.length === 11) d = d.slice(2);
       if (this.fakes.phone.has(d)) return m;
       if (onlyKnown && !this.find('PHONE', d)) return m;
       const e = this.phone(m); if (!e) return m; if (!e.fake) this.assign(e);
-      this.count('PHONE', loc); return mapDigits(m, digitsOf(m).length === 11 ? '56' + e.fake : e.fake!);
+      this.count('PHONE', loc, e); return mapDigits(m, digitsOf(m).length === 11 ? '56' + e.fake : e.fake!);
     };
     t = t.replace(PHONE_RE, m => phone(m, false));
     t = t.replace(MOBILE_RE, m => phone(m, true));
@@ -244,22 +266,31 @@ export class Registry {
       const d = digitsOf(int).replace(/^0+/, '');
       if (this.fakes.amount.has(d)) return m;
       const e = this.amount(d); if (!e) return m; if (!e.fake) this.assign(e);
-      this.count('AMOUNT', loc); return m.replace(int, mapDigits(int, e.fake!));
+      this.count('AMOUNT', loc, e); return m.replace(int, mapDigits(int, e.fake!));
     });
     return t;
+  }
+
+  // Same rewrite, not counted: for the report's own labels (field names can hold data, e.g. JSON keyed by RUT).
+  scrub(text: string): string { this.quiet = true; try { return this.sweep(text, 'text', 'report'); } finally { this.quiet = false; } }
+
+  // Personal-data placeholders with where each was learned and how many times it was replaced. Never the originals.
+  learned(): { placeholder: string; category: Category; source: string; replacements: number }[] {
+    return [...this.entries.values()].filter(e => !SECRET.has(e.cat))
+      .map(e => ({ placeholder: e.placeholder, category: e.cat, source: this.scrub(e.src), replacements: e.hits }));
   }
 
   // Detectors only (pass 1): register what the regexes find, change nothing.
   detect(text: string, kind: Kind, learnJwt: (payload: unknown) => void): void {
     if (!text) return;
     for (const m of text.matchAll(JWT_RE)) {
-      this.secret('TOKEN', m[0]);
+      this.secret('TOKEN', m[0], 'JWT shape');
       try { learnJwt(JSON.parse(Buffer.from(m[0].split('.')[1], 'base64url').toString('utf8'))); } catch { /* not a JWT after all */ }
     }
-    for (const m of text.matchAll(RUT_RE)) { const b = m[1].replace(/\./g, '').replace(/^0+/, ''); if (rutDv(b) === m[2].toUpperCase()) this.rut(b); }
-    for (const m of text.matchAll(EMAIL_RE)) if (isEmailMatch(m[0], m[1])) this.email(m[0]);
-    for (const m of text.matchAll(PHONE_RE)) this.phone(m[0]);
-    if (kind === 'text') for (const m of text.matchAll(AMOUNT_RE)) this.amount(m[1]);
+    for (const m of text.matchAll(RUT_RE)) { const b = m[1].replace(/\./g, '').replace(/^0+/, ''); if (rutDv(b) === m[2].toUpperCase()) this.rut(b, 'RUT shape (valid check digit)'); }
+    for (const m of text.matchAll(EMAIL_RE)) if (isEmailMatch(m[0], m[1])) this.email(m[0], 'e-mail shape');
+    for (const m of text.matchAll(PHONE_RE)) this.phone(m[0], '+56 phone shape');
+    if (kind === 'text') for (const m of text.matchAll(AMOUNT_RE)) this.amount(m[1], '$ amount shape');
   }
 
   // Does this text still show something sensitive? (screenshots, leak check)

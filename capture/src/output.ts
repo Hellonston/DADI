@@ -53,6 +53,14 @@ function reportMd(res: AnonymizeResult, meta: WriteMeta, nPng: number, note: str
     'Personal data become fakes with the same shape: RUTs with a valid check digit and the same format, `user<n>@example.com`, `+56 9 0000 000n`, amounts with the same number of digits, `Name<n>`, `Address<n>`, `Typed<n>`. The same original always gets the same placeholder in every request, so the dependencies between requests survive.', '');
   L.push('## Where', '', '| Location | Category | Replacements |', '|---|---|---|');
   for (const [k, v] of Object.entries(r.locations).sort((a, b) => b[1] - a[1]).slice(0, 40)) { const i = k.lastIndexOf(' '); L.push(`| ${k.slice(0, i)} | ${k.slice(i + 1)} | ${v} |`); }
+  L.push('', '## Personal data learned (placeholders only)', '',
+    'Where each replaced value was learned. Check that each row is really personal data: a public word here (a menu, a route, a product) means over-redaction, and the mapping will see a placeholder instead of the real word.', '',
+    '| Placeholder | Category | Learned from | Replacements |', '|---|---|---|---|');
+  const learned = [...r.learned].sort((a, b) => b.replacements - a.replacements);
+  for (const l of learned.slice(0, 150)) L.push(`| ${l.placeholder} | ${l.category} | ${l.source.replace(/\|/g, '/')} | ${l.replacements} |`);
+  if (learned.length > 150) L.push(`| ... | | ${learned.length - 150} more in redaction_report.json | |`);
+  if (!learned.length) L.push('| (none) | | | |');
+  if (r.namesSkippedAsSiteVocabulary) L.push('', `${r.namesSkippedAsSiteVocabulary} word(s) found in name fields were kept because the site uses them as a route or field name.`);
   L.push('', '## Fields that held sensitive data (names only)', '');
   for (const [cat, fields] of Object.entries(r.redactedFields)) L.push(`- ${cat}: ${fields.map(f => '`' + f.replace(/`/g, '') + '`').join(', ')}`);
   L.push('', '## Bodies not kept', '');

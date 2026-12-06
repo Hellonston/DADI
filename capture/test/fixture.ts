@@ -38,7 +38,7 @@ export const JWT = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64url({ sub: 'u-991'
 const h = (o: Record<string, string>): NameValue[] => Object.entries(o).map(([name, value]) => ({ name, value }));
 const enc = encodeURIComponent;
 
-function entry(i: number, method: string, url: string, reqH: Record<string, string>, post: { mimeType: string; text: string } | undefined,
+export function entry(i: number, method: string, url: string, reqH: Record<string, string>, post: { mimeType: string; text: string } | undefined,
                status: number, resH: Record<string, string>, body: { mimeType: string; text?: string; encoding?: string }): HarEntry {
   return {
     startedDateTime: new Date(Date.UTC(2026, 11, 6, 5, 0, i)).toISOString(), time: 10,

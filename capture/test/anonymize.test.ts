@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anonymize, parseDelta } from '../src/anonymize.ts';
 import { rutDv, deaccent } from '../src/rules.ts';
-import { sampleHar, sampleActions, sampleSnapshots, S, JWT } from './fixture.ts';
+import { sampleHar, sampleActions, sampleSnapshots, S, JWT, entry } from './fixture.ts';
 
 const run = () => anonymize({ har: sampleHar(), actions: sampleActions(), snapshots: sampleSnapshots(), terms: [], task: `Log in with RUT ${S.rut} and search "${S.search}".` });
 const res = run();
@@ -142,4 +142,41 @@ test('terms from ~/.dadi/redact.txt hide free text the portal shows without a la
 
 test('deterministic: the same capture anonymizes to the same output', () => {
   assert.equal(JSON.stringify(run().har), JSON.stringify(res.har));
+});
+
+test('universal: route segments, parameter names and field names are never taken as names; real names still are', () => {
+  // Any site: a "name-ish" field that holds a route or module id, a JSON "usuario" that holds a page name,
+  // identifiers in CamelCase, and real people's names shown in free text and in name fields.
+  const page = `<html><body><h2>Bienvenido Pedro Pascal</h2>
+<input type="hidden" name="nombreModulo" value="BuscarLicitacion" /><input type="hidden" name="txtUsuario" value="Consulta" />
+<a href="/BuscarLicitacion/Home/Buscar?IsFirstTableDesign=True&amp;modo=Consulta">Buscar</a>
+<iframe src="/BuscarLicitacion?IsFirstTableDesign=True"></iframe></body></html>`;
+  const json = JSON.stringify({ usuario: 'Consulta', contacto: { nombre: 'Juan Soto' }, displayName: 'userName' });
+  const har = { log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [
+    entry(0, 'GET', 'https://site.example.cl/BuscarLicitacion?IsFirstTableDesign=True', {}, undefined, 200, {}, { mimeType: 'text/html', text: page }),
+    entry(1, 'POST', 'https://site.example.cl/BuscarLicitacion/Home/Buscar', { referer: 'https://site.example.cl/BuscarLicitacion' },
+      { mimeType: 'application/json', text: '{"textoBusqueda":"computadores"}' }, 200, {}, { mimeType: 'application/json', text: json }),
+    entry(2, 'GET', 'https://site.example.cl/Consulta/Home/Index', {}, undefined, 200, {}, { mimeType: 'text/html', text: '<p>ok</p>' }),
+  ] } };
+  const r = anonymize({ har: har as any, actions: [], snapshots: [] });
+  const [e0, e1, e2] = r.har.log.entries;
+  assert.equal(e0.request.url, 'https://site.example.cl/BuscarLicitacion?IsFirstTableDesign=True');
+  assert.equal(e1.request.url, 'https://site.example.cl/BuscarLicitacion/Home/Buscar');
+  assert.equal(e2.request.url, 'https://site.example.cl/Consulta/Home/Index');
+  assert.equal(e1.request.headers.find(h => h.name === 'referer')!.value, 'https://site.example.cl/BuscarLicitacion');
+  const html = e0.response.content.text!;
+  assert.ok(html.includes('value="BuscarLicitacion"') && html.includes('/BuscarLicitacion/Home/Buscar?IsFirstTableDesign=True&amp;modo=Consulta'));
+  assert.ok(!/Pedro|Pascal/.test(html), 'greeting name replaced');
+  const out = JSON.parse(e1.response.content.text!);
+  assert.equal(out.usuario, 'Consulta');
+  assert.equal(out.displayName, 'userName');
+  assert.match(out.contacto.nombre, /^Name\d+ Name\d+$/);
+  // The report says where each name was learned, without the original.
+  const names = r.report.learned.filter(l => l.category === 'NAME');
+  assert.equal(names.length, 4);
+  assert.ok(names.some(l => /text after "Bienvenido"/.test(l.source)));
+  assert.ok(names.some(l => /field `contacto.nombre`/.test(l.source)));
+  assert.ok(!/Pedro|Pascal|Juan|Soto/.test(JSON.stringify(r.report)));
+  assert.equal(r.report.namesSkippedAsSiteVocabulary, 1);
+  assert.equal(r.report.leakCheck.passed, true);
 });

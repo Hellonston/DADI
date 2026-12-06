@@ -7,7 +7,9 @@ import type { Har, HarEntry, HarCookie, NameValue, UiAction, RawSnapshot, Rect }
 import { type Category, type KeyClass, SECRET, classifyKey, parseRut, rutDv, JWT_RE, EMAIL_RE, looksOpaque, looksVeryOpaque,
   isAmountValue, namesInText, digitsOf } from './rules.ts';
 import { Registry, type Kind } from './registry.ts';
-import { formDecode, htmlDecode, htmlEncodeAttr } from './textcodec.ts';
+import { formDecode, htmlDecode, htmlEncodeAttr, pctDecode } from './textcodec.ts';
+
+const pctDecodeSafe = (s: string): string => { try { return pctDecode(s); } catch { return s; } };
 
 type Mode = 'collect' | 'rewrite';
 type ValueCat = Category | 'RUT_DV';
@@ -31,7 +33,8 @@ export function classifyValue(cls: KeyClass | null, value: string): ValueCat | n
     case 'EMAIL': return /@|%40/.test(s) ? 'EMAIL' : null;
     case 'PHONE': return digitsOf(s).length >= 8 ? 'PHONE' : null;
     case 'AMOUNT': return isAmountValue(s) ? 'AMOUNT' : null;
-    case 'NAME': return /\p{L}{2}/u.test(s) && s.length <= 150 && !/^https?:/i.test(s) ? 'NAME' : null;
+    // Paths, markup and key=value strings are never a person's name.
+    case 'NAME': return /\p{L}{2}/u.test(s) && s.length <= 150 && !/^https?:|[\/\\<>{}=]/i.test(s) ? 'NAME' : null;
     case 'ADDRESS': return /\p{L}/u.test(s) && s.length >= 4 ? 'ADDRESS' : null;
     case 'SEARCH': return null;
     default: return looksVeryOpaque(s) ? 'TOKEN' : null;
@@ -79,6 +82,7 @@ export interface AnonymizeResult {
     categories: ReturnType<Registry['summary']>; locations: Record<string, number>;
     redactedFields: Record<string, string[]>; droppedBodies: { entry: number; url: string; reason: string }[];
     leakCheck: { passed: boolean; findings: LeakFinding[] }; counts: { entries: number; actions: number; snapshots: number };
+    learned: ReturnType<Registry['learned']>; namesSkippedAsSiteVocabulary: number;
   };
 }
 
@@ -93,15 +97,16 @@ export class Anonymizer {
   private val(cat: Category, value: string, loc: string, field = ''): string {
     if (this.mode === 'collect') {
       this.note(cat, field);
-      if (SECRET.has(cat)) { this.reg.secret(cat, value); this.text(value, 'text', loc); return value; }
+      const src = `${field ? `field \`${field.slice(0, 60).replace(/`/g, '')}\`` : 'field'} in ${loc.replace(/^entry /, '')}`;
+      if (SECRET.has(cat)) { this.reg.secret(cat, value, src); this.text(value, 'text', loc); return value; }
       switch (cat) {
-        case 'RUT': { const r = parseRut(value); if (r) this.reg.rut(r.body); break; }
-        case 'EMAIL': this.reg.email(value.replace(/%40/i, '@')); break;
-        case 'PHONE': this.reg.phone(value); break;
-        case 'AMOUNT': this.reg.amount(value); break;
-        case 'NAME': this.reg.name(value); break;
-        case 'ADDRESS': this.reg.address(value); break;
-        case 'TYPED': this.reg.typed(value); break;
+        case 'RUT': { const r = parseRut(value); if (r) this.reg.rut(r.body, src); break; }
+        case 'EMAIL': this.reg.email(value.replace(/%40/i, '@'), src); break;
+        case 'PHONE': this.reg.phone(value, src); break;
+        case 'AMOUNT': this.reg.amount(value, src); break;
+        case 'NAME': this.reg.name(value, src); break;
+        case 'ADDRESS': this.reg.address(value, src); break;
+        case 'TYPED': this.reg.typed(value, src); break;
       }
       return value;
     }
@@ -126,7 +131,14 @@ export class Anonymizer {
     // Block tags become a separator so a name never runs into the next label ("... Soto | Saldo:").
     const plain = htmlDecode(t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' | ')
       .replace(/<\/?(?:a|b|strong|span|em|i|u|font|small|label|abbr)\b[^>]*>/gi, ' ').replace(/<[^>]+>/g, ' | ')).replace(/[ \t\r\n]+/g, ' ');
-    for (const n of namesInText(plain)) this.reg.name(n);
+    for (const n of namesInText(plain)) this.reg.name(n.name, `text after "${n.after.slice(0, 30)}"`);
+  }
+
+  // A route segment or a field name ("BuscarLicitacion", "Home", "nombreModulo.aspx") is site vocabulary.
+  private vocab(word: string) {
+    if (!word) return;
+    this.reg.structural(word);
+    const noExt = word.replace(/\.[A-Za-z0-9]{1,5}$/, ''); if (noExt !== word) this.reg.structural(noExt);
   }
 
   private dv(value: string, bodies: string[], loc: string): string {
@@ -145,6 +157,7 @@ export class Anonymizer {
       const i = p.indexOf('=');
       if (i < 0) return { p };
       const kraw = p.slice(0, i), vraw = p.slice(i + 1), k = formDecode(kraw), v = formDecode(vraw);
+      if (this.mode === 'collect') this.vocab(k);
       return { p, kraw, vraw, k, v, cat: classifyValue(classifyKey(k), v) };
     });
     const bodies = parts.filter(x => x.cat === 'RUT').map(x => parseRut(x.v!)!.body);
@@ -165,6 +178,11 @@ export class Anonymizer {
     const q = noFrag.indexOf('?');
     let base = q >= 0 ? noFrag.slice(0, q) : noFrag;
     const query = q >= 0 ? noFrag.slice(q + 1) : null;
+    if (this.mode === 'collect') {
+      const m = /^[a-z][\w+.-]*:\/\/([^/?#]*)(.*)$/i.exec(base);
+      for (const label of (m ? m[1] : '').split('.')) this.reg.structural(label);
+      for (const seg of (m ? m[2] : base).split('/')) this.vocab(pctDecodeSafe(seg.split(';')[0]));
+    }
     base = base.replace(/;(jsessionid|phpsessid|sid|sessionid)=([^;?#/]+)/gi, (_m, k: string, v: string) => `;${k}=${this.val('SESSION', v, loc + ' path', k)}`);
     let out = base;
     if (query !== null) out += '?' + this.params(query, loc + ' query');
@@ -173,6 +191,7 @@ export class Anonymizer {
   }
 
   private cookieValue(name: string, value: string, loc: string): string {
+    if (this.mode === 'collect') this.vocab(name);
     const v = value.trim();
     if (!v || v.length <= 3 || TRIVIAL_COOKIE.test(v)) return value;
     const cls = classifyKey(name);
@@ -225,6 +244,7 @@ export class Anonymizer {
       if (!node || typeof node !== 'object') return node;
       const o = node as Record<string, unknown>, out: Record<string, unknown> = {};
       const cats = new Map<string, ValueCat | null>();
+      if (this.mode === 'collect') for (const k of Object.keys(o)) this.vocab(k);
       for (const [k, v] of Object.entries(o)) if (typeof v === 'string' || typeof v === 'number') cats.set(k, classifyValue(classifyKey(k, path), String(v)));
       const bodies = [...cats.entries()].filter(([, c]) => c === 'RUT').map(([k]) => parseRut(String(o[k]))!.body);
       for (const [k, v] of Object.entries(o)) {
@@ -264,6 +284,7 @@ export class Anonymizer {
     }
     let out = text.replace(/<input\b[^>]*>/gi, tag => {
       const a = parseAttrs(tag);
+      if (this.mode === 'collect') { this.vocab(a.name || ''); this.vocab(a.id || ''); }
       if (!('value' in a)) return tag;
       const v = htmlDecode(a.value), type = (a.type || '').toLowerCase();
       let cls: KeyClass | null = type === 'password' ? 'PASSWORD' : classifyKey(a.name || a.id || '');
@@ -486,13 +507,14 @@ export class Anonymizer {
     const locations: Record<string, number> = {};
     for (const [k, v] of this.reg.locations) locations[k] = v;
     const redactedFields: Record<string, string[]> = {};
-    for (const [k, v] of this.fields) redactedFields[k] = [...v];
+    for (const [k, v] of this.fields) redactedFields[k] = [...v].map(f => this.reg.scrub(f));
     return {
       har: outHar, actions: outActions, snapshots: outSnaps, task,
       report: {
         categories: this.reg.summary(), locations, redactedFields, droppedBodies: this.dropped,
         leakCheck: { passed: findings.length === 0, findings },
         counts: { entries: entries.length, actions: outActions.length, snapshots: outSnaps.length },
+        learned: this.reg.learned(), namesSkippedAsSiteVocabulary: this.reg.dropped.length,
       },
     };
   }
@@ -514,11 +536,11 @@ export class Anonymizer {
   private term(t: string) {
     const s = t.trim(); if (!s || s.startsWith('#')) return;
     const r = parseRut(s);
-    if (r) { this.reg.rut(r.body); return; }
-    if (/@/.test(s)) { this.reg.email(s); return; }
-    if (digitsOf(s).length >= 8 && /^[+\d\s().-]+$/.test(s)) { this.reg.phone(s); return; }
-    this.reg.name(s);
-    if (/\d/.test(s)) this.reg.address(s);
+    if (r) { this.reg.rut(r.body, 'redact list'); return; }
+    if (/@/.test(s)) { this.reg.email(s, 'redact list'); return; }
+    if (digitsOf(s).length >= 8 && /^[+\d\s().-]+$/.test(s)) { this.reg.phone(s, 'redact list'); return; }
+    this.reg.name(s, 'redact list', true);
+    if (/\d/.test(s)) this.reg.address(s, 'redact list');
   }
 }
 

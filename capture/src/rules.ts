@@ -112,20 +112,25 @@ export const STOPWORDS = new Set(('de del la las los el y e o u da do dos das va
 
 // Free text that names the person on screen: "Bienvenido, Daniel Pérez", "Razón social: ACME SpA".
 // The keyword is matched ignoring case; the name itself must start with capitals (checked case-sensitively).
-export const NAME_KEYWORD_RE = /(?:bienvenid[oa]s?|hola|estimad[oa]|welcome)[\s|,:]*(?:(?:sr|sra|srta)\.?\s+|don\s+|doña\s+)?|(?:raz[oó]n social|contribuyente|nombre completo|nombre|usuario|titular|emisor|receptor)\s*:[\s|]*/giu;
+export const NAME_KEYWORD_RE = /(?<!\p{L})(?:(?:bienvenid[oa]s?|hola|estimad[oa]|welcome)[\s|,:]*(?:(?:sr|sra|srta)\.?\s+|don\s+|doña\s+)?|(?:raz[oó]n social|contribuyente|nombre completo|nombre|usuario|titular|emisor|receptor)\s*:[\s|]*)/giu;
 export const NAME_AFTER_RE = /[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’.-]+){0,4}/uy;
-export function namesInText(plain: string): string[] {
-  const out: string[] = [];
+export function namesInText(plain: string): { name: string; after: string }[] {
+  const out: { name: string; after: string }[] = [];
   for (const m of plain.matchAll(NAME_KEYWORD_RE)) {
     NAME_AFTER_RE.lastIndex = m.index! + m[0].length;
     const n = NAME_AFTER_RE.exec(plain);
-    if (n) out.push(n[0]);
+    if (n) out.push({ name: n[0], after: m[0].replace(/[\s|,:]+$/u, '').replace(/\s+/g, ' ') });
   }
   return out;
 }
 
+// "BuscarLicitacion", "userName", "SpA": identifiers glue words with an inner capital; people's names do not
+// (except Mc/Mac/O'/D' prefixes). Route names, controller names and field names must never become Name<n>.
+export const isIdentifierLike = (t: string): boolean => /\p{Ll}\p{Lu}/u.test(t) && !/^(?:Mc|Mac|O['’]|D['’])\p{Lu}\p{Ll}+$/u.test(t);
+
 export function nameTokens(v: string): string[] {
   return v.split(/[^\p{L}'’-]+/u)
     .map(t => t.replace(/^['’-]+|['’-]+$/g, ''))
-    .filter(t => t.length >= 3 && !STOPWORDS.has(t.toLowerCase()) && !STOPWORDS.has(deaccent(t).toLowerCase()));
+    .filter(t => t.length >= 3 && t.length <= 30 && !isIdentifierLike(t)
+      && !STOPWORDS.has(t.toLowerCase()) && !STOPWORDS.has(deaccent(t).toLowerCase()));
 }
