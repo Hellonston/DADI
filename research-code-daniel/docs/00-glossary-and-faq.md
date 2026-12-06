@@ -123,7 +123,7 @@ git checkout 487cf18
 
 ```bash
 git checkout 487cf18^1
-git apply path/to/harness-integrations/patches/pr-2-merged.diff
+git apply path/to/research-code-daniel/patches/pr-2-merged.diff
 ```
 
 This was checked for this page. The diff applies cleanly to `487cf18^1` (two "new blank line at EOF" warnings only), and every file in `source/` then matches byte for byte. The result is **still not identical** to `487cf18`. Five paths differ, because the diff leaves out the files listed in [08, "Excluded from the snapshot"](08-file-index.md#excluded-from-the-snapshot):
