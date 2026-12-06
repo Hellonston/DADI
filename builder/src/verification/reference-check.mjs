@@ -21,6 +21,13 @@ async function observe(origin, path) {
   return response.json();
 }
 
+function variesIndependently(cases, fields, field) {
+  return cases.some((left, index) => cases.slice(index + 1).some(right =>
+    !isDeepStrictEqual(left.args[field], right.args[field]) &&
+    fields.every(other => other === field || isDeepStrictEqual(left.args[other], right.args[other])) &&
+    !isDeepStrictEqual(left.expected, right.expected)));
+}
+
 export function referenceGap(reference, request, mappedEffect) {
   const { cases, effect } = reference;
   if (!['read','write'].includes(effect)) return 'Which effect does the independent reference establish?';
@@ -38,8 +45,24 @@ export function referenceGap(reference, request, mappedEffect) {
     if (isDeepStrictEqual(o.before,o.after) !== (effect === 'read'))
       return 'Which reference case distinguishes the expected effect from a wrong or missing mutation?';
   }
-  if (Object.keys(request.input).length && inputs.size < 2)
+  const fields = Object.keys(request.input);
+  if (fields.length && inputs.size < 2)
     return 'Which second distinct input rules out a binding fixed to the first target?';
+  if (effect === 'read' && fields.length) {
+    const outputs = Object.entries(request.output);
+    if (cases.some(({args, expected}) =>
+      Object.keys(args).length !== fields.length ||
+      fields.some(field => !Object.hasOwn(args, field) || typeof args[field] !== request.input[field]) ||
+      !expected || typeof expected !== 'object' || Array.isArray(expected) ||
+      Object.keys(expected).length !== outputs.length ||
+      outputs.some(([field, {type}]) => !Object.hasOwn(expected, field) || typeof expected[field] !== type)))
+      return 'Which two-input references use the same declared input and result schemas?';
+    const unverified = fields.filter(field =>
+      !request.steps.some(step => [...Object.values(step.query ?? {}), ...Object.values(step.body ?? {})]
+        .some(source => source.input === field)) || !variesIndependently(cases, fields, field));
+    if (unverified.length)
+      return 'Which independent read cases vary each unverified input and change the result: ' + unverified.join(', ') + '?';
+  }
   return null;
 }
 

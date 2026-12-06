@@ -64,19 +64,47 @@ test('portal URL becomes a handoff and only independently verified revisions rea
     {args:{[input]:'east'},expected:{status:'Open'},observation:{path:'/register',before:register,after:register}},
     {args:{[input]:'west'},expected:{status:'Closed'},observation:{path:'/register',before:register,after:register}}
   ];
-  const results = await buildHandoff(handoff,replay,{
+  const owners = {
     loadProjection:key => keyMatches(key) ? projection : null,
     sourceSnapshot:key => keyMatches(key) ? snapshot : null,
     reviewEvidence:() => null,
     loadReference:key => keyMatches(key) ? {...key,cases,effect:'read',open:portal} : null,
     designer:mapping => ({decision:'candidate',name:'search_directory',description:mapping.intent,
       requestRef:mapping.requestRef,question:''})
-  });
+  };
+  const results = await buildHandoff(handoff,replay,owners);
   const published = results.filter(result => result.decision === 'verified');
   assert.deepEqual(published.map(result => result.key.actionId),[search.action_id],JSON.stringify(results));
   assert.equal(published[0].checks.length,4);
   assert.match(results.find(result => result.key.actionId === detail.action_id).question,/how is it selected/);
   assert.match(results.find(result => result.key.actionId === form.action_id).question,/never submitted/);
+
+  const invariant = cases.map(item => ({...item,expected:cases[0].expected}));
+  const rejected = await buildHandoff(handoff,replay,{
+    ...owners,
+    loadReference:key => keyMatches(key) ? {...key,cases:invariant,effect:'read',
+      open:() => assert.fail('Identical results must fail before replay')} : null
+  });
+  const held = rejected.find(result => result.key.actionId === search.action_id);
+  assert.equal(held.decision,'insufficient_evidence');
+  assert.ok(held.question.includes(input));
+  assert.equal(held.entry,undefined);
+
+  let opens = 0;
+  const capped = await buildHandoff(handoff,replay,{
+    ...owners,
+    loadReference:key => keyMatches(key) ? {...key,cases,effect:'read',open:async () => {
+      opens++;
+      const limited = express();
+      limited.get('/register', (_req,res) => res.json(register));
+      limited.get('/search', (_req,res) => res.sendStatus(429));
+      return listen(limited);
+    }} : null
+  });
+  const blocked = capped.find(result => result.key.actionId === search.action_id);
+  assert.equal(blocked.decision,'verification_incomplete');
+  assert.equal(blocked.entry,undefined);
+  assert.equal(opens,1);
 
   const forged = {...published[0].entry,draft:{...published[0].draft,name:'forged'}};
   const catalog = await createVerifiedCatalog(upstream.url,[...results,{decision:'verified',entry:forged}]);

@@ -67,6 +67,8 @@ Steps use static paths on the trusted origin. GET takes query parameters. POST a
 
 The verifier supplies `loadReference(key) → { ...key, effect, cases, open }` and explicitly declares a `read` or `write` effect. Each case provides `args`, `expected` and `observation: { path, before, after }`. The observation should cover the target and neighboring records. Parameterized actions require distinct case inputs. `open()` provisions a fresh isolated loopback portal for each invocation and returns `{url, context, close}`. The builder compares the returned object and the observed state through each transport. A verification receipt pins the mapped packet and reference cases by digest.
 
+For a parameterized read, the reference owner must provide two cases per public input (cases may be reused): only that input changes, both results match the declared projection, and their content differs. The builder then replays both through HTTP and MCP in fresh loopback sandboxes. A binding without this evidence holds the entire revision as insufficient evidence; it is not silently fixed to the captured value. This adds no write probes and does not replay against public sites. Capture samples can help select scenarios but do not replace independent expectations.
+
 | Decision | Outcome |
 | --- | --- |
 | `verified` | The catalog can serve the entry. |
