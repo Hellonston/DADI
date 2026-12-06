@@ -1,0 +1,39 @@
+{
+  "har": "mapping/eval/captures/hard_negatives/network.har",
+  "request_set_sha256": "ac88221d93b9046fbb64b64ec1a4ecd1e9eec6acacd3ea88fb7cb88483d7664d",
+  "portal": "hard_negatives",
+  "split": "holdout",
+  "workflow_steps": {},
+  "hard_negatives": {
+    "GET /apps/valoresCuotaFondo/vcfAFP.php @8ce1004f1641dcf0 #1": {
+      "kind": "unsubmitted_form",
+      "note": "Date-filter form was observed but not submitted."
+    },
+    "GET /apps/valoresCuotaFondo/calculaCuofon.php @8ce1004f1641dcf0 #1": {
+      "kind": "unsubmitted_form",
+      "note": "Value calculation form was observed but not submitted."
+    },
+    "GET /apps/valoresCuotaFondo/vcfAFP.php @7ff04c9ae55f972f #1": {
+      "kind": "http_200_error",
+      "note": "Invalid fund type returns HTTP 200 with diagnostic comments and no results."
+    },
+    "GET /errorp.html @8100c68b80096c76 #1": {
+      "kind": "http_200_error",
+      "note": "Public connection-error page returns HTTP 200 despite the error body."
+    }
+  },
+  "unsubmitted_forms": [
+    {
+      "method": "POST",
+      "action": "https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php?tf=A",
+      "note": "Date-filter form was not submitted."
+    },
+    {
+      "method": "POST",
+      "action": "https://www.spensiones.cl/apps/valoresCuotaFondo/desplegar_cuofon.php",
+      "note": "Value calculation form was not submitted."
+    }
+  ],
+  "actions": {},
+  "expected_actions": []
+}

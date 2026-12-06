@@ -1,0 +1,43 @@
+{
+  "har": "mapping/eval/captures/pensiones_filters/network.har",
+  "request_set_sha256": "7ed90d410004c1da6599046bc00e60454ff430f8e408367727163db45c509a8e",
+  "portal": "pensiones",
+  "split": "dev",
+  "workflow_steps": {
+    "GET /apps/valoresCuotaFondo/vcfAFP.php @8ce1004f1641dcf0 #1": {
+      "kind": "form_prep",
+      "note": "Opens the Fund A filter with default-date data."
+    },
+    "GET /apps/valoresCuotaFondo/vcfAFP.php @243ca12ab674a615 #1": {
+      "kind": "form_prep",
+      "note": "Switches to the Fund B filter before submitting its date."
+    }
+  },
+  "hard_negatives": {},
+  "actions": {
+    "POST /apps/valoresCuotaFondo/vcfAFP.php @0549d4697c2c6db7 #1": {
+      "verb": "read",
+      "action": "query_valor_cuota_fondo_a"
+    },
+    "POST /apps/valoresCuotaFondo/vcfAFP.php @7c719135bac0d0c5 #1": {
+      "verb": "read",
+      "action": "query_valor_cuota_fondo_b"
+    }
+  },
+  "expected_actions": [
+    {
+      "id": "query_valor_cuota_fondo_a",
+      "verb": "read",
+      "request_ids": [
+        "POST /apps/valoresCuotaFondo/vcfAFP.php @0549d4697c2c6db7 #1"
+      ]
+    },
+    {
+      "id": "query_valor_cuota_fondo_b",
+      "verb": "read",
+      "request_ids": [
+        "POST /apps/valoresCuotaFondo/vcfAFP.php @7c719135bac0d0c5 #1"
+      ]
+    }
+  ]
+}
