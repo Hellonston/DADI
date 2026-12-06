@@ -1055,6 +1055,8 @@ def response_context(calls, credentials=()):
 
 def uncertain_result(c, role):
     evidence = c.get("html_evidence", {})
+    if selection_effect_uncertain(c):
+        return True
     return bool(c.get("response_context", {}).get("result_excerpt") and not (
         c.get("selection_query") or c.get("selection_default") or c.get("record_links_from") or
         c.get("linked_records_followed") or evidence.get("filter_result") or
@@ -1107,6 +1109,10 @@ def fallback(c, business_actions, reason):
 
 def changed_prose(c):
     return c.get("response_context", {}).get("changed_prose", False)
+
+
+def selection_effect_uncertain(c):
+    return bool(c.get("selection_query") and not c.get("ui_filter"))
 
 
 def decision_skip(c, decider=None):
@@ -1178,7 +1184,8 @@ def observed_result(c, role, verb, rendered, command_providers):
     if role != "business_read":
         return None
     html = c["html_evidence"]
-    if (c.get("record_links_from") or c.get("linked_records_followed") or c.get("selection_query") or
+    if (c.get("record_links_from") or c.get("linked_records_followed") or
+            (c.get("selection_query") and not selection_effect_uncertain(c)) or
             c.get("selection_default") or html.get("filter_result") or html.get("document_index")):
         return "observed_result"
     url, referrer = capture_url(c["url"]), capture_url(c.get("referer"))

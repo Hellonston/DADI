@@ -288,7 +288,8 @@ for (const c of CASES) {
     assert.equal(state(3).result_assessment, "uncertain");
     assert.deepEqual(state(9).response.redirect_lineage, [{ method: "GET", status: 302, direction: "from" }]);
     assert.equal(state(11).response.result_excerpt, "Record 217 Copy");
-    assert.ok(!body.questions.some((q: any) => q.name === "r6_critical"));
+    assert.equal(state(6).result_assessment, "uncertain");
+    assert.ok(body.questions.some((q: any) => q.name === "r6_critical"));
     for (const index of [16, 18, 19]) assert.ok(!body.questions.some((q: any) => q.name === `r${index}_critical`));
     for (const index of [17, 20, 25]) assert.ok(body.questions.some((q: any) => q.name === `r${index}_critical`));
     const parsed = readOpenaiTrace({ answers: [
@@ -300,7 +301,7 @@ for (const c of CASES) {
     assert.equal(parsed.get(3)?.role, "business_read");
     assert.equal(parsed.get(3)?.fields.critical.reason, "invalid_probability");
     assert.deepEqual(parsed.get(3)?.decision_evidence, { kind: "response", confidence: 0.8 });
-    assert.ok(!parsed.has(6));
+    assert.equal(parsed.get(6)?.critical, 0.1);
   }
   for (const f of FILES) {
     const a = JSON.parse(readFileSync(join(base, "py", c.name, f), "utf8"));

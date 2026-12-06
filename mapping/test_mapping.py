@@ -159,11 +159,18 @@ class MappingTests(unittest.TestCase):
         with patch.object(deciders, "ask", return_value={"role": "business_read", "critical": 0.91, "fields": {"role": {}, "critical": {}}}):
             self.assertEqual(mapper.decide_with("openai", call, "", [], "example.com")["role"], "business_read")
         self.assertEqual(mapper.decide_with("rules", call, "", [], "example.com")["role"], "form_page")
-        selection = dict(call, method="POST", req_body={"scope": "paid"}, selection_query=True, html_evidence={})
+        selection = dict(call, method="POST", req_body={"scope": "paid"}, selection_query=True, ui_filter=True,
+                         html_evidence={})
         with patch.object(deciders, "ask", return_value={"critical": 0.1, "fields": {"critical": {}}}):
             result = mapper.decide_with("openai", selection, "", [], "example.com")
         self.assertEqual(result["critical"], 0.7)
         self.assertEqual(result["field_sources"]["critical"]["reason"], "selection_result")
+        save = dict(selection, ui_filter=False, req_body={"scope": "paid", "confirm": "1"})
+        self.assertEqual(mapper.decide_with("rules", save, "", [], "example.com")["role"], "business_read")
+        with patch.object(deciders, "ask", return_value={"role": "business_write", "verb": "update",
+                                                         "fields": {"role": {}, "verb": {}}}):
+            result = mapper.decide_with("openai", save, "", [], "example.com")
+        self.assertEqual((result["role"], result["verb"]), ("business_write", "update"))
 
     def test_evidence_names_fall_back_per_field_and_reuse_cache(self):
         evidence = {"action": "Read annual rates", "path": "/reports/rate{route_value}.html",

@@ -996,6 +996,7 @@ function responseContext(calls: Call[], credentials: string[]) {
 
 function uncertainResult(c: Call, role?: string) {
   const evidence = c.html_evidence;
+  if (selectionEffectUncertain(c)) return true;
   return !!(c.response_context?.result_excerpt && !(c.selection_query || c.selection_default || c.record_links_from ||
     c.linked_records_followed ||
     evidence?.filter_result || evidence?.document_index || c.form_state_only && !c.response_context?.changed_prose || c.command_effect) &&
@@ -1041,6 +1042,10 @@ function decisionSkip(c: Call, decider?: D.Decider) {
   return c.polling ? "polling" : readRedirect(c) ? "read_redirect" :
     c.form_state_only && !(decider === "openai" && c.response_context?.changed_prose) ? "form_state_only" :
     ["GET", "HEAD"].includes(c.method) && c.res_mime.includes("html") && !successful(c) ? "unsuccessful_html" : null;
+}
+
+function selectionEffectUncertain(c: Call) {
+  return !!c.selection_query && !c.ui_filter;
 }
 
 export async function decideWith(decider: D.Decider, c: Call, task: string, businessActions: string[], site: string, cacheDir?: string) {
@@ -1092,7 +1097,7 @@ function observedResult(c: Call, role: string, verb: string, rendered: boolean, 
   if (rendered && c.command_effect === verb) return "observed_command";
   if (role !== "business_read") return null;
   const html = c.html_evidence;
-  if (c.record_links_from || c.linked_records_followed || c.selection_query || c.selection_default ||
+  if (c.record_links_from || c.linked_records_followed || c.selection_query && !selectionEffectUncertain(c) || c.selection_default ||
       html?.filter_result || html?.document_index) return "observed_result";
   const url = captureUrl(c.url), referrer = captureUrl(c.referer);
   if (c.method !== "GET" || !url || !parseQsl(url.query.slice(1)).length) return null;
