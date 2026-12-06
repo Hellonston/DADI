@@ -135,9 +135,18 @@ def expected_actions(gold):
 def catalog_evidence(entries, mapping):
     """Collect request and redirect matches by catalog action verb, workflow references, and step paths."""
     indices, destinations, preserved, paths = set(), set(), set(), set()
-    login = (mapping.get("login") or {}).get("har_index")
-    if login is not None:
-        preserved.add(login)
+    login = mapping.get("login") or {}
+    index = login.get("har_index")
+    if type(index) is int and 0 <= index < len(entries):
+        preserved.add(index)
+        page = login.get("page") or login.get("url")
+        if page:
+            target = urldefrag(page).url
+            for i in range(index - 1, -1, -1):
+                request = entries[i]["request"]
+                if request["method"].upper() == "GET" and urldefrag(request["url"]).url == target:
+                    preserved.add(i)
+                    break
     for action in (mapping.get("actions") or {}).values():
         verb = action.get("verb")
         for step in action.get("steps") or []:

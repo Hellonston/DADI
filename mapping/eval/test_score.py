@@ -126,6 +126,20 @@ class ScoreTests(unittest.TestCase):
         self.assertIsNone(score_capture(entries, gold, [])["hard_negatives"]["unsubmitted_forms_leaked"])
         self.assertIsNone(report["discovery"]["discovery_recall"])
 
+    def test_login_preserves_the_matching_get_before_the_submission(self):
+        page = "https://example.test/login?flow=active"
+        entries = [entry(page), entry(page + "&other=1"), entry(page, "user=example"), entry(page)]
+        ids = request_ids(entries)
+        gold = {
+            "request_set_sha256": digest(sorted(ids)),
+            "actions": {},
+            "workflow_steps": {key: {"kind": "auth", "note": "Login workflow"} for key in ids},
+        }
+        for login in ({"page": page, "url": "https://example.test/submit"}, {"url": page}):
+            mapping = {"login": {"har_index": 2, **login}}
+            self.assertEqual(score.catalog_evidence(entries, mapping)[2], {0, 2})
+            self.assertEqual(score_capture(entries, gold, [], mapping)["workflow_steps"]["preserved_in_mapping"], 2)
+
     def test_discovery_matches_catalog_indices_or_exact_resolved_redirect_url(self):
         entries = [entry("https://example.test/calendar/index.php" + query) for query in (
             "?date=1", "?date=1&edition=42", "?date=1&edition=43", "?date=2&edition=44",
