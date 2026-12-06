@@ -35,7 +35,8 @@ const header = (hs: NameValue[], n: string) => hs.find(h => h.name.toLowerCase()
 
 export async function startCapture(opts: CaptureOptions): Promise<CaptureHandle> {
   const log = opts.log || (() => {});
-  const browser: Browser = await chromium.launch({ headless: !!opts.headless, channel: opts.channel });
+  // Our own Ctrl+C handler finishes the capture; Playwright's would exit(130) before the anonymized copy is written.
+  const browser: Browser = await chromium.launch({ headless: !!opts.headless, channel: opts.channel, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
   const browserVersion = browser.version();
   const context = await browser.newContext({ viewport: opts.headless ? { width: 1366, height: 900 } : null, acceptDownloads: true });
   const entries: HarEntry[] = [], actions: UiAction[] = [], snapshots: RawSnapshot[] = [];

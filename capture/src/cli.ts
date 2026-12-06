@@ -8,6 +8,7 @@ import { startCapture } from './recorder.ts';
 import { anonymize, type AnonymizeInput, type AnonymizeResult } from './anonymize.ts';
 import { writeCapture } from './output.ts';
 import { startControl } from './control.ts';
+import { auditDir } from './audit.ts';
 import type { Har } from './har.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,6 +17,7 @@ const USAGE = `usage:
                      [--redact-file file] [--channel chrome] [--no-screenshots] [--headless]
                      [--control dir | --no-control]
   dadi anonymize <file.har> [--out dir] [--redact-file file] [--delete-input]
+  dadi audit <capture dir>      re-check a capture: no live cookies, tokens, passwords, e-mails, phones
 
 Terms to hide everywhere (your name, RUT, e-mail, phone, address), one per line:
   ~/.dadi/redact.txt (default), --redact-file, or DADI_REDACT="a;b;c"`;
@@ -81,7 +83,10 @@ async function capture(url: string, o: Record<string, string | boolean>) {
   const h = await startCapture({ url, headless: !!o.headless, channel: o.channel as string | undefined, screenshots: !o['no-screenshots'], log: m => console.log(`  ${m}`) });
   const stopControl = o['no-control'] ? () => {} : startControl(path.resolve((o.control as string) || path.join(ROOT, 'out', '.control')), { ...h, terms, log: m => console.log(`  ${m}`) });
   let sigints = 0;
-  process.on('SIGINT', () => { if (++sigints > 1) { console.error('\nAborted: nothing written.'); process.exit(130); } console.log('\nFinishing...'); h.finish('ctrl+c'); });
+  const onSignal = (sig: string) => { if (++sigints > 1) { console.error('\nAborted: nothing written.'); process.exit(130); } console.log(`\nFinishing (${sig})...`); h.finish(sig === 'SIGINT' ? 'ctrl+c' : sig.toLowerCase()); };
+  process.on('SIGINT', () => onSignal('SIGINT'));
+  process.on('SIGTERM', () => onSignal('SIGTERM'));
+  process.on('SIGHUP', () => onSignal('SIGHUP'));
   const reason = await h.finished;
   console.log(`Finishing (${reason}): anonymizing...`);
   stopControl();
@@ -89,6 +94,7 @@ async function capture(url: string, o: Record<string, string | boolean>) {
   const res = safeAnonymize({ har: raw.har, actions: raw.actions, snapshots: raw.snapshots, terms, task });
   await writeCapture(dir, res, { url: res.actions[0]?.page || url, portal, passes: raw.passes, finishedBy: raw.finishedBy, started, ended: new Date().toISOString() });
   summary(dir, res);
+  audit(dir);
 }
 
 async function anonymizeFile(file: string, o: Record<string, string | boolean>) {
@@ -98,6 +104,16 @@ async function anonymizeFile(file: string, o: Record<string, string | boolean>) 
   await writeCapture(dir, res, { url: har.log.entries[0]?.request.url ? res.har.log.entries[0]?.request.url : '', portal: path.basename(file), passes: ['imported'], finishedBy: 'anonymize', started: '', ended: new Date().toISOString() });
   if (o['delete-input']) { fs.rmSync(file); console.log(`deleted ${file}`); }
   summary(dir, res);
+  audit(dir);
+}
+
+function audit(dir: string): boolean {
+  const { findings, stats } = auditDir(path.resolve(dir));
+  console.log(`audit ${dir}: ${stats.entries} requests, ${stats.cookies} cookie values (${stats.placeholders} placeholders), ${stats.files} text files`);
+  for (const f of findings.slice(0, 50)) console.log(`  FINDING ${f.file} ${f.where}: ${f.kind} [${f.sample}]`);
+  console.log(findings.length ? `audit: ${findings.length} findings` : 'audit: clean');
+  if (findings.length) process.exitCode = 2;
+  return findings.length === 0;
 }
 
 async function main() {
@@ -106,6 +122,7 @@ async function main() {
   if (o.help || !cmd) { console.log(USAGE); return; }
   if (cmd === 'capture' && pos[0]) return capture(pos[0], o);
   if (cmd === 'anonymize' && pos[0]) return anonymizeFile(pos[0], o);
+  if (cmd === 'audit' && pos[0]) return audit(pos[0]);
   console.log(USAGE); process.exitCode = 1;
 }
 

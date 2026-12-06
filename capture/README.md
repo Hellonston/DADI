@@ -12,9 +12,11 @@ The first run installs the dependencies and Chromium. A Chromium window opens:
 1. You log in yourself. Nobody else types or sees your credentials.
 2. A small **DADI rec** bar sits at the bottom left: **Next pass** (pass1, pass2...), **Error pass** (error1...), **Mark step**, **Finish**.
 3. Do the task. Each request, action and step is tagged with its pass.
-4. Press **Finish**, close every window, or press Ctrl+C in the terminal. A second Ctrl+C aborts and writes nothing.
+4. Press **Finish**, close every window, or press Ctrl+C in the terminal (SIGTERM and SIGHUP too). A second Ctrl+C aborts and writes nothing.
 
 To anonymize a HAR exported somewhere else (Chrome DevTools, another tool): `./dadi anonymize file.har --delete-input`.
+
+Every capture ends with an independent audit of the folder (also `./dadi audit <dir>`): it re-reads the files and flags any cookie, `Authorization`, token, CSRF, ViewState or password field that is not a placeholder, any JWT, any e-mail that is not `user<n>@example.com`, and any +56 phone that is not a fake.
 
 ## Output
 

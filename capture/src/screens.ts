@@ -9,7 +9,7 @@ export function pngSize(png: Buffer): { width: number; height: number } {
 
 export async function redactPngs(items: { png: Buffer; rects: Rect[]; dpr: number }[]): Promise<Buffer[]> {
   if (!items.length) return [];
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
   try {
     const page = await browser.newPage({ deviceScaleFactor: 1 });
     const out: Buffer[] = [];

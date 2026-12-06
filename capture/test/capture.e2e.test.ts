@@ -61,3 +61,26 @@ test('capture a session, two passes and an error pass, and write only anonymized
   assert.ok(pngs.every(f => fs.readFileSync(path.join(dir, f)).subarray(1, 4).toString() === 'PNG'));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('finishing: closing every window, the toolbar Finish button, popups get recorded', { timeout: 60_000 }, async () => {
+  const srv = portal(); await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  // 1) Close every window.
+  let h = await startCapture({ url: `${base}/login`, headless: true });
+  const popup = await h.context.newPage(); await popup.goto(`${base}/home`);
+  assert.equal(h.currentPage(), popup, 'the newest window becomes the current one');
+  await popup.close(); assert.equal(h.currentPage(), h.page);
+  await h.page.close();
+  assert.equal(await h.finished, 'all windows closed');
+  let raw = await h.stop();
+  assert.ok(raw.har.log.entries.some(e => e.request.url.endsWith('/home')), 'the popup traffic is in the HAR');
+  assert.equal(raw.har.log.pages.length, 2);
+  // 2) The toolbar's Finish (same binding the button calls).
+  h = await startCapture({ url: `${base}/login`, headless: true });
+  assert.equal(await h.page.evaluate(() => (window as unknown as { __dadiControl: (c: string) => Promise<string> }).__dadiControl('next-pass')), 'pass1');
+  await h.page.evaluate(() => (window as unknown as { __dadiControl: (c: string) => Promise<string> }).__dadiControl('finish'));
+  assert.equal(await h.finished, 'toolbar');
+  raw = await h.stop();
+  assert.deepEqual(raw.passes, ['setup', 'pass1']);
+  srv.close();
+});
