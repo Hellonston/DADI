@@ -84,7 +84,11 @@ def openai_body(state, task, business_actions, roles, verbs, model, cache_key=No
     # the shared prefix (context + task) is identical for every request of a run, so it can be cached;
     # the request itself goes last, as JSON
     body = {"model": model,
-            "input": [{"role": "developer", "content": CONTEXT},
+            "input": [{"role": "developer", "content": CONTEXT +
+                       " Compare submitted values and the recorded trigger with the result excerpt and structural diff. "
+                       "A task-specific response can answer a query without any data rows; decide from its meaning in context. "
+                       "Distinguish a result of the requested interaction from data already shown on the preparation page. "
+                       "An uncertain result assessment asks you to resolve that distinction, not to assume it is a result."},
                       {"role": "user", "content": [
                           {"type": "input_text", "text": "Person's job (task description):\n" + (task or "(not given)")[:4000]},
                           {"type": "input_json", "data": state}]}],

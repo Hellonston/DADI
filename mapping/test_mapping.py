@@ -8,6 +8,53 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_openai_payload_contains_bounded_changed_content_and_capture_evidence(self):
+        def table(value):
+            return f"<table><tr><th>Item</th><th>Value</th></tr><tr><td>Sample</td><td>{value}</td></tr></table>"
+
+        url = "https://example.com/results"
+        common = dict(run=0, url=url, path="/results", method="GET", status=200, referer=url, req_body=None,
+                      req_headers={}, res_hdr={}, res_mime="text/html", res_json=None, sends_secret=False,
+                      ui_action=None, prev=None, next=None, depends_on=[], polling=False, html_evidence={})
+        prep = dict(common, res_text='<main><p>Shared introduction</p><input name="scope" value="all">' + table(12) + '</main>')
+        proc = dict(common, status=303, method="POST", res_hdr={"location": "/results?scope=paid"}, res_text="")
+        result = dict(common, url=url + "?scope=paid", res_text='<nav>Menu</nav><main><p>Shared introduction</p>'
+                      '<div><p>Current sample: paid &amp; cleared</p></div><input name="scope" value="paid">'
+                      '<p>private-value ' + "word " * 300 + '</p>' + table(29) + '</main>',
+                      trigger={"kind": "click", "source": "target", "action_index": 5,
+                               "control": {"tag": "a", "label": "Show paid", "selector": "not-exported"}},
+                      expected="gold-only", gold="gold-only")
+        mapper.response_context([prep, proc, result], ("private-value",))
+        state = mapper.request_state(result, "openai", "form_page")
+        evidence = state["response"]
+        self.assertEqual(evidence["result_diff"], {"rows_added": 1, "rows_removed": 1, "fields_changed": ["scope"]})
+        self.assertEqual(evidence["redirect_lineage"], [{"method": "POST", "status": 303, "direction": "from"}])
+        self.assertEqual(evidence["excerpt_basis"], "changed_blocks")
+        self.assertTrue(evidence["result_excerpt"].startswith("Current sample: paid & cleared"))
+        self.assertEqual(len(evidence["result_excerpt"]), 800)
+        self.assertEqual(state["trigger"]["control"], {"tag": "a", "label": "Show paid"})
+        self.assertEqual(state["result_assessment"], "uncertain")
+        body = deciders.body_for("openai", state, "See the sample", [], mapper.ROLES, mapper.VERBS)
+        self.assertEqual(body["input"][1]["content"][1]["data"], state)
+        for unrelated in ("Shared introduction", "Menu", "gold-only", "private-value"):
+            self.assertNotIn(unrelated, str(body))
+
+    def test_openai_can_settle_prose_but_cannot_demote_an_observed_selection_result(self):
+        call = dict(run=0, method="GET", url="https://example.com/results", path="/results", status=200, referer=None,
+                    res_mime="text/html", res_text="<main><p>Only one scope qualifies.</p></main>", res_json=None,
+                    req_body=None, req_headers={}, res_hdr={}, polling=False, ui_action=None, prev=None, next=None,
+                    depends_on=[], resource_type="document", sends_secret=False)
+        call["html_evidence"] = mapper.html_evidence(call, "Check the scope")
+        mapper.response_context([call])
+        with patch.object(deciders, "ask", return_value={"role": "business_read", "critical": 0.91, "fields": {"role": {}, "critical": {}}}):
+            self.assertEqual(mapper.decide_with("openai", call, "", [], "example.com")["role"], "business_read")
+        self.assertEqual(mapper.decide_with("rules", call, "", [], "example.com")["role"], "form_page")
+        selection = dict(call, method="POST", req_body={"scope": "paid"}, selection_query=True, html_evidence={})
+        with patch.object(deciders, "ask", return_value={"critical": 0.1, "fields": {"critical": {}}}):
+            result = mapper.decide_with("openai", selection, "", [], "example.com")
+        self.assertEqual(result["critical"], 0.7)
+        self.assertEqual(result["field_sources"]["critical"]["reason"], "selection_result")
+
     def test_trigger_prefers_the_submit_control_and_excludes_parser_traffic(self):
         t = 1767225600000
         page = "https://example.com/options"

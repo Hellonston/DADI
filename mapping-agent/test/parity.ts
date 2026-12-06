@@ -243,8 +243,10 @@ for (const c of CASES) {
     if (c.name === "mapper-regressions") writeMapperRegressions(dir);
     if (c.name === "generalist-results") writeGeneralistResults(dir);
     const registry = join(base, impl, "registry.json");
+    const dump = c.name === "generalist-results" ? join(dir, "openai-payloads.jsonl") : undefined;
     if (impl === "py") {
       const args = [join(M, "mapper.py"), dir, "--decider", "rules", "--quiet", "--registry", registry];
+      if (dump) args.push("--dump-decisions", dump);
       if (c.site) args.push("--site", c.site);
       if (c.taskFile) args.push("--task-file", c.taskFile, "--actions", actions!);
       else if (task) args.push("--task", task);
@@ -252,8 +254,21 @@ for (const c of CASES) {
       const p = spawnSync("python3", args, { encoding: "utf8", env: { ...process.env, OPENAI_API_KEY: "", OPENROUTER_API_KEY: "" } });
       if (p.status !== 0) { console.log(`${c.name}: python mapper failed\n${p.stderr.slice(-800)}`); failures++; }
     } else {
-      await runPipeline({ captureDir: dir, task, actions, site: c.site, decider: "rules", quiet: true, registry, log: () => {} });
+      await runPipeline({ captureDir: dir, task, actions, site: c.site, decider: "rules", quiet: true, registry, dump, log: () => {} });
     }
+  }
+  if (c.name === "generalist-results") {
+    const bodies = ["py", "ts"].map(impl => new Map<number, any>(readFileSync(join(base, impl, c.name, "openai-payloads.jsonl"), "utf8")
+      .trim().split("\n").map(line => JSON.parse(line)).map(({ har_index, body }) => [har_index, body])));
+    for (const i of [3, 6, 7, 9, 11]) assert.deepEqual(bodies[0].get(i), bodies[1].get(i));
+    const state = (i: number) => bodies[1].get(i).input[1].content[1].data;
+    assert.deepEqual(state(6).response.result_diff, { rows_added: 1, rows_removed: 1, fields_changed: ["period"] });
+    assert.match(state(6).response.result_excerpt, /Sample 17/);
+    assert.equal(state(6).request.body.period, "blue");
+    assert.equal(state(6).trigger.source, "submit_control");
+    assert.equal(state(3).result_assessment, "uncertain");
+    assert.deepEqual(state(9).response.redirect_lineage, [{ method: "GET", status: 302, direction: "from" }]);
+    assert.equal(state(11).response.result_excerpt, "Record 217 Copy");
   }
   for (const f of FILES) {
     const a = JSON.parse(readFileSync(join(base, "py", c.name, f), "utf8"));

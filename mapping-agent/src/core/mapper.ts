@@ -302,6 +302,11 @@ export type Call = {
   download_redirect_to?: number; download_redirect_from?: number;
   login_bootstrap?: boolean;
   selection_query?: boolean; selection_default?: boolean; selection_preparation?: boolean;
+  response_context?: { content_type: string; redirect_lineage?: RedirectEvidence[];
+    result_excerpt?: string; excerpt_basis?: string;
+    result_diff?: { rows_added: number; rows_removed: number; fields_changed: string[] } };
+  decider_trigger?: Omit<Trigger, "run">;
+  decider_query?: Record<string, string>;
   partial_interaction?: string; command_effect?: string; opens_dialog?: boolean;
   polling?: boolean; prev?: string | null; next?: string | null; depends_on?: { field: string; from_call: number; from_response_path: string }[];
   decision?: any; critical?: boolean; critical_reason?: string;
@@ -860,18 +865,107 @@ export function baseline(c: Call, businessActions: string[]) {
   return { role, critical: crit, verb, business_action: act, source: "baseline" } as Record<string, any>;
 }
 
+type RedirectEvidence = { method: string; status: number; direction: "from" | "to" };
+
+function resultBlocks(html: string): [string, string][] {
+  html = html.replace(/<!--.*?-->|<(head|script|style|template|nav|header|footer|aside|select|textarea|button)\b[^>]*>.*?<\/\1>/gis, " ");
+  const main = [...html.matchAll(/<main\b[^>]*>(.*?)<\/main\s*>/gis)];
+  if (main.length) html = main.map(m => m[1]).join(" ");
+  return html.split(/(?=<(?:p|h[1-6]|tr|li|div|section|article|br)\b)/i).flatMap(block => {
+    const plain = decodeHTML(block.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+    return plain ? [[/^<p\b/i.test(block) ? "p" : "", plain]] : [];
+  });
+}
+
+function responseContext(calls: Call[], credentials: string[]) {
+  const clip = (value: string, limit: number) => {
+    for (const credential of credentials) if (credential) value = value.split(credential).join("[redacted]");
+    return Array.from(value.replace(/\S{61,}/gu, "[opaque]")).slice(0, limit).join("");
+  };
+  const incoming = new Map<number, RedirectEvidence[]>();
+  const add = (index: number, event: RedirectEvidence) => {
+    if (!incoming.has(index)) incoming.set(index, []);
+    incoming.get(index)!.push(event);
+  };
+  for (const [i, c] of calls.entries()) {
+    if (![301, 302, 303, 307, 308].includes(c.status)) continue;
+    const first = redirectChain(calls, i)[0];
+    if (first === undefined) continue;
+    add(first, { method: c.method, status: c.status, direction: "from" });
+    add(i, { method: calls[first].method, status: calls[first].status, direction: "to" });
+  }
+  type Page = { blocks: [string, string][]; rows: Map<string, number>; fields: Map<string, string | null> };
+  const pages = new Map<string, Page>();
+  const key = (c: Call, url: string) => JSON.stringify([c.run, url]);
+  const rowDelta = (now: Map<string, number>, before: Map<string, number>) =>
+    [...now].reduce((n, [row, count]) => n + Math.max(0, count - (before.get(row) || 0)), 0);
+  for (const [i, c] of calls.entries()) {
+    const context: NonNullable<Call["response_context"]> = { content_type: clip(c.res_hdr["content-type"] || c.res_mime, 120) };
+    if (incoming.has(i)) context.redirect_lineage = incoming.get(i)!.slice(0, 5);
+    c.response_context = context;
+    c.decider_query = redact(U.maskSecrets(Object.fromEntries(parseQsl(urlsplit(c.url).query)), credentials));
+    if (!successful(c) || !context.content_type.toLowerCase().includes("html") || c.sends_secret) continue;
+    const url = captureUrl(c.url), referrer = captureUrl(c.referer);
+    if (!url) continue;
+    const submitted = c.method !== "GET" || c.trigger?.kind === "submit" || c.trigger?.source === "submit_control";
+    const prep = (referrer?.origin === url.origin && (submitted || referrer.route === url.route) ? pages.get(key(c, referrer.key)) : undefined) ??
+      pages.get(key(c, url.key)) ?? pages.get(key(c, url.route));
+    const blocks = resultBlocks(c.res_text), rows = new Map<string, number>(), fields = new Map<string, string | null>();
+    for (const group of resultRows(c.res_text).values()) for (const row of group) {
+      const id = JSON.stringify(row);
+      rows.set(id, (rows.get(id) || 0) + 1);
+    }
+    for (const field of U.parseControls(c.res_text)) {
+      if (![...BUTTON_TYPES, "hidden", "password", "file"].includes(field.type)) fields.set(field.name, field.value);
+    }
+    const content = [...blocks.filter(([kind]) => kind === "p"), ...blocks.filter(([kind]) => kind !== "p")].map(([, value]) => value);
+    let changed: string[] = [];
+    if (prep) {
+      const oldText = new Set(prep.blocks.map(([, value]) => value));
+      changed = content.filter(value => !oldText.has(value));
+      context.result_diff = {
+        rows_added: rowDelta(rows, prep.rows), rows_removed: rowDelta(prep.rows, rows),
+        fields_changed: [...new Set([...fields.keys(), ...prep.fields.keys()])].sort()
+          .filter(name => fields.get(name) !== prep.fields.get(name)).slice(0, 12).map(name => clip(name, 80)),
+      };
+    }
+    context.result_excerpt = clip([...new Set(changed.length ? changed : content)].join("\n"), 800);
+    context.excerpt_basis = changed.length ? "changed_blocks" : "visible_content";
+    if (c.method === "GET") {
+      pages.set(key(c, url.key), { blocks, rows, fields });
+      pages.set(key(c, url.route), { blocks, rows, fields });
+    }
+    if (c.trigger) {
+      const { kind, source, action_index, control } = c.trigger;
+      c.decider_trigger = { kind, source, action_index, control: Object.fromEntries(Object.entries(control || {})
+        .filter(([name]) => ["tag", "type", "name", "label"].includes(name)).map(([name, value]) => [name, clip(value, 120)])) };
+    }
+  }
+}
+
+function uncertainResult(c: Call, role?: string) {
+  const evidence = c.html_evidence;
+  return !!(c.response_context?.result_excerpt && !(c.selection_query || c.selection_default ||
+    evidence?.filter_result || evidence?.document_index || c.form_state_only || c.command_effect) &&
+    (role === "form_page" || c.method === "GET" && role === "business_read" && evidence?.has_form));
+}
+
 /** The evidence every decider gets about one request (the task is added by the decider). */
-export function requestState(c: Call) {
+export function requestState(c: Call, decider?: D.Decider, role?: string) {
   const sp = urlsplit(c.url);
   const rh: Record<string, string> = {};
   for (const [k, v] of Object.entries(c.req_headers)) {
     if (k === "content-type" || k === "accept" || k.startsWith("x-") || k.startsWith("faces")) rh[k] = plen(v) < OPAQUE ? v : "<opaque>";
   }
+  const context = decider === "openai" ? c.response_context : undefined;
+  const trigger = context ? c.decider_trigger : undefined;
   return {
-    request: { method: c.method, url: `${sp.netloc}${c.path}`, query: redact(Object.fromEntries(parseQsl(sp.query))),
-      relevant_headers: rh, body: redact(c.req_body) },
-    response: { status: c.status, summary: summarizeResponse(c) },
-    triggering_ui_action: c.ui_action,
+    request: { method: c.method, url: `${sp.netloc}${c.path}`, query: context ? c.decider_query : redact(Object.fromEntries(parseQsl(sp.query))),
+      relevant_headers: context ? Object.fromEntries(Object.entries(rh).filter(([k]) => ["accept", "content-type"].includes(k))) : rh,
+      body: redact(c.req_body) },
+    response: { status: c.status, ...(!context?.content_type.toLowerCase().includes("html") ? { summary: summarizeResponse(c) } : {}), ...context },
+    ...(trigger ? { trigger } : { triggering_ui_action: c.ui_action }),
+    ...(context && uncertainResult(c, role) ? { result_assessment: "uncertain" } : {}),
     capture: { resource_type: c.resource_type ?? null, pass: c.capture_pass ?? null, targeted_ui: !!c.targeted_ui },
     html_evidence: c.html_evidence || {},
     ...(c.selection_preparation ? { selection_preparation: true } : {}),
@@ -896,17 +990,21 @@ export async function decideWith(decider: D.Decider, c: Call, task: string, busi
     ["GET", "HEAD"].includes(c.method) && c.res_mime.includes("html") && !successful(c) ? "unsuccessful_html" : null;
   const out = fallback(c, businessActions, reason || "rules_requested");
   if (decider === "rules" || reason) return out;
-  const ans = await D.ask(decider, requestState(c), task, businessActions, ROLES, VERBS, site, cacheDir);
+  const state = requestState(c, decider, out.role);
+  const uncertain = state.result_assessment === "uncertain";
+  const ans = await D.ask(decider, state, task, businessActions, ROLES, VERBS, site, cacheDir);
   const evidence = c.html_evidence || {};
+  const settledRead = !uncertain && (evidence.task_result || decider === "openai" && (c.selection_query || c.selection_default));
   const ungroundedNavigation = !!(evidence.title !== undefined && !evidence.task_result && !urlsplit(c.url).query &&
     out.role === "form_page" && (evidence.has_form || (c.resource_type && !evidence.targeted_ui)));
   for (const [name, meta] of Object.entries(ans.fields as Record<string, any>)) {
-    let guarded = evidence.task_result && ["role", "verb", "critical"].includes(name) && out.role === "business_read" &&
+    let guarded = settledRead && ["role", "verb", "critical"].includes(name) && out.role === "business_read" &&
       (name === "critical" ? (ans[name] ?? out[name]) < 0.5 : (ans[name] ?? out[name]) !== out[name]);
-    guarded ||= ungroundedNavigation && ((name === "critical" && (ans[name] || 0) >= 0.5) ||
-      (name === "role" && ["business_read", "business_write"].includes(ans[name])) ||
+    guarded ||= ungroundedNavigation && ((!uncertain && name === "critical" && (ans[name] || 0) >= 0.5) ||
+      (name === "role" && (ans[name] === "business_write" || !uncertain && ans[name] === "business_read")) ||
       (name === "verb" && ["create", "update", "delete"].includes(ans[name])));
-    if (guarded) out.field_sources[name] = { ...meta, source: "baseline", reason: evidence.task_result ? "task_result" : "navigation_without_result" };
+    if (guarded) out.field_sources[name] = { ...meta, source: "baseline",
+      reason: settledRead ? (evidence.task_result ? "task_result" : "selection_result") : "navigation_without_result" };
     else if (name in ans) {
       out[name] = ans[name];
       out.field_sources[name] = { ...meta, source: decider };
@@ -1536,9 +1634,11 @@ export async function mapCapture(o: MapOptions) {
   for (const [i, fields] of stateProviders) calls[i].form_state_only = formStateOnly(calls[i], fields);
 
   const decider = D.pick(o.decider);
+  if (decider === "openai" || (o.dump && decider !== "jev")) responseContext(calls, [...secretVals, ...userVals]);
   if (o.dump) {
+    const backend = decider === "jev" ? "jev" : "openai";
     const lines = calls.map((c) => JSON.stringify({ har_index: c.idx,
-      body: D.bodyFor(decider === "jev" ? "jev" : "openai", requestState(c), task, biz, ROLES, VERBS, site) }));
+      body: D.bodyFor(backend, requestState(c, backend, baseline(c, biz).role), task, biz, ROLES, VERBS, site) }));
     writeFileSync(o.dump, lines.join("\n") + "\n");
   }
   log(`decider: ${decider}` + (decider !== "rules" ? ` (${D.modelFor(decider)})` : " (no OPENAI_API_KEY / OPENROUTER_API_KEY: universal HTTP rules only)"));
