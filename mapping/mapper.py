@@ -378,13 +378,18 @@ def html_evidence(c, task, actions=()):
                for x in re.findall(r"<th\b[^>]*>(.*?)</th>", html, re.I | re.S)]
     document_index = bool(tables and any(re.fullmatch(r"(?:file|archivo|attachment|adjunto|download|descarga)", x) for x in columns)
                           and any(re.fullmatch(r"(?:date|fecha)", x) for x in columns))
+    payload = re.sub(r"<(head|h[1-6])\b[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
+    visible = U._unescape(re.sub(r"<[^>]+>", " ", payload))
+    ungrounded_query = bool(query and not (structured or has_form or matching(visible)
+                                           or re.search(r"<a\b[^>]*\bhref\s*=", payload, re.I)
+                                           or echoes_query(visible, query.values())))
     # A standalone document with records (or an explicitly targeted relevant page) can carry the business result.
     result = bool((structured and matched and (c.get("resource_type") not in ("fetch", "xhr") or matching(context))) or
                   (targeted and matched and not (has_form and not structured)) or
                   (not task.strip() and not actions and document and ((structured and title) or record_selector)) or document_index)
     return {"title": title, "tables": len(tables), "lists": len(lists), "has_form": has_form,
             "task_terms": matched, "targeted_ui": targeted, "record_selector": record_selector,
-            "document_index": document_index, "task_result": result}
+            "document_index": document_index, "task_result": result, "ungrounded_query": ungrounded_query}
 
 
 def guess_action(text, business_actions):
@@ -528,6 +533,30 @@ def command_effect(c):
     return None
 
 
+def read_redirect(c):
+    return (c["method"] in ("GET", "HEAD") and c.get("status") in (301, 302, 303, 307, 308)
+            and bool(c.get("res_hdr", {}).get("location", "").strip()))
+
+
+def echoes_query(text, values):
+    return any(v and re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text) for v in values)
+
+
+def form_state_only(c, consumed):
+    evidence = c["html_evidence"]
+    if not evidence.get("has_form") or evidence["task_result"] or evidence["tables"] or evidence["lists"]:
+        return False
+    query_values = [v for _, v in parse_qsl(urlsplit(c["url"]).query)]
+    controls = U.parse_controls(c["res_text"])
+    if not (any(x["type"] == "hidden" and x["name"] in consumed for x in controls)
+            and any(x["type"] not in ("hidden", *BUTTON_TYPES) for x in controls)):
+        return False
+    # The page provides state to a later request, but doesn't show the selected record.
+    text = re.sub(r"<(head|script|style)\b[^>]*>.*?</\1>", " ", c["res_text"], flags=re.I | re.S)
+    visible = U._unescape(re.sub(r"<[^>]+>", " ", text))
+    return not any(v == x.get("value") for x in controls for v in query_values) and not echoes_query(visible, query_values)
+
+
 def baseline(c, business_actions):
     """Universal HTTP rules only. This is the baseline the deciders are compared against."""
     m, path = c["method"], urlsplit(c["url"]).path.lower()
@@ -536,6 +565,8 @@ def baseline(c, business_actions):
         role, verb = "noise", "none"
     elif re.search(r"login|logout|signin|signout|auth|session|token|ingreso|salir", path) or c["sends_secret"]:
         role, verb = "auth", "auth"
+    elif read_redirect(c) or c.get("form_state_only"):
+        role, verb = "form_page", "read"
     elif m == "DELETE":
         role, verb = "business_write", "delete"
     elif m in ("PUT", "PATCH"):
@@ -558,7 +589,7 @@ def baseline(c, business_actions):
         role, verb = "business_read", "read"
     elif c.get("html_evidence", {}).get("task_result"):
         role, verb = "business_read", "read"
-    elif "html" in c["res_mime"] and urlsplit(c["url"]).query:
+    elif "html" in c["res_mime"] and urlsplit(c["url"]).query and not c.get("html_evidence", {}).get("ungrounded_query"):
         role, verb = "business_read", "read"
     elif "html" in c["res_mime"]:
         role, verb = "form_page", "read"
@@ -604,8 +635,10 @@ def fallback(c, business_actions, reason):
 
 def decide_with(decider, c, task, business_actions, site, cache_dir=None):
     """The decider answers; any question it declines (or answers out of range) keeps the baseline answer."""
-    out = fallback(c, business_actions, "polling" if c["polling"] else "rules_requested")
-    if decider == "rules" or c["polling"]:
+    reason = ("polling" if c["polling"] else "read_redirect" if read_redirect(c) else
+              "form_state_only" if c.get("form_state_only") else None)
+    out = fallback(c, business_actions, reason or "rules_requested")
+    if decider == "rules" or reason:
         return out
     ans = D.ask(decider, request_state(c), task, business_actions, ROLES, VERBS, site, cache_dir)
     evidence = c["html_evidence"]
@@ -892,6 +925,14 @@ def main():
         c["next"] = f"{calls[i+1]['method']} {calls[i+1]['path']}" if i + 1 < len(calls) and calls[i+1]["run"] == c["run"] else None
     find_dependencies(calls)
 
+    state_providers = defaultdict(set)
+    for c in calls:
+        for d in c["depends_on"]:
+            if d["from_response_path"].startswith("html.input."):
+                state_providers[d["from_call"]].add(d["from_response_path"].removeprefix("html.input."))
+    for i, fields in state_providers.items():
+        calls[i]["form_state_only"] = form_state_only(calls[i], fields)
+
     if a.dump:
         with open(a.dump, "w", encoding="utf-8") as f:
             for c in calls:
@@ -1087,7 +1128,7 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
     def sig(c):
         bk = tuple(sorted(c["req_body"].keys())) if isinstance(c["req_body"], dict) else ()
         qk = tuple(sorted(k for k, _ in parse_qsl(urlsplit(c["url"]).query)))
-        return (c["method"], c["host"], c["path"], bk, qk)
+        return (c["method"], c["host"], c["path"], bk, qk, c["req_kind"])
     sig_values = defaultdict(lambda: defaultdict(list))
     for c in calls:
         s = sig(c)
@@ -1123,10 +1164,11 @@ def build_mapping(calls, site, dropped, entries, kept, decider):
     for inst in instances:
         by_action.setdefault(inst["action"], []).append(inst)
 
-    # one business label can cover different routes (the decider gave two listings the same action): the most frequent
-    # sequence is the action, a sequence that reaches a route it does not carry is kept as its own action, never dropped
+    # The most frequent sequence represents the action. Keep variants that cover another route
+    # or a different write request shape at the same route.
     def route(i):
-        return (calls[i]["method"], calls[i]["host"], calls[i]["path"])
+        c = calls[i]
+        return sig(c) if c["decision"]["role"] == "business_write" else (c["method"], c["host"], c["path"])
     variants = []
     for name, insts in by_action.items():
         seqs = Counter(tuple(sig(calls[i]) for i in inst["ids"]) for inst in insts)

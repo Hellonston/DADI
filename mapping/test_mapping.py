@@ -8,6 +8,42 @@ import mapper
 
 
 class MappingTests(unittest.TestCase):
+    def test_read_redirect_is_setup_even_when_it_has_a_query(self):
+        call = dict(method="GET", url="https://example.com/records?view=ready", status=302,
+                    res_hdr={"location": "/records?view=current"}, polling=False,
+                    sends_secret=False, req_body=None, ui_action=None)
+        with patch.object(deciders, "ask") as ask:
+            out = mapper.decide_with("openai", call, "find records", [], "example.com")
+        ask.assert_not_called()
+        self.assertEqual((out["role"], out["verb"]), ("form_page", "read"))
+        call.update(method="POST", res_mime="text/html", res_text="")
+        self.assertEqual(mapper.baseline(call, [])["role"], "business_write")
+
+    def test_form_state_provider_without_record_is_not_a_result(self):
+        call = dict(method="GET", url="https://example.com/records?id=89", status=200, res_hdr={},
+                    res_mime="text/html", res_json=None, polling=False, sends_secret=False,
+                    ui_action=None, req_body=None)
+        form = '<form><input name="term"><input type="hidden" name="state" value="nonce"></form>'
+        for response, role in ((form, "form_page"), (form + "<p>Record 89</p>", "business_read")):
+            call["res_text"] = response
+            call["html_evidence"] = mapper.html_evidence(call, "Find records")
+            self.assertFalse(mapper.form_state_only(call, {"unrelated"}))
+            call["form_state_only"] = mapper.form_state_only(call, {"state"})
+            with self.subTest(role=role):
+                self.assertEqual(mapper.baseline(call, [])["role"], role)
+
+    def test_query_without_response_evidence_does_not_ground_a_business_read(self):
+        call = dict(method="GET", url="https://example.com/records?id=89", status=200, res_hdr={},
+                    res_mime="text/html", res_json=None, polling=False, sends_secret=False,
+                    ui_action=None, req_body=None, targeted_ui=True)
+        for body, role in (("<p>Temporarily unavailable.</p>", "form_page"),
+                           ("<p>The account balance is 42.</p>", "business_read"),
+                           ("<p>Entry 89</p>", "business_read")):
+            call["res_text"] = "<title>Records</title><h1>Records</h1>" + body
+            call["html_evidence"] = mapper.html_evidence(call, "Check the account balance")
+            with self.subTest(body=body):
+                self.assertEqual(mapper.baseline(call, [])["role"], role)
+
     def test_title_alone_does_not_ground_results_but_document_index_does(self):
         call = dict(method="GET", url="https://example.com/info", res_mime="text/html", status=200,
                     resource_type="document", targeted_ui=True)
@@ -201,6 +237,32 @@ class MappingTests(unittest.TestCase):
             out = subprocess.run([sys.executable, os.path.join(here, "evaluate.py"), os.path.join(d, "decisions_per_request.json")],
                                  check=True, capture_output=True, text=True).stdout
             self.assertIn("catalog coverage 3/3 critical routes reach an action", out)
+
+    def test_catalog_keeps_distinct_write_shapes_on_the_same_route(self):
+        import json, subprocess, sys
+        from pathlib import Path
+
+        form, json_mime = "application/x-www-form-urlencoded", "application/json"
+        requests = [("POST", "/records", form, "name=sample"), ("GET", "/counts", None, None),
+                    ("POST", "/records", form, "amount=42"), ("GET", "/counts", None, None),
+                    ("POST", "/records", json_mime, '{"name":"sample"}')]
+        entries = []
+        for index, (method, path, mime, body) in enumerate(requests):
+            request = {"method": method, "url": "https://example.com" + path, "headers": []}
+            if body:
+                request["postData"] = {"mimeType": mime, "text": body}
+            entries.append({"startedDateTime": f"2026-01-01T00:00:0{index}.000Z", "request": request,
+                            "response": {"status": 200, "headers": [],
+                                         "content": {"mimeType": "application/json", "text": '{"count":1}'}}})
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "network.har").write_text(json.dumps({"log": {"entries": entries}}))
+            subprocess.run([sys.executable, str(Path(mapper.__file__)), directory, "--decider", "rules",
+                            "--quiet", "--registry", str(work / "registry.json")], check=True, capture_output=True)
+            actions = json.loads((work / "mapping.json").read_text())["actions"]
+            writes = [a for a in actions.values() if a["verb"] == "create"]
+            self.assertEqual([a["steps"][0]["har_index"] for a in writes], [0, 2, 4])
+            self.assertEqual([a["variant_of"] for a in writes[1:]], ["create /records"] * 2)
 
 if __name__ == "__main__":
     unittest.main()

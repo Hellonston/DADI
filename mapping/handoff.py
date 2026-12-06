@@ -297,8 +297,8 @@ def build(mapping, replay):
         if act.get("variant_of"):
             main = (mapping.get("actions") or {}).get(act["variant_of"]) or {}
             gaps.append(f"labeled with the same business action as {main.get('action_id') or act['variant_of']} "
-                        f"(\"{act['variant_of']}\") but reaches routes that action does not carry: kept apart so no critical "
-                        "route is lost; confirm whether it is its own business action or another way to do that one")
+                        f"(\"{act['variant_of']}\") but uses a route or write request shape that action does not carry: "
+                        "confirm whether it is its own business action or another way to do that one")
         kinds = [r["purpose"] for r in requests]
         actions_out.append({
             "action_id": aid, "revision": act.get("revision"), "status": "partial" if gaps else "complete", "gaps": gaps,
