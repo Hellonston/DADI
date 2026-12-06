@@ -1,0 +1,65 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { challengePage } from './html-table.mjs';
+
+const portals = new Map();
+const limit = 2 * 1024 * 1024;
+const mimePattern = {html:/^text\/html(?:\s*;|$)/i,json:/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i};
+const accepted = {html:'text/html',json:'application/json'};
+
+export async function readPublic(url, format) {
+  if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.hash)
+    throw Error('Public GET requires an HTTP URL without credentials or fragments');
+  const state = portals.get(url.origin) ?? {queue:Promise.resolve(), next:0};
+  portals.set(url.origin,state);
+  const request = state.queue.then(async () => {
+    if (state.stopped) throw Error(state.stopped);
+    if (Date.now() < state.next) await wait(state.next - Date.now());
+    try {
+      const response = await fetch(url,{method:'GET',credentials:'omit',redirect:'manual',
+        signal:AbortSignal.timeout(8000),headers:{accept:accepted[format]}});
+      if ([401,403,429].includes(response.status)) state.stopped = 'Public GET stopped at HTTP ' + response.status;
+      if (response.headers.get('cf-mitigated') === 'challenge') state.stopped = 'Public GET stopped at a challenge page';
+      const mime = response.headers.get('content-type') ?? '';
+      if (state.stopped || !response.ok || (!mimePattern[format].test(mime) && !mimePattern.html.test(mime))) {
+        await response.body?.cancel();
+        throw Error(state.stopped ?? ('Public GET requires a successful ' + format + ' response (HTTP ' + response.status + ')'));
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > limit) throw Error('Public GET response exceeds the size limit');
+        chunks.push(chunk);
+      }
+      const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(response.headers.get('content-type'))?.[1] ?? 'utf-8';
+      const text = new TextDecoder(charset).decode(Buffer.concat(chunks));
+      if (mimePattern.html.test(mime) && challengePage(text)) {
+        state.stopped = 'Public GET stopped at a challenge page';
+        throw Error(state.stopped);
+      }
+      if (!mimePattern[format].test(mime)) throw Error('Public GET returned an unexpected response format');
+      return {text,status:response.status};
+    } finally {
+      state.next = Date.now() + 1000;
+    }
+  });
+  state.queue = request.catch(() => {});
+  return request;
+}
+
+const safeHeader = /^(?:accept(?:-language|-encoding)?|user-agent|host|connection|cache-control|pragma|upgrade-insecure-requests|sec-(?:ch-ua|fetch-)[\w-]*|sec-ch-ua)$/i;
+
+export function capturedPublicBody(entries, url, format) {
+  for (const {request,response} of entries ?? []) {
+    if (request?.url !== url || request.method !== 'GET' || request.postData || request.cookies?.length ||
+        !Array.isArray(request.headers) || !request.headers.every(({name}) => safeHeader.test(name)) ||
+        response?.status < 200 || response?.status >= 300 || !Number.isInteger(response?.status) ||
+        response.redirectURL || !mimePattern[format].test(response.content?.mimeType ?? '') ||
+        response.headers?.some(({name,value}) => name.toLowerCase() === 'cf-mitigated' && value === 'challenge')) continue;
+    const {text,encoding} = response.content;
+    if (typeof text !== 'string' || text.length > limit || (encoding && encoding !== 'base64')) continue;
+    const body = encoding === 'base64' ? Buffer.from(text,'base64').toString('utf8') : text;
+    if (format !== 'html' || !challengePage(body)) return body;
+  }
+  return null;
+}

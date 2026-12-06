@@ -29,6 +29,14 @@ function variesIndependently(cases, fields, field, observations) {
     !isDeepStrictEqual(left.expected, right.expected)));
 }
 
+function resultMatches(request, value, {type,from}) {
+  if (type !== 'table_rows') return typeof value === type;
+  const columns = request.steps.find(step => step.id === from.previous?.[0])?.htmlTable?.columns;
+  return Boolean(columns && Array.isArray(value) && value.length && value.every(row =>
+    row && typeof row === 'object' && !Array.isArray(row) && Object.keys(row).length === columns.length &&
+    columns.every(column => Object.hasOwn(row,column) && typeof row[column] === 'string')));
+}
+
 export function referenceGap(reference, request, mappedEffect) {
   const { cases, effect } = reference;
   if (!['read','write'].includes(effect)) return 'Which effect does the independent reference establish?';
@@ -56,7 +64,7 @@ export function referenceGap(reference, request, mappedEffect) {
       fields.some(field => !Object.hasOwn(args, field) || typeof args[field] !== request.input[field]) ||
       !expected || typeof expected !== 'object' || Array.isArray(expected) ||
       Object.keys(expected).length !== outputs.length ||
-      outputs.some(([field, {type}]) => !Object.hasOwn(expected, field) || typeof expected[field] !== type)))
+      outputs.some(([field, definition]) => !Object.hasOwn(expected, field) || !resultMatches(request,expected[field],definition))))
       return 'Which two-input references use the same declared input and result schemas?';
     const unverified = fields.filter(field => {
       const paths = request.steps.filter(step => step.pathInput?.input === field).map(step => step.pathInput.observed);

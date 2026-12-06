@@ -69,7 +69,25 @@ The verifier supplies `loadReference(key) → { ...key, effect, cases, open }` a
 
 For a parameterized read, the reference owner must provide two cases per public input (cases may be reused): only that input changes, both results match the declared projection, and their content differs. The builder then replays both through HTTP and MCP in fresh loopback sandboxes. A binding without this evidence holds the entire revision as insufficient evidence; it is not silently fixed to the captured value. This adds no write probes and does not replay against public sites. Capture samples can help select scenarios but do not replace independent expectations.
 
-For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators. HTML responses and unsupported sessions still require a compatible projection and recipe.
+For a mapped sibling route input, reference cases must cover two of the observed values. The compiled GET fills one validated path slot; it cannot change the origin or add path separators.
+
+Standalone, queryless public reads can use the stateless GET runtime. The
+builder must find a successful same-origin request without cookies, credentials,
+or session headers in the HAR for every exposed route value. The runtime only
+accepts those route values, sends no credentials, follows no redirects, spaces
+requests by at least a second, and stops on 401, 403, 429, or a detected challenge.
+An optional supplemental HAR can provide additional cookie-free observations:
+
+```sh
+node build-handoff.mjs <run-dir> - review <supplemental-har>
+```
+
+HTML results are projected into `rows`, with the table's headers as string
+fields. Explicit headers take precedence over using the first row; column spans
+are expanded, and task text and populated table size distinguish candidate
+tables. Ties or a changed column schema block the result. A capture can ground
+the projection but does not replace the independently reviewed snapshot and
+reference cases required to publish through HTTP or MCP.
 
 | Decision | Outcome |
 | --- | --- |
