@@ -14,6 +14,10 @@ const label = node => text(node).replace(/\s+/g,' ').trim();
 const terms = s => String(s ?? '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
 const banned = new Set(['constructor','prototype','__proto__']);
 
+export function pageHeadings(html) {
+  return [...descendants(parseDocument(html))].filter(node => ['title','h1','h2'].includes(node.name)).map(label).filter(Boolean).slice(0,8);
+}
+
 export function challengePage(html) {
   const doc = parseDocument(html);
   for (const node of descendants(doc)) {

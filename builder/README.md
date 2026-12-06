@@ -92,10 +92,12 @@ reference cases required to publish through HTTP or MCP.
 For one explicitly approved public table action with two observed values,
 the verifier can issue two fresh paced GETs and use the original HAR (not the
 supplement) as the reference for the projected rows. Give the exact HTTPS
-origin and the reviewed tool and input names:
+origin. The shared Decisions API decider selects the tool and input names
+from bounded evidence-derived choices. Missing, low-confidence and invalid
+choices use deterministic names; the review records why, per field.
 
 ```sh
-node build-handoff.mjs <run-dir> - serve <supplemental-har|-> --verify-public <action-id> <https-origin> <tool-name> <input-name>
+node build-handoff.mjs <run-dir> - serve <supplemental-har|-> --verify-public <action-id> <https-origin>
 ```
 
 Missing, conflicting or mismatched archive results hold the revision. The
@@ -105,6 +107,11 @@ projected rows. The HTTP/MCP verification uses fresh loopback fixtures serving
 the live responses and compares them with the archived expectations; it does
 not issue extra public requests or claim a public state readback. Keep the
 receipt and captures local. Use `review` instead of `serve` to omit the catalog.
+Use `--name-decider rules` for deterministic naming and `--task-file path`
+to supply task context beyond the captured action name. With
+`--reuse-receipt path`, pass a trusted, already verified local receipt for the
+same action, revision and archive. It rechecks the stored projected responses
+through HTTP and MCP with the new input name, without new public requests.
 
 | Decision | Outcome |
 | --- | --- |

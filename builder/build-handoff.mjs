@@ -1,27 +1,35 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { buildHandoff } from './src/build/handoff-build.mjs';
 import { createVerifiedCatalog } from './src/catalog/catalog.mjs';
 import { verifyPublicTable } from './src/verification/public-table-evidence.mjs';
 
 const [dir, ownerFile, mode, supplementalCapture, ...args] = process.argv.slice(2);
-if (!dir || (args.length && (args[0] !== '--verify-public' || args.length !== 5 || ownerFile !== '-')))
-  throw Error('Usage: node build-handoff.mjs <run-dir> [owners-module|-] [serve|review] [supplemental-har|-] [--verify-public <action-id> <https-origin> <tool-name> <input-name>]');
+const usage = 'Usage: node build-handoff.mjs <run-dir> [owners-module|-] [serve|review] [supplemental-har|-] [--verify-public <action-id> <https-origin> [--name-decider auto|openai|rules] [--task-file path] [--reuse-receipt path]]';
+if (!dir || (args.length && (args[0] !== '--verify-public' || args.length < 3 || ownerFile !== '-'))) throw Error(usage);
+const [,actionId,origin,...namingArgs] = args;
+const {values:options,positionals:names} = parseArgs({args:namingArgs,allowPositionals:true,options:{
+  'name-decider':{type:'string',default:'auto'},'task-file':{type:'string'},'reuse-receipt':{type:'string'}
+}});
+if (![0,2].includes(names.length) || !['auto','openai','rules'].includes(options['name-decider'])) throw Error(usage);
+const [name,inputName] = names;
 const read = async file => JSON.parse(await readFile(join(dir,file),'utf8'));
-const [handoff,replay,owners,archive,supplement] = await Promise.all([
+const [handoff,replay,owners,archive,supplement,task,previousReceipt] = await Promise.all([
   read('handoff.json'), read('replay.json'), ownerFile && ownerFile !== '-' ? import(pathToFileURL(resolve(ownerFile))) : {},
   read('network.har').catch(error => { if (error.code !== 'ENOENT') throw error; }),
-  supplementalCapture && supplementalCapture !== '-' ? JSON.parse(await readFile(resolve(supplementalCapture),'utf8')) : null
+  supplementalCapture && supplementalCapture !== '-' ? JSON.parse(await readFile(resolve(supplementalCapture),'utf8')) : null,
+  options['task-file'] ? readFile(resolve(options['task-file']),'utf8') : '',
+  options['reuse-receipt'] ? JSON.parse(await readFile(resolve(options['reuse-receipt']),'utf8')) : null
 ]);
 const captureEntries = [...(archive?.log?.entries ?? []),...(supplement?.log?.entries ?? [])];
-const [,actionId,origin,name,inputName] = args;
 const selected = actionId && handoff.actions.find(action => action.action_id === actionId);
 if (actionId && !selected) throw Error('The selected public action is not in this handoff');
 const results = await buildHandoff({...handoff,actions:handoff.actions.filter(action => action !== selected)},replay,{...owners,captureEntries});
 if (selected) {
   const {result,receipt} = await verifyPublicTable({handoff,replay,action:selected,archive:archive?.log?.entries,
-    captureEntries,origin,name,inputName});
+    captureEntries,origin,name,inputName,task,nameMode:options['name-decider'],previousReceipt});
   if (receipt) {
     const filename = 'public-read-' + result.evidence?.mappingDigest + '.json';
     if (result.decision === 'verified') {

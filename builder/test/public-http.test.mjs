@@ -78,6 +78,16 @@ test('pins fresh public receipts and publishes only when both match independent 
   assert.deepEqual(result.entry.operation.inputSchema.parse({year:'2026'}),{year:'2026'});
   assert.equal(result.entry.operation.inputSchema.safeParse({year:'2027'}).success,false);
   assert.deepEqual(sent,[[url('2025'),'GET','omit','manual'],[url('2026'),'GET','omit','manual']]);
+  const renamed = await run({name:undefined,inputName:undefined,nameMode:'rules',previousReceipt:receipt});
+  assert.equal(renamed.result.decision,'verified',JSON.stringify(renamed.result));
+  assert.equal(renamed.result.draft.name,'read_r');
+  assert.deepEqual(renamed.result.entry.operation.inputSchema.parse({year:'2026'}),{year:'2026'});
+  assert.equal(renamed.result.naming.parameter.source,'fallback');
+  assert.equal(sent.length,2);
+  const tampered = structuredClone(receipt);
+  tampered.live[0].sha256 = 'a'.repeat(64);
+  assert.match((await run({previousReceipt:tampered})).result.question,/trusted observation receipt/);
+  assert.equal(sent.length,2);
   mismatch = true;
   const refused = await run();
   assert.match(refused.result.question,/agrees with the live projected rows/);

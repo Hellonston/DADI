@@ -4,29 +4,30 @@ import { listen } from '../catalog/http-listener.mjs';
 import { buildRevision } from '../build/build.mjs';
 import { compileOperation } from '../build/compiler.mjs';
 import { handoffPacket } from '../build/handoff-build.mjs';
-import { projectHtmlTable } from '../build/html-table.mjs';
+import { pageHeadings, projectHtmlTable } from '../build/html-table.mjs';
 import { capturedReadBodies, readPublic } from '../build/public-http.mjs';
 import { documentDigest, evidenceSnapshot } from './evidence.mjs';
+import { decideNames } from './names.mjs';
 
-export async function verifyPublicTable({handoff,replay,action,archive,captureEntries,origin,name,inputName}) {
+const textList = items => [...new Set(items.filter(x => typeof x === 'string' && x.trim()).map(x => x.slice(0,160)))].slice(0,16);
+const escapeHtml = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const tableFixture = ({columns,rows}) => '<table><thead><tr>' + columns.map(x => '<th>' + escapeHtml(x) + '</th>').join('') +
+  '</tr></thead><tbody>' + rows.map(row => '<tr>' + columns.map(x => '<td>' + escapeHtml(row[x]) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+
+export async function verifyPublicTable({handoff,replay,action,archive,captureEntries,origin,name,inputName,
+  nameMode = 'auto', task = '', previousReceipt}) {
   const key = {portalRef:handoff.site,actionId:action.action_id,revision:action.revision};
   const failed = question => ({result:{key,decision:'insufficient_evidence',question}});
   let base;
   try { base = new URL(origin); } catch { return failed('Which operator-approved origin supplies the public GETs?'); }
   if (base.origin !== handoff.origin || base.protocol !== 'https:' || base.href !== base.origin + '/')
     return failed('Which operator-approved HTTPS origin matches the handoff?');
-  if (typeof name !== 'string' || typeof inputName !== 'string' ||
-      !/^[a-z][a-z0-9_]{0,63}$/.test(name) || !/^[a-z][a-z0-9_]{0,63}$/.test(inputName) ||
-      ['constructor','prototype'].includes(inputName)) return failed('Which reviewed tool and input names describe this action?');
   const packet = handoffPacket(handoff,replay,action,null,captureEntries);
   if (packet.question) return failed(packet.question);
   const step = packet.request.steps[0], binding = step?.pathInput;
   if (packet.effect !== 'read' || packet.request.session !== 'public_get' || !step.htmlTable ||
       binding?.observed.length !== 2 || Object.keys(packet.request.input).length !== 1)
     return failed('Which two observed sibling values define this standalone public HTML GET?');
-  delete packet.request.input[binding.input];
-  packet.request.input[inputName] = 'string';
-  binding.input = inputName;
   try { compileOperation(packet.request); }
   catch { return failed('Which valid read-only binding defines the two public requests?'); }
 
@@ -34,23 +35,39 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
   for (const value of binding.observed) {
     const url = new URL(step.path.replace('{route_value}',value),base);
     if (url.origin !== base.origin) return failed('Which captured path stays within the approved origin?');
-    let expected;
+    let expected, headings = [];
     for (const body of capturedReadBodies(archive,url.href,'html')) {
       let table;
       try { table = projectHtmlTable(body,step.htmlTable); }
       catch { return failed('Which archived response has the same projected table schema?'); }
       if (expected && !isDeepStrictEqual(table.rows,expected.rows))
         return failed('Which unambiguous archived result defines each input?');
+      if (!expected) headings = pageHeadings(body);
       expected = table;
     }
     if (!expected) return failed('Which archived successful GET matches each observed URL?');
-    archived.push({value,url,expected});
+    archived.push({value,url,expected,headings});
   }
   if (isDeepStrictEqual(archived[0].expected.rows,archived[1].expected.rows))
     return failed('Which archived result distinguishes the two inputs?');
 
+  const baseline = archived.map(({value,url,expected}) => ({input:value,url:url.href,projection:expected}));
   const live = [];
-  for (const {value,url,expected} of archived) {
+  if (previousReceipt) {
+    const s = previousReceipt.snapshot, receipts = previousReceipt.live;
+    const pinned = evidenceSnapshot({...packet,evidence:{...packet.evidence,live:documentDigest(receipts ?? null),archive:documentDigest(baseline),
+      ...(previousReceipt.naming ? {naming:documentDigest(previousReceipt.naming)} : {})}});
+    if (s?.portalRef !== key.portalRef || s.actionId !== key.actionId || s.revision !== key.revision ||
+        !isDeepStrictEqual(s.digests,pinned.digests) || !isDeepStrictEqual(previousReceipt.archive,baseline) ||
+        !Array.isArray(receipts) || receipts.length !== archived.length || archived.some(({value,url,expected},i) => {
+          const item = receipts[i];
+          return item?.input !== value || item.url !== url.href || item.method !== 'GET' ||
+            !Number.isInteger(item.status) || item.status < 200 || item.status >= 300 ||
+            !Number.isFinite(Date.parse(item.startedAt)) || !/^[0-9a-f]{64}$/.test(item.sha256 ?? '') ||
+            !isDeepStrictEqual(item.projection,expected);
+        })) return failed('Which trusted observation receipt matches this exact public revision and archive?');
+    live.push(...receipts.map(item => ({...item,html:tableFixture(item.projection)})));
+  } else for (const {value,url,expected} of archived) {
     let response, projected;
     try {
       response = await readPublic(url,'html');
@@ -63,10 +80,30 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
     live.push({input:value,url:url.href,method:'GET',status:response.status,startedAt:response.startedAt,
       headers:response.headers,sha256:response.sha256,projection:projected,html:response.text});
   }
+  let naming;
+  if (name === undefined && inputName === undefined) {
+    const labels = Object.values(action.fields ?? {}).flatMap(group => Array.isArray(group) ? group.map(field => field?.label) : []);
+    naming = await decideNames({
+      task:task.slice(0,4000), action:packet.intent.slice(0,256), verb:action.meaning.verb || packet.effect,
+      path:step.path, observed:binding.observed, labels:textList(labels),
+      parameter_labels:textList((action.bindings ?? []).map(item => item.label)),
+      headings:textList(archived.flatMap(item => item.headings)),
+      columns:textList(step.htmlTable.columns)
+    },nameMode);
+    name = naming.tool.name;
+    inputName = naming.parameter.name;
+  }
+  if (typeof name !== 'string' || typeof inputName !== 'string' ||
+      !/^[a-z][a-z0-9_]{0,63}$/.test(name) || !/^[a-z][a-z0-9_]{0,63}$/.test(inputName) ||
+      ['constructor','prototype'].includes(inputName)) return failed('Which reviewed tool and input names describe this action?');
+  delete packet.request.input[binding.input];
+  packet.request.input[inputName] = 'string';
+  binding.input = inputName;
   const receipts = live.map(({html,...receipt}) => receipt);
-  const baseline = archived.map(({value,url,expected}) => ({input:value,url:url.href,projection:expected}));
   packet.evidence.live = documentDigest(receipts);
   packet.evidence.archive = documentDigest(baseline);
+  const names = naming && {tool:naming.tool,parameter:naming.parameter,model:naming.model ?? null};
+  if (names) packet.evidence.naming = documentDigest(names);
   const snapshot = evidenceSnapshot(packet);
   const state = {responses:receipts.map(({url,sha256}) => ({url,sha256}))};
   const cases = archived.map(({value,expected}) => ({args:{[inputName]:value},expected:{rows:expected.rows},
@@ -76,7 +113,8 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
   const result = await buildRevision(key,{
     loadMapping:() => packet,
     sourceSnapshot:() => snapshot,
-    reviewEvidence:mapping => mapping.evidence.live === documentDigest(receipts) && mapping.evidence.archive === documentDigest(baseline) ?
+    reviewEvidence:mapping => mapping.evidence.live === documentDigest(receipts) && mapping.evidence.archive === documentDigest(baseline) &&
+      (!names || mapping.evidence.naming === documentDigest(names)) ?
       null : 'Which reviewed live and archived observations match this revision?',
     designer:mapping => ({decision:'candidate',name,description:mapping.intent,requestRef:mapping.requestRef,question:''}),
     loadReference:() => ({...key,cases,effect:'read',open:() => {
@@ -87,5 +125,5 @@ export async function verifyPublicTable({handoff,replay,action,archive,captureEn
       return listen(app);
     }})
   });
-  return {result:{...result,key},receipt:{snapshot,live:receipts,archive:baseline}};
+  return {result:{...result,key,...(naming ? {naming} : {})},receipt:{snapshot,live:receipts,archive:baseline,...(names ? {naming:names} : {})}};
 }
