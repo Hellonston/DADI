@@ -1,0 +1,28 @@
+{
+  "name": "dadi-harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DADI: voice-agent test harness. Drives Eleven Realtime against an MCP server and checks the tool calls, the reply, the audio and what was actually written.",
+  "type": "module",
+  "scripts": {
+    "test": "node selftest.mts",
+    "testenv": "node testenv/start.mts",
+    "harness": "node --env-file-if-exists=.env.local run.mts",
+    "harness:testenv": "node --env-file-if-exists=.env.local run.mts --testenv --cases cases.testenv.json",
+    "fixture": "node fixture-mcp.mts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
+  }
+}
