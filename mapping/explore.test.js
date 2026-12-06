@@ -18,6 +18,7 @@ test('contextual task links outrank global menu entries', () => {
   assert.ok(score('/rates/2024', '2024', false) > score('/rates/2024', '2024', false, 3));
   assert.ok(score('/rates/archive?series=monthly', 'Monthly exchange rates', false) >
     score('/rates/about', 'About daily exchange rates', false));
+  assert.equal(score('/rates/one', 'Catalog', false), score('/rates/two', 'History', false));
 });
 
 test('date fields choose a recent valid date and ranked options skip the current selection', () => {
@@ -73,22 +74,22 @@ test('uses a visible calendar to navigate to the most recent past day', { timeou
   const server = createServer((req, res) => {
     seen.push(req.url);
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(req.url === '/' ? `<a href="javascript:void(0)" onclick="document.querySelector('dialog').showModal()">
-      <i class="calendar"></i>Previous editions</a>
+    res.end(req.url === '/' ? `<a href="javascript:void(0)" aria-haspopup="dialog" onclick="document.querySelector('dialog').showModal()">
+      Lookup archive</a>
       <dialog role="dialog">
         <button data-date="2099-01-01">Future</button>
-        <button data-date="2024-01-02" onclick="location.href='/result?when=2024-01-02'">January 2</button>
+        <button data-date="2024-01-02" onclick="location.href='/result?when=archive_entry_2'">January 2</button>
         <button data-date="2024-01-01" onclick="location.href='/result?when=2024-01-01'">January 1</button>
       </dialog>` : '<h1>Result</h1>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const child = spawn(process.execPath, [join(__dirname, 'explore.js'), `http://127.0.0.1:${server.address().port}/`, dir,
-    '--max-pages=1', '--task=consult editions by date'], { env: { ...process.env, DADI_USER: '', DADI_PASS: '' } });
+    '--max-pages=1', '--task=inspect archive'], { env: { ...process.env, DADI_USER: '', DADI_PASS: '' } });
   t.after(() => child.kill());
   const chunks = [];
   child.stderr.on('data', chunk => chunks.push(chunk));
   assert.equal(await new Promise(resolve => child.on('close', resolve)), 0, Buffer.concat(chunks).toString());
-  assert.deepEqual(seen.filter(url => url.startsWith('/result')), ['/result?when=2024-01-02']);
-  assert.match(readFileSync(join(dir, 'actions.jsonl'), 'utf8'), /"calendar_date":"2024-01-02"/);
+  assert.deepEqual(seen.filter(url => url.startsWith('/result')), ['/result?when=archive_entry_2']);
+  assert.match(readFileSync(join(dir, 'actions.jsonl'), 'utf8'), /"navigation_action":"http:[^"]+\/result\?when=archive_entry_2"/);
 });

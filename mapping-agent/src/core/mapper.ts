@@ -312,10 +312,11 @@ const acronyms = (text: string) => [...decodeHTML(text).matchAll(/(?<![\p{L}\p{N
 function observedFilter(event: any, url: string, method: string, resourceType: string | undefined, t: number, window: number) {
   if (!event || event.kind !== "intent" || event.effect !== "read" || t - event.t < -150 || t - event.t > window) return false;
   const target = urlsplit(url);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(event.calendar_date || "")) {
-    const source = urlsplit(event.page || ""), [y, m, d] = event.calendar_date.split("-");
-    return method === "GET" && resourceType === "document" && source.scheme === target.scheme && source.netloc === target.netloc &&
-      parseQsl(target.query).some(([, v]) => [`${y}-${m}-${d}`, `${d}-${m}-${y}`, `${d}/${m}/${y}`, `${y}${m}${d}`].includes(v));
+  if (event.navigation_action) {
+    const source = urlsplit(event.page || "");
+    return method === "GET" && resourceType === "document" && !!target.query &&
+      source.scheme === target.scheme && source.netloc === target.netloc &&
+      withoutFragment(event.navigation_action) === withoutFragment(url);
   }
   if (event.form_action) {
     const action = urlsplit(event.form_action);

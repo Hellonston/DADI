@@ -31,7 +31,7 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(out["field_sources"]["critical"]["reason"], "task_result")
 
     def test_calendar_filter_matches_selected_date_on_same_origin(self):
-        event = dict(kind="intent", effect="read", t=1000, calendar_date="2025-03-12", page="https://example.com/editions")
+        event = dict(kind="intent", effect="read", t=1000, navigation_action="https://example.com/edition?day=12-03-2025", page="https://example.com/editions")
         for url, expected in (("https://example.com/edition?day=12-03-2025", True),
                               ("https://example.com/edition?day=13-03-2025", False),
                               ("https://other.example.com/edition?day=12-03-2025", False)):

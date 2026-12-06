@@ -122,7 +122,7 @@ function writeFilterResult(dir: string) {
   const actions = [
     { kind: "start", t: start - 50, page: site + "/" },
     { kind: "intent", t: start, effect: "read", intent: "filter rates", form_action: site + "/rate", form_method: "POST" },
-    { kind: "intent", t: start + 2000, effect: "read", intent: "filter by calendar date", calendar_date: "2026-01-04", page: site + "/editions" },
+    { kind: "intent", t: start + 2000, effect: "read", intent: "filter by calendar date", navigation_action: rows[1].url, page: site + "/editions" },
   ];
   writeFileSync(join(dir, "network.har"), JSON.stringify({ log: { entries } }));
   writeFileSync(join(dir, "actions.jsonl"), actions.map(a => JSON.stringify(a)).join("\n"));

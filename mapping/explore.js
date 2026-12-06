@@ -24,14 +24,11 @@ const DANGEROUS = /logout|log-out|signout|sign-out|salir|cerrar.?sesi|delete|eli
 const SAFE_FORM = /\b(?:search|buscar|busca|query|filt(?:er|r)\w*|consult\w*|find|lookup)\b/i;
 const WRITE_LABEL = /\b(guardar|grabar|save|enviar|send|submit|solicitar|request|crear|create|registrar|register|agregar|add|comprar|buy|pagar|pay|cotizar|reservar|book|suscribir|subscribe|inscribir|postular|apply|confirmar|confirm|aceptar|accept|actualizar|update|modificar|editar|edit|cambiar|change|nuevo|nueva|new|subir|upload|adjuntar|attach)\b/i;
 // Language switches: the same site again in another language
-const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b|\/i18n\/setlang/i; // path-style switches
+const LANG_SWITCH = /(update|set|change|switch|select)[_-]?lang(uage)?\b/i;
 // a language kept in the query is a switch only when it differs from the page's own language: many portals keep ?lang=es on every link
 const LANG_QUERY = /^(languageId|lang|language|locale|lng|hl|culture|idioma)$/i;
 const LANG_NAME = /^(english|espa[ñn]ol|spanish|portugu[eê]s|fran[cç]ais|deutsch|italiano|en|es|pt|fr|de|it|eng|esp)$/i;
 const LANG_SEG = /^(en|es|pt|fr|de|it|zh|ja|ko|ru|ar|nl)([-_][a-z]{2})?$/i;
-// Where the data and the forms usually are, versus institutional pages (any site, Spanish or English)
-const DATA_HINT = /buscar|busca|search|consult|query|indicador|estad[ií]stic|statistic|dato|data|serie|report|informe|tr[aá]mite|formulario|form|calcul|simula|cotiza|solicitud|request|ingres|acceso|sistema|servicio|online|en-linea|dashboard|listado|catalog|cat[aá]logo|tabla|descarga|download|registro|tarifa|precio/i;
-const INSTITUTIONAL = /qui[eé]nes|about|nosotros|historia|history|gobierno-corporativo|governance|corporativ|mision|vision|valores|noticia|news|prensa|press|blog|evento|trabaja|career|empleo|jobs|contacto|contact|privacidad|privacy|t[eé]rminos|terms|cookie|sitemap|mapa-del-sitio|patrimonio|heritage|personas|people|organigrama|memoria|internacional|international|planificacion|strategic/i;
 // a file, also when a CMS puts an id after the file name (/documents/1/2/report.pdf/uuid?t=...): never opened
 const CAPTCHA_SELECTOR = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form';
 const FILE_EXT = /\.(pdf|zip|rar|7z|exe|msi|dmg|docx?|xlsx?|pptx?|csv|odt|ods|rtf|mp4|mp3|jpg|jpeg|png|gif)(\/|\?|#|$)/i;
@@ -50,18 +47,20 @@ function sameSite(u, base) {
 const normUrl = u => { try { const x = new URL(u); x.hash = ''; return x.toString(); } catch { return null; } };
 const SUBMIT = 'button[type=submit],input[type=submit],button:not([type]),input[type=image]';
 
-function linkScore(url, link, source, depth, task) {
-  const u = new URL(url), from = new URL(source);
-  const plain = tokens(link.text), route = tokens(u.pathname);
+function taskOverlap(words, task) {
   const stop = /^(?:la|el|los|las|de|del|por|ante|sin|una?|con|para|the|and|from|with|https|consult\w*|busc\w*|search|list\w*)$/;
   const terms = new Set(task.filter(t => t.length >= 2 && !stop.test(t)).map(t => t.slice(0, 5)));
-  const overlap = words => new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+  return new Set(words.map(t => t.slice(0, 5)).filter(t => terms.has(t))).size;
+}
+
+function linkScore(url, link, source, depth, task) {
+  const u = new URL(url), from = new URL(source);
+  const plain = taskOverlap(tokens(link.text), task), route = taskOverlap(tokens(u.pathname), task);
   const common = u.pathname.split('/').filter(Boolean).findIndex((part, i) => part !== from.pathname.split('/').filter(Boolean)[i]);
   const affinity = u.origin === from.origin ? Math.min(3, common < 0 ? u.pathname.split('/').filter(Boolean).length : common) : 0;
-  const contextualQuery = u.search && !link.global && overlap(plain) > 0 ? 7 : 0;
-  return 5 * Math.min(3, overlap(plain)) + 2 * Math.min(2, overlap(route)) + 2 * affinity + contextualQuery -
-    2 * depth - (link.global ? 8 : 0) +
-    (DATA_HINT.test(link.text) ? 2 : 0) - (INSTITUTIONAL.test(link.text) ? 3 : 0);
+  const contextualQuery = u.search && !link.global && plain > 0 ? 7 : 0;
+  return 5 * Math.min(3, plain) + 2 * Math.min(2, route) + 2 * affinity + contextualQuery -
+    2 * depth - (link.global ? 8 : 0);
 }
 
 function selectSubmit(form, start, writes = false) {
@@ -156,34 +155,50 @@ function selectValue(options) {
 }
 
 async function selectCalendar(page, blocked, task) {
-  const dateWords = /\b(?:fecha|date|calendar\w*|edici[oó]n|ediciones|editions?|histor\w*)\b/i;
-  if (!dateWords.test(task)) return false;
-  const toggles = page.locator('button:visible,[role=button]:visible,a:visible').filter({ hasText: dateWords, hasNotText: WRITE_LABEL });
-  const i = await toggles.evaluateAll((nodes, dangerous) => nodes.findIndex(e => {
+  const toggles = page.locator('button:visible,[role=button]:visible,a:visible').filter({ hasNotText: WRITE_LABEL });
+  const candidates = await toggles.evaluateAll(nodes => nodes.flatMap((e, index) => {
     const href = e.getAttribute('href') || '';
     const interactive = /^\s*(?:#|javascript:void\(0\);?)?\s*$/i.test(href);
-    const label = (e.innerText || '').trim();
-    return label.length > 0 && label.length < 70 && !new RegExp(dangerous, 'i').test(label) &&
-      interactive && !e.closest('form') &&
-      (e.matches('[aria-haspopup=dialog],[aria-controls]') || e.querySelector('[class*="calendar"],[data-icon="calendar"]'));
-  }), DANGEROUS.source);
-  if (i === -1 || await blocked()) return false;
-  await toggles.nth(i).click({ timeout: 3000 });
+    const label = (e.getAttribute('aria-label') || e.innerText || '').trim();
+    const opensWidget = e.matches('[aria-haspopup],[aria-controls],[aria-expanded]') || e.querySelector('i,svg');
+    return label && interactive && opensWidget && !e.closest('form') ? [{ index, label }] : [];
+  }));
+  const candidate = candidates.filter(c => !DANGEROUS.test(c.label))
+    .map(c => ({ ...c, score: taskOverlap(tokens(c.label), task) }))
+    .sort((a, b) => b.score - a.score)[0];
+  if (!candidate?.score || await blocked()) return false;
+  const days = page.locator('table:visible td a:visible,[role=dialog]:visible button:visible:enabled');
+  await days.evaluateAll(nodes => { window.__dadiVisibleDays = new WeakSet(nodes); });
+  await toggles.nth(candidate.index).click({ timeout: 3000 });
   await pause(page);
   if (await blocked()) return false;
-  const days = page.locator('.ui-datepicker:visible td[data-year][data-month] a:visible,[role=dialog]:visible button[data-date]:visible:enabled');
   const today = new Date().toISOString().slice(0, 10);
   const choices = await days.evaluateAll(nodes => nodes.map((e, index) => {
+    if (window.__dadiVisibleDays?.has(e)) return { index };
     const data = e.closest('td')?.dataset;
     const pad = n => String(n).padStart(2, '0');
     return { index, date: e.dataset.date || (data && `${data.year}-${pad(Number(data.month) + 1)}-${pad(e.textContent.trim())}`) };
   }));
   const selected = choices.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date < today).sort((a, b) => b.date.localeCompare(a.date))[0];
   if (!selected) return false;
-  intent('filter by calendar date', { effect: 'read', calendar_date: selected.date, page: page.url() });
-  await days.nth(selected.index).click({ timeout: 3000 });
-  await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
-  return true;
+  const source = new URL(page.url());
+  let observed = false;
+  const onRequest = req => {
+    const url = new URL(req.url());
+    if (observed || req.redirectedFrom() || !req.isNavigationRequest() || req.method() !== 'GET' ||
+        url.origin !== source.origin || !url.search || url.search === source.search) return;
+    try { if (req.frame() !== page.mainFrame()) return; } catch { return; }
+    observed = true;
+    intent(candidate.label, { effect: 'read', navigation_action: url.href, page: source.href });
+  };
+  page.on('request', onRequest);
+  try {
+    await days.nth(selected.index).click({ timeout: 3000 });
+    await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+  } finally {
+    page.off('request', onRequest);
+  }
+  return observed;
 }
 
 async function login(page, blocked) {
@@ -350,7 +365,7 @@ async function explore() {
       const calendarSurface = new URL(page.url()).pathname;
       if (!calendarTried.size) {
         calendarTried.add(calendarSurface);
-        const selected = await selectCalendar(page, inspectBlock, opt('task', ''));
+        const selected = await selectCalendar(page, inspectBlock, taskWords);
         if (await inspectBlock()) break;
         if (selected) {
           continue;

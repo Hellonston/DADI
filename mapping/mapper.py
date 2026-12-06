@@ -245,11 +245,11 @@ def observed_filter(event, url, method, resource_type, t, window):
     if not event or event["kind"] != "intent" or event.get("effect") != "read" or not -150 <= t - event["t"] <= window:
         return False
     target = urlsplit(url)
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", event.get("calendar_date") or ""):
+    if event.get("navigation_action"):
         source = urlsplit(event.get("page", ""))
-        y, m, d = event["calendar_date"].split("-")
-        return (method == "GET" and resource_type == "document" and (source.scheme, source.netloc) == (target.scheme, target.netloc)
-                and any(v in (f"{y}-{m}-{d}", f"{d}-{m}-{y}", f"{d}/{m}/{y}", f"{y}{m}{d}") for _, v in parse_qsl(target.query)))
+        return (method == "GET" and resource_type == "document" and bool(target.query)
+                and (source.scheme, source.netloc) == (target.scheme, target.netloc)
+                and urlsplit(event["navigation_action"])._replace(fragment="") == target._replace(fragment=""))
     if event.get("form_action"):
         action = urlsplit(event["form_action"])
         return (event.get("form_method") == method and (action.scheme, action.netloc, action.path) ==
